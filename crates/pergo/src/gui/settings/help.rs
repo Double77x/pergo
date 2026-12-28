@@ -229,6 +229,7 @@ impl PergoApp {
                     .bordered(false)
                     .h_full()
                     .px(px(0.))
+                    .cleanable(true)
                     .text_size(px(13.)),
             )
     }
