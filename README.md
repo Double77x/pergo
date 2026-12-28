@@ -27,6 +27,8 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
   </tr>
 </table>
 
+</div>
+
 ## Why Pergo
 
 - **Everything in one window.** Winget, Scoop, Chocolatey, npm, pnpm, pip, and uv updates sit beside installed programs, new installs, caches, startup items, and cleanup tools.
@@ -36,6 +38,8 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
 - **Fast and portable.** One `pergo.exe` with no installer and no console windows. Settings, themes, and backups live next to the exe, and the Installed list loads from a cache while a fresh scan runs.
 
 ## Features
+
+<div align="center">
 
 <table>
   <tr>
@@ -51,6 +55,8 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/appearance-dark.webp"><img src=".github/assets/appearance.webp" alt="Settings Appearance page with light and dark scheme cards and theme tiles"></picture><br><b>Appearance</b><br>Follow Windows or pick Light or Dark. Use a built-in theme (Nord, Catppuccin, Dracula, Gruvbox, Solarized, Tokyo Night, Rosé Pine, One Dark), add a theme file, or pick a VS Code theme already on the PC.</td>
   </tr>
 </table>
+
+</div>
 
 ### Across the app
 
