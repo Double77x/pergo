@@ -412,14 +412,6 @@ pub struct PergoApp {
     app_update_error: Option<String>,
     /// Version already announced in an update toast this session.
     app_notified_version: Option<String>,
-    /// Release list shown in the Changelog settings page.
-    app_releases: Vec<update::AppRelease>,
-    /// True while the changelog loads.
-    app_releases_loading: bool,
-    /// True after the first changelog load finished.
-    app_releases_loaded: bool,
-    /// Error from the last changelog load.
-    app_releases_error: Option<String>,
     job: JobKind,
     modal: Option<Modal>,
     settings_page: settings::SettingsPage,

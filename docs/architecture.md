@@ -27,7 +27,7 @@ crates/pergo/src/
     store.rs          Microsoft Store app listing and Remove-AppxPackage
     catalog.rs        Install tab search: winget/scoop/choco, npm registry, PyPI
     release.rs        release date/creation/download metadata lookups
-    update.rs         GitHub Releases update check and changelog
+    update.rs         GitHub Releases update check and bundled changelog
   cleanup/
     leftover.rs       cleanup target scans and delete (Recycle Bin, registry backups)
     leftover_scan/    leftover matcher for uninstalled programs
@@ -133,12 +133,12 @@ crates/pergo/src/
       render.rs       sidebar, results card, and rows
     modals.rs         modal overlay, confirmations for every destructive action
     settings/         Settings modal (General / Sources / Appearance /
-                      Updates / Changelog / Help)
+                      Updates / Uninstalled / Help)
       mod.rs          page navigation, shared rows and page switch
       theme.rs        colour scheme, backdrop, theme apply/import/delete
       general.rs      General/Sources pages and cache settings row
       appearance.rs   colour scheme, theme picker grid, glass, font
-      updates.rs      update check, download links, changelog cards
+      updates.rs      update check, download links, changelog panel
       help.rs         fixed help topics and search filter
     fonts_modal.rs    font picker modal
     backups_modal.rs  backup list modal

@@ -151,8 +151,6 @@ pub enum AppMsg {
     },
     /// Result of checking GitHub Releases for a newer Pergo version.
     AppUpdate(Result<crate::sources::update::AppRelease, String>),
-    /// Result of loading releases for the changelog.
-    AppChangelog(Result<Vec<crate::sources::update::AppRelease>, String>),
 }
 
 #[allow(clippy::struct_excessive_bools)]
@@ -266,8 +264,7 @@ impl App {
             | AppMsg::EvidenceDone { .. }
             | AppMsg::UnrecoverableDone { .. }
             | AppMsg::ProgramIcons(_)
-            | AppMsg::AppUpdate(_)
-            | AppMsg::AppChangelog(_) => {}
+            | AppMsg::AppUpdate(_) => {}
             AppMsg::UpdateFinished { ok, fail } => {
                 self.mode = Mode::Done;
                 self.status = format!(

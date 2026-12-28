@@ -1,7 +1,7 @@
 //! Settings modal: two-pane layout with General, Sources, Appearance,
-//! Updates, Uninstalled, Changelog, and Help pages. Theme and backdrop
-//! actions live in `theme`, General and Sources rows in `general`, and each
-//! page renders in its own child module.
+//! Updates, Uninstalled, and Help pages. Theme and backdrop actions live in
+//! `theme`, General and Sources rows in `general`, and each page renders in
+//! its own child module.
 
 use super::{Modal, PergoApp, workers};
 use crate::ui::theme as tokens;
@@ -52,7 +52,6 @@ pub(super) enum SettingsPage {
     Appearance,
     Updates,
     Uninstalled,
-    Changelog,
     Help,
 }
 
@@ -64,7 +63,6 @@ impl SettingsPage {
             Self::Appearance => "Appearance",
             Self::Updates => "Updates",
             Self::Uninstalled => "Uninstalled",
-            Self::Changelog => "Changelog",
             Self::Help => "Help",
         }
     }
@@ -76,19 +74,17 @@ impl SettingsPage {
             Self::Appearance => AssetIconName::Palette,
             Self::Updates => AssetIconName::RefreshCw,
             Self::Uninstalled => AssetIconName::ArchiveRestore,
-            Self::Changelog => AssetIconName::FileText,
             Self::Help => AssetIconName::LifeBuoy,
         }
     }
 }
 
-const SETTINGS_PAGES: [SettingsPage; 7] = [
+const SETTINGS_PAGES: [SettingsPage; 6] = [
     SettingsPage::General,
     SettingsPage::Sources,
     SettingsPage::Appearance,
     SettingsPage::Updates,
     SettingsPage::Uninstalled,
-    SettingsPage::Changelog,
     SettingsPage::Help,
 ];
 
@@ -150,22 +146,18 @@ impl PergoApp {
             });
             self.load_missing_icons();
         }
-        if page == SettingsPage::Updates {
-            if !self.app_update_checking
-                && self.app_latest.is_none()
-                && self.app_update_error.is_none()
-            {
-                self.check_for_updates(cx);
-            }
-            if !self.app_releases_loading && !self.app_releases_loaded {
-                self.load_changelog(cx);
-            }
+        if page == SettingsPage::Updates
+            && !self.app_update_checking
+            && self.app_latest.is_none()
+            && self.app_update_error.is_none()
+        {
+            self.check_for_updates(cx);
         }
         cx.notify();
     }
 
     /// Settings modal: sidebar navigation with General, Sources, Appearance,
-    /// Updates, Uninstalled, Changelog, and Help pages in one wide panel.
+    /// Updates, Uninstalled, and Help pages in one wide panel.
     pub(super) fn render_settings(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let width = (self.viewport_width - 96.).clamp(620., 920.);
         let mut nav = div()
@@ -230,7 +222,6 @@ impl PergoApp {
             SettingsPage::Appearance => self.render_settings_appearance(window, cx),
             SettingsPage::Updates => self.render_settings_updates(cx),
             SettingsPage::Uninstalled => self.render_settings_uninstalled(cx),
-            SettingsPage::Changelog => Self::render_settings_changelog(cx),
             SettingsPage::Help => self.render_settings_help(),
         };
         div()

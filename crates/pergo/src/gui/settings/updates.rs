@@ -1,25 +1,66 @@
-//! Settings Updates and Changelog pages.
+//! Settings Updates page with the update check and recent changelog panel.
 
 use super::{PergoApp, section, toggle_row};
 use crate::sources::update;
 use crate::ui::theme::{self, ButtonKind};
-use crate::ui::widgets::{loading_spinner, section_label, truncated_text};
+use crate::ui::widgets::section_label;
 use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::component::text::TextView;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::*;
 
-/// Turn one line of GitHub release notes into plain text for the changelog.
-fn clean_note_line(line: &str) -> String {
-    let line = line.trim();
-    if let Some(rest) = line.strip_prefix('#') {
-        return rest.trim_start_matches('#').trim().to_string();
+/// Number of newest version sections shown in the changelog panel.
+const CHANGELOG_VERSIONS: usize = 5;
+
+/// True when text is a `major.minor.patch` version.
+fn is_semver(version: &str) -> bool {
+    let core = version
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .split(['-', '+'])
+        .next()
+        .unwrap_or_default();
+    let mut parts = core.split('.');
+    let numeric = |part: Option<&str>| {
+        part.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    };
+    numeric(parts.next())
+        && numeric(parts.next())
+        && numeric(parts.next())
+        && parts.next().is_none()
+}
+
+/// Keep only the newest version sections from `CHANGELOG.md`.
+fn recent_changelog(markdown: &str) -> String {
+    let mut sections = Vec::new();
+    let mut current: Option<String> = None;
+    for line in markdown.lines() {
+        if let Some(heading) = line.strip_prefix("## ") {
+            if let Some(section) = current.take() {
+                sections.push(section.trim().to_string());
+            }
+            let version = heading
+                .strip_prefix('[')
+                .and_then(|rest| rest.split_once(']'))
+                .map(|(version, _)| version);
+            if version.is_some_and(is_semver) {
+                current = Some(line.to_string());
+            }
+        } else if let Some(section) = current.as_mut() {
+            section.push('\n');
+            section.push_str(line);
+        }
     }
-    if let Some(rest) = line.strip_prefix("* ").or_else(|| line.strip_prefix("- ")) {
-        return format!("· {}", rest.trim());
+    if let Some(section) = current.take() {
+        sections.push(section.trim().to_string());
     }
-    line.to_string()
+    sections
+        .into_iter()
+        .take(CHANGELOG_VERSIONS)
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 impl PergoApp {
@@ -31,17 +72,6 @@ impl PergoApp {
         self.app_update_checking = true;
         self.app_update_error = None;
         update::spawn_check(self.tx.clone());
-        cx.notify();
-    }
-
-    /// Load recent releases from GitHub Releases for the changelog.
-    pub(super) fn load_changelog(&mut self, cx: &mut Context<Self>) {
-        if self.app_releases_loading {
-            return;
-        }
-        self.app_releases_loading = true;
-        self.app_releases_error = None;
-        update::spawn_changelog(self.tx.clone());
         cx.notify();
     }
 
@@ -244,168 +274,71 @@ impl PergoApp {
             .flex_col()
             .gap(theme::GAP_LG)
             .child(section("Updates", rows))
+            .child(Self::render_changelog_panel(cx))
     }
 
-    pub(super) fn render_settings_changelog(&self, cx: &mut Context<Self>) -> Div {
-        let open_url = update::RELEASES_URL.to_string();
-        let refresh = if self.app_releases_loading {
-            theme::button("changelog-refresh", "Loading...", ButtonKind::Disabled)
-        } else {
-            theme::button_with_icon(
-                "changelog-refresh",
-                AssetIconName::RefreshCw,
-                "Refresh",
-                ButtonKind::Standard,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.load_changelog(cx)))
-        };
-        let mut page = div().flex().flex_col().gap(theme::GAP_MD).child(
-            div()
-                .flex()
-                .items_center()
-                .gap(theme::GAP_SM)
-                .child(div().flex_1().min_w_0().child(section_label("Changelog")))
-                .child(
-                    theme::button_with_icon(
-                        "changelog-open",
-                        AssetIconName::Globe,
-                        "Open releases",
-                        ButtonKind::Standard,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_url(&open_url);
-                        cx.notify();
-                    })),
-                )
-                .child(refresh),
-        );
-        if self.app_releases_loading && self.app_releases.is_empty() {
-            page = page.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme::GAP_SM)
-                    .px(theme::LIST_ROW_PAD)
-                    .py(theme::GAP_MD)
-                    .child(loading_spinner(14.0))
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(theme::text_subtle())
-                            .child("Loading releases from GitHub..."),
-                    ),
-            );
-        } else if self.app_releases.is_empty() {
-            let message = match &self.app_releases_error {
-                Some(error) => format!("Could not load releases from GitHub. {error}"),
-                None if self.app_releases_loaded => "No releases found on GitHub.".to_string(),
-                None => "Releases load from GitHub.".to_string(),
-            };
-            page = page.child(
-                div()
-                    .px(theme::LIST_ROW_PAD)
-                    .py(theme::GAP_MD)
-                    .text_size(px(13.))
-                    .text_color(theme::text_subtle())
-                    .child(message),
-            );
-        } else {
-            if let Some(error) = &self.app_releases_error {
-                page = page.child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(theme::danger())
-                        .child(format!("Refresh failed: {error}")),
-                );
-            }
-            for release in &self.app_releases {
-                page = page.child(Self::release_card(release));
-            }
-        }
-        page
-    }
-
-    /// One release card for the Changelog settings page.
-    fn release_card(release: &update::AppRelease) -> Div {
-        let heading = if release.title.trim().is_empty() {
-            release.tag.clone()
-        } else {
-            release.title.clone()
-        };
-        let mut notes = div().flex().flex_col().gap(theme::GAP_XS);
-        let lines: Vec<&str> = release
-            .notes
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .collect();
-        if lines.is_empty() {
-            notes = notes.child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(theme::text_muted())
-                    .child("No release notes."),
-            );
-        } else {
-            for line in lines {
-                notes = notes.child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(theme::text_muted())
-                        .child(clean_note_line(line)),
-                );
-            }
-        }
+    /// Markdown panel with the five newest versions, under the Updates rows.
+    fn render_changelog_panel(cx: &mut Context<Self>) -> Div {
+        let open_url = update::CHANGELOG_URL.to_string();
+        let document = TextView::markdown(
+            "updates-changelog",
+            SharedString::from(recent_changelog(update::CHANGELOG_MD)),
+        )
+        .w_full()
+        .text_size(theme::FS_13)
+        .on_link_click(|url, _event, _window, _cx| {
+            let _ = crate::base::util::shell_open(url.as_ref(), "");
+        });
         div()
             .flex()
             .flex_col()
-            .rounded(theme::R_8)
-            .border_1()
-            .border_color(theme::line())
-            .bg(theme::wash())
-            .overflow_hidden()
+            .gap(theme::GAP_SM)
             .child(
                 div()
-                    .h(theme::H_ROW)
-                    .flex_none()
                     .flex()
                     .items_center()
                     .gap(theme::GAP_SM)
-                    .px(theme::LIST_ROW_PAD)
-                    .border_b_1()
-                    .border_color(theme::line())
+                    .child(div().flex_1().min_w_0().child(section_label("Changelog")))
                     .child(
-                        truncated_text(
-                            SharedString::from(format!("release-title-{}", release.tag)),
-                            heading,
+                        theme::button_with_icon(
+                            "changelog-open",
+                            AssetIconName::Globe,
+                            "Open changelog",
+                            ButtonKind::Standard,
                         )
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::text()),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(12.))
-                            .text_color(theme::text_subtle())
-                            .child(release.date.clone()),
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_url(&open_url);
+                            cx.notify();
+                        })),
                     ),
             )
-            .child(div().px(theme::LIST_ROW_PAD).py(theme::GAP_SM).child(notes))
+            .child(
+                div()
+                    .w_full()
+                    .rounded(theme::R_8)
+                    .border_1()
+                    .border_color(theme::line())
+                    .bg(theme::wash())
+                    .px(theme::CARD_PAD)
+                    .py(theme::GAP_MD)
+                    .child(document),
+            )
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::clean_note_line;
+    use super::recent_changelog;
 
     #[test]
-    fn release_note_lines_strip_markdown_markers() {
-        assert_eq!(clean_note_line("## What's Changed"), "What's Changed");
-        assert_eq!(clean_note_line("* Added updates"), "· Added updates");
-        assert_eq!(clean_note_line("- Fixed a bug"), "· Fixed a bug");
-        assert_eq!(clean_note_line("Plain text"), "Plain text");
+    fn recent_changelog_keeps_five_newest_versions() {
+        let source = "# Changelog\n\nIntro\n\n## [Unreleased]\n\n- Next\n\n## [2.0.0] - 2026-01-06\n\n- Six\n\n## [1.0.5] - 2026-01-05\n\n- Five\n\n## [1.0.4]\n\n- Four\n\n## [1.0.3]\n\n- Three\n\n## [1.0.2]\n\n- Two\n\n## [1.0.1]\n\n- One\n\n## [0.9.0]\n\n- Old";
+        let body = recent_changelog(source);
+        assert!(body.starts_with("## [2.0.0] - 2026-01-06\n\n- Six"));
+        assert!(body.contains("## [1.0.2]"));
+        assert!(!body.contains("## [1.0.1]"));
+        assert!(!body.contains("## [0.9.0]"));
+        assert!(!body.contains("Unreleased"));
+        assert!(!body.contains("Intro"));
     }
 }

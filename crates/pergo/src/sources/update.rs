@@ -1,4 +1,4 @@
-//! Pergo self-update check and changelog from GitHub Releases.
+//! Pergo self-update check from GitHub Releases and the bundled changelog.
 
 use crate::managers::command;
 use crate::tui::app::AppMsg;
@@ -15,8 +15,10 @@ pub const DOWNLOAD_URL: &str =
     "https://github.com/Double77x/pergo/releases/latest/download/pergo.exe";
 /// Latest stable release from the GitHub API.
 const LATEST_URL: &str = "https://api.github.com/repos/Double77x/pergo/releases/latest";
-/// Recent releases from the GitHub API.
-const RELEASES_API: &str = "https://api.github.com/repos/Double77x/pergo/releases?per_page=10";
+/// Public changelog page in the repository root.
+pub const CHANGELOG_URL: &str = "https://github.com/Double77x/pergo/blob/main/CHANGELOG.md";
+/// Changelog from the repository root, bundled into the app.
+pub const CHANGELOG_MD: &str = include_str!("../../../../CHANGELOG.md");
 
 /// One GitHub release shown in the update check and the changelog.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -113,19 +115,6 @@ pub fn parse_latest(text: &str) -> Result<AppRelease, String> {
     parse_release(&value).ok_or_else(|| "No release was found.".to_string())
 }
 
-/// Parse the response of the releases list endpoint.
-pub fn parse_releases(text: &str) -> Result<Vec<AppRelease>, String> {
-    let value: Value = serde_json::from_str(text)
-        .map_err(|_| "GitHub returned an unreadable response.".to_string())?;
-    if let Some(message) = value.get("message").and_then(Value::as_str) {
-        return Err(format!("GitHub: {message}"));
-    }
-    let items = value
-        .as_array()
-        .ok_or_else(|| "GitHub returned an unreadable response.".to_string())?;
-    Ok(items.iter().filter_map(parse_release).collect())
-}
-
 /// Download JSON text from GitHub with the bundled curl. Child processes run
 /// hidden through [`command`].
 fn fetch_json(url: &str) -> Result<String, String> {
@@ -155,11 +144,6 @@ pub fn check_latest() -> Result<AppRelease, String> {
     fetch_json(LATEST_URL).and_then(|text| parse_latest(&text))
 }
 
-/// Load recent stable releases for the changelog.
-pub fn fetch_releases() -> Result<Vec<AppRelease>, String> {
-    fetch_json(RELEASES_API).and_then(|text| parse_releases(&text))
-}
-
 /// Run the update check on a background thread and send the result.
 pub fn spawn_check(tx: Sender<AppMsg>) {
     thread::spawn(move || {
@@ -167,16 +151,9 @@ pub fn spawn_check(tx: Sender<AppMsg>) {
     });
 }
 
-/// Load the changelog on a background thread and send the result.
-pub fn spawn_changelog(tx: Sender<AppMsg>) {
-    thread::spawn(move || {
-        let _ = tx.send(AppMsg::AppChangelog(fetch_releases()));
-    });
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{is_newer, parse_latest, parse_releases, parse_version};
+    use super::{CHANGELOG_MD, CHANGELOG_URL, is_newer, parse_latest, parse_version};
 
     #[test]
     fn version_compare_handles_tags_and_short_versions() {
@@ -203,16 +180,12 @@ mod tests {
     }
 
     #[test]
-    fn release_list_skips_drafts_and_prereleases() {
-        let json = r#"[
-            {"tag_name":"v0.3.0-rc.1","name":"RC","draft":false,"prerelease":true},
-            {"tag_name":"v0.2.0","name":"Pergo v0.2.0","draft":false,"prerelease":false},
-            {"tag_name":"v0.1.1","name":"Pergo v0.1.1","draft":true,"prerelease":false},
-            {"tag_name":"v0.1.0","name":"Pergo v0.1.0","draft":false,"prerelease":false}
-        ]"#;
-        let list = parse_releases(json).unwrap_or_default();
-        assert_eq!(list.len(), 2);
-        assert_eq!(list[0].version, "0.2.0");
-        assert_eq!(list[1].version, "0.1.0");
+    fn bundled_changelog_uses_the_repo_root_file() {
+        assert!(CHANGELOG_MD.starts_with("# Changelog"));
+        assert!(CHANGELOG_MD.contains("## [0.1.0]"));
+        assert_eq!(
+            CHANGELOG_URL,
+            "https://github.com/Double77x/pergo/blob/main/CHANGELOG.md"
+        );
     }
 }

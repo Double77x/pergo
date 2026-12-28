@@ -340,19 +340,6 @@ impl PergoApp {
                         }
                     }
                 }
-                AppMsg::AppChangelog(result) => {
-                    self.app_releases_loading = false;
-                    self.app_releases_loaded = true;
-                    match result {
-                        Ok(list) => {
-                            self.app_releases_error = None;
-                            self.app_releases = list;
-                        }
-                        Err(e) => {
-                            self.app_releases_error = Some(e);
-                        }
-                    }
-                }
                 AppMsg::UpdateProgress(line) => {
                     if let Some(rest) = line.strip_prefix("PROGRESS ")
                         && let Some((a, b)) = rest.split_once('/')
