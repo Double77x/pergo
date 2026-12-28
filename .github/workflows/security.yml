@@ -6,8 +6,26 @@ name: Security Scan
 on:
   push:
     branches: [main, develop]
+    paths:
+      - 'Cargo.toml'
+      - '**/Cargo.toml'
+      - 'Cargo.lock'
+      - '**/Cargo.lock'
+      - 'deny.toml'
+      - '.cargo/**'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/security.yml'
   pull_request:
     branches: [main, develop]
+    paths:
+      - 'Cargo.toml'
+      - '**/Cargo.toml'
+      - 'Cargo.lock'
+      - '**/Cargo.lock'
+      - 'deny.toml'
+      - '.cargo/**'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/security.yml'
   schedule:
     - cron: "30 4 * * 1"
   workflow_dispatch:

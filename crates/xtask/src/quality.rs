@@ -117,33 +117,38 @@ pub struct PlanChecksResult {
     pub changed_paths: Option<ChangedPaths>,
 }
 
-fn matches_only_filter(check: QualityCheck, o_list: &[&str]) -> bool {
+/// Returns true when `filter` matches `check` by name substring or short alias.
+pub(crate) fn check_matches_filter(check: QualityCheck, filter: &str) -> bool {
     let ch_name = check.name().to_lowercase();
-    o_list.iter().any(|&o| {
-        let o_lower = o.to_lowercase();
-        ch_name.contains(&o_lower)
-            || match check {
-                QualityCheck::LocLimits => o_lower == "loc",
-                QualityCheck::Fmt => o_lower == "fmt" || o_lower == "format",
-                QualityCheck::Clippy => o_lower == "clippy" || o_lower == "lint",
-                QualityCheck::Build => o_lower == "build",
-                QualityCheck::Test => o_lower == "test" || o_lower == "tests",
-                QualityCheck::DocTest => {
-                    o_lower == "doctest" || o_lower == "doc-test" || o_lower == "docs"
-                }
-                QualityCheck::Doc => o_lower == "doc",
-                QualityCheck::Audit => o_lower == "audit",
-                QualityCheck::Deny => o_lower == "deny",
-                QualityCheck::Machete => o_lower == "machete" || o_lower == "deps",
-                QualityCheck::ShellCheck => o_lower == "shell" || o_lower == "shellcheck",
-                QualityCheck::MarkdownLint => o_lower == "markdown" || o_lower == "md",
-                QualityCheck::YamlLint => o_lower == "yaml" || o_lower == "yamllint",
-                QualityCheck::PrivacyCheck => o_lower == "privacy",
-                QualityCheck::SecretScan => o_lower == "secret",
-                QualityCheck::ActionLint => o_lower == "actionlint",
-                _ => false,
+    let o_lower = filter.to_lowercase();
+    ch_name.contains(&o_lower)
+        || match check {
+            QualityCheck::LocLimits => o_lower == "loc",
+            QualityCheck::Fmt => o_lower == "fmt" || o_lower == "format",
+            QualityCheck::Clippy => o_lower == "clippy" || o_lower == "lint",
+            QualityCheck::Build => o_lower == "build",
+            QualityCheck::Test => o_lower == "test" || o_lower == "tests",
+            QualityCheck::DocTest => {
+                o_lower == "doctest" || o_lower == "doc-test" || o_lower == "docs"
             }
-    })
+            QualityCheck::Doc => o_lower == "doc",
+            QualityCheck::Audit => o_lower == "audit",
+            QualityCheck::Deny => o_lower == "deny",
+            QualityCheck::Machete => o_lower == "machete" || o_lower == "deps",
+            QualityCheck::ShellCheck => o_lower == "shell" || o_lower == "shellcheck",
+            QualityCheck::MarkdownLint => o_lower == "markdown" || o_lower == "md",
+            QualityCheck::YamlLint => o_lower == "yaml" || o_lower == "yamllint",
+            QualityCheck::PrivacyCheck => o_lower == "privacy",
+            QualityCheck::SecretScan => o_lower == "secret",
+            QualityCheck::ActionLint => o_lower == "actionlint",
+            _ => false,
+        }
+}
+
+fn matches_filter_list(check: QualityCheck, filters: &[&str]) -> bool {
+    filters
+        .iter()
+        .any(|&filter| check_matches_filter(check, filter))
 }
 
 fn check_matches_when_changed(
@@ -197,6 +202,20 @@ pub fn plan_checks_detailed(
     only: Option<&str>,
     changed_from: Option<&str>,
 ) -> Result<PlanChecksResult, XtaskError> {
+    plan_checks_detailed_excluding(config, tier, only, changed_from, None)
+}
+
+/// Like [`plan_checks_detailed`], but also drops checks matching `--exclude`.
+///
+/// # Errors
+/// Returns `XtaskError` if an invalid tier is specified.
+pub fn plan_checks_detailed_excluding(
+    config: &XtaskConfig,
+    tier: Option<&str>,
+    only: Option<&str>,
+    changed_from: Option<&str>,
+    exclude: Option<&str>,
+) -> Result<PlanChecksResult, XtaskError> {
     let env_tier = std::env::var(&config.env_var_name).ok();
     let selected_tier = tier.or(env_tier.as_deref()).unwrap_or(&config.default_tier);
     let canonical_tier = crate::config::canonical_tier_name(selected_tier);
@@ -209,6 +228,8 @@ pub fn plan_checks_detailed(
     let full_tier_checks = def.checks.clone();
     let only_checks: Option<Vec<&str>> =
         only.map(|only_str| only_str.split(',').map(str::trim).collect());
+    let exclude_checks: Option<Vec<&str>> =
+        exclude.map(|exclude_str| exclude_str.split(',').map(str::trim).collect());
 
     let cp_opt = match changed_from {
         Some(base_sha) => Some(ChangedPaths::from_git(base_sha)?),
@@ -221,12 +242,23 @@ pub fn plan_checks_detailed(
 
     for check in &full_tier_checks {
         if let Some(ref o_list) = only_checks
-            && !matches_only_filter(*check, o_list)
+            && !matches_filter_list(*check, o_list)
         {
             details.push(DetailedCheckSelection {
                 check: *check,
                 selected: false,
                 reason: "excluded by --only filter".to_string(),
+            });
+            continue;
+        }
+
+        if let Some(ref e_list) = exclude_checks
+            && matches_filter_list(*check, e_list)
+        {
+            details.push(DetailedCheckSelection {
+                check: *check,
+                selected: false,
+                reason: "excluded by --exclude filter".to_string(),
             });
             continue;
         }
@@ -265,7 +297,21 @@ pub fn plan_checks(
     only: Option<&str>,
     changed_from: Option<&str>,
 ) -> Result<Vec<QualityCheck>, XtaskError> {
-    let result = plan_checks_detailed(config, tier, only, changed_from)?;
+    plan_checks_excluding(config, tier, only, changed_from, None)
+}
+
+/// Determine which check variants to run, dropping checks matching `--exclude`.
+///
+/// # Errors
+/// Returns `XtaskError` if an invalid tier is specified.
+pub fn plan_checks_excluding(
+    config: &XtaskConfig,
+    tier: Option<&str>,
+    only: Option<&str>,
+    changed_from: Option<&str>,
+    exclude: Option<&str>,
+) -> Result<Vec<QualityCheck>, XtaskError> {
+    let result = plan_checks_detailed_excluding(config, tier, only, changed_from, exclude)?;
     Ok(result.selected_checks)
 }
 

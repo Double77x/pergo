@@ -70,6 +70,8 @@ enum QualitySub {
         only: Option<String>,
         #[arg(long)]
         changed_from: Option<String>,
+        #[arg(long)]
+        exclude: Option<String>,
     },
     /// Explain check selection for the active tier and changed paths.
     Explain {
@@ -79,6 +81,8 @@ enum QualitySub {
         only: Option<String>,
         #[arg(long)]
         changed_from: Option<String>,
+        #[arg(long)]
+        exclude: Option<String>,
     },
     /// Run quality checks.
     Run {
@@ -88,6 +92,8 @@ enum QualitySub {
         only: Option<String>,
         #[arg(long)]
         changed_from: Option<String>,
+        #[arg(long)]
+        exclude: Option<String>,
         /// Autofix what can be fixed before running the checks.
         #[arg(long)]
         fix: bool,
@@ -171,12 +177,14 @@ fn main() {
                 tier,
                 only,
                 changed_from,
+                exclude,
             } => {
-                match quality::plan_checks(
+                match quality::plan_checks_excluding(
                     &config,
                     tier.as_deref(),
                     only.as_deref(),
                     changed_from.as_deref(),
+                    exclude.as_deref(),
                 ) {
                     Ok(checks) => {
                         println!("Planned Checks:");
@@ -192,27 +200,31 @@ fn main() {
                 tier,
                 only,
                 changed_from,
+                exclude,
             } => handle_quality_explain(
                 &config,
                 tier.as_deref(),
                 only.as_deref(),
                 changed_from.as_deref(),
+                exclude.as_deref(),
             ),
             QualitySub::Run {
                 tier,
                 only,
                 changed_from,
+                exclude,
                 fix,
             } => handle_quality_run(
                 &config,
                 tier.as_deref(),
                 only.as_deref(),
                 changed_from.as_deref(),
+                exclude.as_deref(),
                 fix,
             ),
             QualitySub::Status { tier } => handle_quality_status(&config, tier.as_deref()),
         },
-        Cmd::QualityGates { fix } => handle_quality_run(&config, None, None, None, fix),
+        Cmd::QualityGates { fix } => handle_quality_run(&config, None, None, None, None, fix),
         Cmd::Report { sub } => match sub {
             ReportSub::GithubSummary => handle_github_summary(),
         },
