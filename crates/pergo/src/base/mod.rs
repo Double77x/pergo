@@ -5,4 +5,5 @@ pub mod config;
 pub mod console;
 pub mod elevate;
 pub mod model;
+pub mod storage;
 pub mod util;

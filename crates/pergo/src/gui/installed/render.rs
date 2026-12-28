@@ -447,7 +447,7 @@ impl PergoApp {
                     )
                     .separator()
                     .item(
-                        PopupMenuItem::new("Open config folder")
+                        PopupMenuItem::new("Open data folder")
                             .icon(Icon::new(IconName::FolderOpen))
                             .on_click(|_, _, _| crate::ui::widgets::open_config_folder()),
                     )

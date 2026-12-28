@@ -709,7 +709,7 @@ p code, .faq-body li code, .release-card li code {
         <span class="why-icon" aria-hidden="true"><svg class="icon"><use href="#i-zap"></use></svg></span>
         <div>
           <h3>Fast and portable</h3>
-          <p>One <code>pergo.exe</code> with no installer and no console windows. Settings, themes, and backups live next to the exe, and the Installed list loads from a cache while a fresh scan runs.</p>
+          <p>One <code>pergo.exe</code> with no installer and no console windows. Settings, themes, backups, and cache live in <code>%APPDATA%\pergo</code> by default, and the Installed list loads from a cache while a fresh scan runs.</p>
         </div>
       </div>
     </div>
@@ -828,11 +828,11 @@ p code, .faq-body li code, .release-card li code {
       </article>
       <article class="card card-hover app-card">
         <h3>Fast start</h3>
-        <p>The Installed list is cached in <code>%APPDATA%\pergo\cache.json</code>, while Updates always scan fresh in the background.</p>
+        <p>The Installed list is cached in <code>%APPDATA%\pergo\cache.json</code> by default, while Updates always scan fresh in the background.</p>
       </article>
       <article class="card card-hover app-card">
-        <h3>Portable settings</h3>
-        <p><code>pergo.config.json</code>, imported themes in <code>themes</code>, and registry backups in <code>backups</code> live next to the exe.</p>
+        <h3>One data folder</h3>
+        <p><code>pergo.config.json</code>, imported themes in <code>themes</code>, registry backups in <code>backups</code>, and the cache live in <code>%APPDATA%\pergo</code>. Change the folder in Settings &gt; General.</p>
       </article>
       <article class="card card-hover app-card">
         <h3>Fonts</h3>
@@ -924,7 +924,7 @@ p code, .faq-body li code, .release-card li code {
   <div class="wrap">
     <div class="section-head">
       <h2 id="install-title">Install</h2>
-      <p class="section-lead">Pergo has no installer. Download one portable exe and run it. Settings, themes, and backups stay in the same folder.</p>
+      <p class="section-lead">Pergo has no installer. Download one portable exe and run it. Your settings and backups live in <code>%APPDATA%\pergo</code>.</p>
     </div>
     <div class="install-grid">
       <div class="card card-pad">
@@ -934,7 +934,7 @@ p code, .faq-body li code, .release-card li code {
             <span class="step-num" aria-hidden="true">1</span>
             <div>
               <h4>Download and place the exe</h4>
-              <p>Get <code>pergo.exe</code> from <a href="https://github.com/Double77x/pergo/releases">Releases</a> and put it in any folder. Settings, themes, and backups stay in that folder. The release exe is built for x64 Windows 10 and 11.</p>
+              <p>Get <code>pergo.exe</code> from <a href="https://github.com/Double77x/pergo/releases">Releases</a> and put it in any folder. Settings live in <code>%APPDATA%\pergo</code>; you can change the folder in Settings. The release exe is built for x64 Windows 10 and 11.</p>
             </div>
           </li>
           <li class="step">
@@ -1023,12 +1023,13 @@ if ($actual -eq $expected) { 'OK' } else { 'MISMATCH' }</code></pre>
           <svg class="icon faq-icon" aria-hidden="true"><use href="#i-plus"></use></svg>
         </summary>
         <div class="faq-body">
-          <p>Pergo installs no services and makes no registry changes on its own. It keeps these files:</p>
+          <p>Pergo installs no services. It keeps its files in one data folder, <code>%APPDATA%\pergo</code> by default, and writes one registry value when you pick a custom folder:</p>
           <ul>
-            <li><code>pergo.config.json</code> next to the exe: your settings.</li>
-            <li><code>themes/</code> next to the exe: imported theme files.</li>
-            <li><code>backups/</code> next to the exe: registry keys saved before delete. Backups older than 5 days are removed by default; set 0 to keep them.</li>
-            <li><code>%APPDATA%\pergo\cache.json</code>: the Installed list cache.</li>
+            <li><code>pergo.config.json</code>: your settings.</li>
+            <li><code>themes/</code>: imported theme files.</li>
+            <li><code>backups/</code>: registry keys saved before delete. Backups older than 5 days are removed by default; set 0 to keep them.</li>
+            <li><code>cache.json</code>, <code>release-cache.json</code>, <code>uninstalled.json</code>, and <code>icons/</code>: cache and uninstall history.</li>
+            <li><code>HKCU\Software\Pergo\DataDir</code>: the custom data folder path, when you set one in Settings &gt; General.</li>
             <li><code>%TEMP%\pergo-job-*</code>: short-lived folders for elevated Chocolatey jobs, removed when the job ends.</li>
           </ul>
           <p>Leftover cleanup sends files and folders to the Recycle Bin and backs up registry keys before delete. Junk and cache cleaning removes the selected items after you confirm.</p>
@@ -1058,7 +1059,7 @@ if ($actual -eq $expected) { 'OK' } else { 'MISMATCH' }</code></pre>
           <svg class="icon faq-icon" aria-hidden="true"><use href="#i-plus"></use></svg>
         </summary>
         <div class="faq-body">
-          <p><code>pergo.config.json</code> sits next to <code>pergo.exe</code>. Keep the exe and its files together if you move Pergo. The Installed cache is in <code>%APPDATA%\pergo\cache.json</code>.</p>
+          <p>Settings, imported themes, registry backups, and cache live in <code>%APPDATA%\pergo</code>. Use Settings &gt; General to move the folder; Pergo moves the files with it.</p>
         </div>
       </details>
       <details>

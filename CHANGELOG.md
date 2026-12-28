@@ -6,8 +6,9 @@ All notable changes to Pergo are documented here. The format follows [Keep a Cha
 
 ### Added
 
+- Pergo data folder: settings, imported themes, registry backups, and cache live in `%APPDATA%\pergo` by default. Settings > General > Storage shows the folder, opens it, and can move it to any folder (saved in `HKCU\Software\Pergo\DataDir`) or back to the default.
 - GUI asks for administrator rights once at startup (`run_as_admin` setting), so Winget, Chocolatey, and other updates run without more UAC prompts. The Help popover explains this, and Settings has a toggle for it.
-- Custom user themes: import a theme JSON file or pick a VS Code theme installed on the PC from Settings > Theme. Imported themes are copied to the portable `themes` folder.
+- Custom user themes: import a theme JSON file or pick a VS Code theme installed on the PC from Settings > Theme. Imported themes are copied to the `themes` folder in the data folder.
 - Main cards are more translucent over the acrylic backdrop and follow the selected theme.
 - Settings > Appearance has a Glass material choice: Acrylic (live blur of the windows behind, heavy on the GPU, default) or Mica (fast wallpaper tint, no blur).
 - Release workflow builds, checks, and attaches `pergo.exe` to GitHub Releases on version tags and manual runs.

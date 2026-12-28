@@ -157,7 +157,7 @@ impl PergoApp {
                 )
                 .separator()
                 .item(
-                    PopupMenuItem::new("Open config folder")
+                    PopupMenuItem::new("Open data folder")
                         .icon(Icon::new(IconName::FolderOpen))
                         .on_click(|_, _, _| open_config_folder()),
                 )

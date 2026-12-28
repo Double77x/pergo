@@ -1,7 +1,8 @@
 //! Settings General and Sources pages.
 
 use super::{Modal, PergoApp, section, toggle_row};
-use crate::base::config::AutoSelect;
+use crate::base::config::{AutoSelect, Config};
+use crate::base::storage;
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::truncated_text;
 use gpui_kit::assets::IconName as AssetIconName;
@@ -9,6 +10,7 @@ use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::*;
+use std::time::Duration;
 
 impl PergoApp {
     pub(super) fn render_settings_sources(&self, cx: &mut Context<Self>) -> Div {
@@ -114,16 +116,91 @@ impl PergoApp {
             .gap(theme::GAP_LG)
             .child(section("Behavior", behavior_rows))
             .child(section(
-                "Cache",
-                vec![Self::render_cache_settings_row(cx).into_any_element()],
+                "Storage",
+                vec![
+                    Self::render_data_folder_row(cx).into_any_element(),
+                    Self::render_cache_settings_row(cx).into_any_element(),
+                ],
             ))
     }
 
-    /// Settings row for Pergo's own caches: where they live, a button to
-    /// open the folder in Explorer, and a button to clear them.
-    fn render_cache_settings_row(cx: &mut Context<Self>) -> Div {
-        let folder = crate::sources::cache::dir();
+    /// Settings row for the data folder: where settings, backups, themes,
+    /// and cache live, with buttons to open it and move it to another folder.
+    fn render_data_folder_row(cx: &mut Context<Self>) -> Div {
+        let folder = Config::dir();
         let folder_text = folder.to_string_lossy().into_owned();
+        let row = div()
+            .h(theme::H_ROW_TALL)
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(theme::GAP_SM)
+            .px(theme::LIST_ROW_PAD)
+            .py(theme::GAP_SM)
+            .border_b_1()
+            .border_color(theme::line())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(theme::GAP_XS)
+                    .child(
+                        div()
+                            .line_height(px(18.))
+                            .text_size(px(13.))
+                            .text_color(theme::text())
+                            .child("Pergo data"),
+                    )
+                    .child(
+                        theme::type_mono(truncated_text("set-data-path", folder_text))
+                            .line_height(px(18.))
+                            .text_size(px(12.))
+                            .text_color(theme::text_subtle()),
+                    ),
+            )
+            .child(
+                theme::button_with_icon(
+                    "set-data-open",
+                    AssetIconName::FolderOpen,
+                    "Open folder",
+                    ButtonKind::Standard,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let _ = std::fs::create_dir_all(&folder);
+                    match crate::base::util::open_folder(&folder) {
+                        Ok(()) => this.push_log(format!(
+                            "Opened the Pergo data folder: {}",
+                            folder.display()
+                        )),
+                        Err(e) => this.push_log(format!("    FAIL {e}")),
+                    }
+                    cx.notify();
+                })),
+            )
+            .child(
+                theme::button("set-data-change", "Change folder", ButtonKind::Standard).on_click(
+                    cx.listener(|this, _, window, cx| {
+                        this.choose_data_folder(window, cx);
+                    }),
+                ),
+            );
+        if storage::is_custom() {
+            row.child(
+                theme::button("set-data-default", "Use default", ButtonKind::Standard).on_click(
+                    cx.listener(|this, _, window, cx| {
+                        this.use_default_data_folder(window, cx);
+                    }),
+                ),
+            )
+        } else {
+            row
+        }
+    }
+
+    /// Settings row for Pergo's own caches, with a button to clear them.
+    fn render_cache_settings_row(cx: &mut Context<Self>) -> Div {
         div()
             .h(theme::H_ROW_TALL)
             .flex_none()
@@ -147,30 +224,12 @@ impl PergoApp {
                             .child("Pergo cache"),
                     )
                     .child(
-                        theme::type_mono(truncated_text("set-cache-path", folder_text))
+                        div()
                             .line_height(px(18.))
                             .text_size(px(12.))
-                            .text_color(theme::text_subtle()),
+                            .text_color(theme::text_subtle())
+                            .child("Installed list, release info, and cached icons."),
                     ),
-            )
-            .child(
-                theme::button_with_icon(
-                    "set-cache-open",
-                    AssetIconName::FolderOpen,
-                    "Open folder",
-                    ButtonKind::Standard,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let _ = std::fs::create_dir_all(&folder);
-                    match crate::base::util::open_folder(&folder) {
-                        Ok(()) => this.push_log(format!(
-                            "Opened the Pergo cache folder: {}",
-                            folder.display()
-                        )),
-                        Err(e) => this.push_log(format!("    FAIL {e}")),
-                    }
-                    cx.notify();
-                })),
             )
             .child(
                 theme::button_with_icon(
@@ -184,5 +243,67 @@ impl PergoApp {
                     cx.notify();
                 })),
             )
+    }
+
+    /// Pick a folder for all Pergo data and move the files there.
+    fn choose_data_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(hwnd) = crate::ui::dialogs::window_hwnd(window) else {
+            self.show_toast(
+                "Could not open the folder dialog.".to_string(),
+                None,
+                Duration::from_millis(2400),
+                cx,
+            );
+            return;
+        };
+        let Some(target) = crate::ui::dialogs::open_folder_dialog(hwnd) else {
+            return;
+        };
+        self.move_data_folder(&target, window, cx);
+    }
+
+    /// Move all Pergo data back to the default folder.
+    fn use_default_data_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_data_folder(&storage::default_dir(), window, cx);
+    }
+
+    fn move_data_folder(
+        &mut self,
+        target: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let old = Config::dir();
+        if storage::same_path(&old, target) {
+            return;
+        }
+        // Write the current settings first so the moved config is up to date.
+        self.config.save();
+        match storage::move_to(target) {
+            Ok(true) => {
+                self.config
+                    .relocate_theme_paths(&old.join("themes"), &target.join("themes"));
+                self.config.save();
+                // Imported theme entries carry old paths; reload them on next open.
+                self.themes.clear();
+                self.themes_loaded = false;
+                self.backups = crate::system::backup::list();
+                self.apply_effective_palette(window, cx);
+                self.push_log(format!("Moved Pergo data to {}", target.display()));
+                self.show_toast(
+                    "Data folder moved".to_string(),
+                    None,
+                    Duration::from_millis(2400),
+                    cx,
+                );
+                cx.notify();
+            }
+            Ok(false) => {}
+            Err(e) => {
+                self.push_log(format!("    FAIL {e}"));
+                self.show_toast(e, None, Duration::from_millis(3600), cx);
+                cx.notify();
+            }
+        }
     }
 }

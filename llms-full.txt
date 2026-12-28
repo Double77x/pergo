@@ -36,7 +36,8 @@ programs, Microsoft Store) with uninstall and leftover cleanup. Caches merges
 manager cache clearing with junk cleanup. Package manager logic lives in
 `crates/pergo/src/managers/`. The GUI asks for administrator rights at startup;
 Chocolatey updates then run without more UAC prompts. Settings, imported themes,
-and registry backups live next to the executable.
+registry backups, and cache live in the data folder (`%APPDATA%\pergo` by
+default).
 
 ## Repository Map
 
@@ -117,7 +118,7 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
 - **Uninstall without leftovers.** Every uninstall runs through the right manager, built-in uninstaller, MSI, or `Remove-AppxPackage`. Pergo then finds the folders, shortcuts, and registry keys that were left behind.
 - **Clean up what builds up.** Package caches, junk files, browser caches, startup entries, and broken uninstall registry keys are in the same window, with a confirmation before anything is removed.
 - **Safe by default.** Nothing in Windows changes without your action. Leftover files go to the Recycle Bin, registry keys are saved to `backups` before delete, and the scanner skips system folders and data that belongs to other apps.
-- **Fast and portable.** One `pergo.exe` with no installer and no console windows. Settings, themes, and backups live next to the exe, and the Installed list loads from a cache while a fresh scan runs.
+- **Fast and portable.** One `pergo.exe` with no installer and no console windows. Settings, themes, backups, and cache live in `%APPDATA%\pergo` by default, and the Installed list loads from a cache while a fresh scan runs.
 
 ## Features
 
@@ -147,8 +148,8 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
 - **Queue and stop.** Start another action while a job runs and it waits in a queue. Pause, reorder, or cancel the queue from the app logo. Stop ends a running command and its child processes.
 - **One administrator prompt.** The desktop app asks for administrator rights once at startup, so updates run without more UAC prompts. Turn it off in Settings; Chocolatey updates then start one hidden elevated helper per job.
 - **Release age policy.** Set a minimum release age in Settings to hide and block upgrades that are too new.
-- **Fast start.** The Installed list is cached in `%APPDATA%\pergo\cache.json`, while Updates always scan fresh in the background.
-- **Portable settings.** `pergo.config.json`, imported themes in `themes`, and registry backups in `backups` live next to the exe.
+- **Fast start.** The Installed list is cached in the data folder (`%APPDATA%\pergo\cache.json` by default), while Updates always scan fresh in the background.
+- **One data folder.** `pergo.config.json`, imported themes in `themes`, registry backups in `backups`, and the cache live in `%APPDATA%\pergo`. Change the folder in Settings > General.
 - **Fonts.** Settings > Font picks any installed font.
 - **Terminal and script modes.** `--tui` starts a terminal updater. `--list` and `--list-programs` print tab-separated text and exit.
 
@@ -166,7 +167,7 @@ pergo --elevated-job <plan.json>  Internal helper for Chocolatey jobs
 
 ## Install
 
-Pergo has no installer. Download `pergo.exe` from [Releases](../../releases/latest), put it in any folder, and run it. Settings, themes, and backups stay in that folder. The release exe is built for x64 Windows 10 and 11.
+Pergo has no installer. Download `pergo.exe` from [Releases](../../releases/latest), put it in any folder, and run it. Settings live in `%APPDATA%\pergo`; change the folder in Settings. The release exe is built for x64 Windows 10 and 11.
 
 On first run the desktop app asks Windows for administrator rights, so updates need no more UAC prompts. You can decline; the app still works, and Chocolatey updates ask once per job. To stop the startup prompt, turn off **Run as administrator at startup** in Settings.
 
@@ -210,12 +211,13 @@ Only for work that needs it. The desktop app asks for administrator rights once 
 <details>
 <summary><b>What does Pergo change on my system?</b></summary>
 
-Pergo installs no services and makes no registry changes on its own. It keeps these files:
+Pergo installs no services. It keeps its files in one data folder, `%APPDATA%\pergo` by default, and writes one registry value when you pick a custom folder:
 
-- `pergo.config.json` next to the exe: your settings.
-- `themes/` next to the exe: imported theme files.
-- `backups/` next to the exe: registry keys saved before delete. Backups older than 5 days are removed by default; set 0 to keep them.
-- `%APPDATA%\pergo\cache.json`: the Installed list cache.
+- `pergo.config.json`: your settings.
+- `themes/`: imported theme files.
+- `backups/`: registry keys saved before delete. Backups older than 5 days are removed by default; set 0 to keep them.
+- `cache.json`, `release-cache.json`, `uninstalled.json`, and `icons/`: cache and uninstall history.
+- `HKCU\Software\Pergo\DataDir`: the custom data folder path, when you set one in Settings > General.
 - `%TEMP%\pergo-job-*`: short-lived folders for elevated Chocolatey jobs, removed when the job ends.
 
 Leftover cleanup sends files and folders to the Recycle Bin and backs up registry keys before delete. Junk and cache cleaning removes the selected items after you confirm.
@@ -239,7 +241,7 @@ Leftover items start unselected. Nothing is deleted until you select items and c
 <details>
 <summary><b>Where do my settings live?</b></summary>
 
-`pergo.config.json` sits next to `pergo.exe`. Keep the exe and its files together if you move Pergo. The Installed cache is in `%APPDATA%\pergo\cache.json`.
+Settings, imported themes, registry backups, and cache live in `%APPDATA%\pergo`. Use Settings > General to move the folder; Pergo moves the files with it.
 
 </details>
 
@@ -374,7 +376,8 @@ Pergo is a verb from classical Latin. *Pergo* (infinitive *pergere*) means "to g
 - `crates/pergo/`: the application crate.
   - `src/main.rs`: entry point, CLI flags, `--elevated-job` helper entry. The
     source tree is grouped by domain; `main.rs` is the only file at the root.
-    - `src/base/`: `config.rs` (portable settings), `model.rs` (`Package`,
+    - `src/base/`: `config.rs` (settings), `storage.rs` (data folder:
+      `%APPDATA%\pergo` by default, custom folder in HKCU, move), `model.rs` (`Package`,
     `InstalledItem`, `Program`, `CleanupTarget`, and feature types), `util.rs`
     (formatting, env expansion, command parsing), `elevate.rs` (administrator
     relaunch and UAC helper for Chocolatey jobs), `console.rs` (parent console
@@ -476,8 +479,8 @@ All agents read `.agents/skills/` directly. The repository has no tool-specific 
 - **Elevation:** The GUI asks for administrator rights once at startup with `elevate::relaunch_elevated()` (`ShellExecuteExW("runas")`) when `Config::run_as_admin` is true. Updates then run in the elevated process with no more UAC prompts. If the user declines, the GUI continues unelevated: when `elevate::is_elevated()` is false, run all choco packages of a job in one hidden elevated copy of `pergo.exe --elevated-job <plan.json>` (one UAC prompt). Never run choco directly from an unelevated worker.
 - **GUI:** GPUI + gpui-kit, default theme from `src/ui/theme.rs`. Use the app's own tokens and widgets; do not hand-roll new colors. Any label that can truncate must use `widgets::truncated_text` or `column_label`; both show the themed full-text hover tooltip. Every table uses `gui/table/` (sortable headers, resizable columns, Columns popover) with keys namespaced per view (`updates.`, `installed.`, `install.`, `leftovers.`, `autorun.`, `services.`, `caches.`). Every list card has a filter box in its toolbar. The Cargo package and the release binary are both named `pergo` (`pergo.exe`).
 - **UI style:** follow `docs/style.md`. It lists the 24 UI principles (no colored left borders, delete extra text, never nest modals, plain copy, no layout shift, full-row click, one skeleton, no gradients, no emoji icons, no fake live dots, no eyebrow labels, working scrollbars, action-named buttons, fewer font sizes, plain characters, real numbers, reuse components), the 4 px spacing scale (`GAP_XS` 4, `GAP_SM` 8, `GAP_MD` 12, `GAP_LG` 16, `CARD_PAD` 16, `MODAL_PAD` 20), the modal skeleton (`MODAL_W` 440, `MODAL_LIST_H` 300, one-line rows with `check_slot`) and the table standard (sortable headers, resizable columns, Columns popover). Every new table and modal must use this standard. Do not use off-grid spacing values (1, 2, 6, 10, 14) except for borders.
-- **Themes:** selected theme path is stored in `Config.theme`. Imported files are copied to `<exe folder>/themes`; VS Code themes are read in place from installed extension folders. Load with `themes::load_theme`, then `theme::set_palette` and `theme::refresh`.
-- **Settings:** portable, stored in `pergo.config.json` next to the executable. Registry backups live in `<exe folder>/backups`. Add `#[serde(deny_unknown_fields)]` to new config structs.
+- **Themes:** selected theme path is stored in `Config.theme`. Imported files are copied to `<data folder>/themes`; VS Code themes are read in place from installed extension folders. Load with `themes::load_theme`, then `theme::set_palette` and `theme::refresh`.
+- **Settings:** stored in `pergo.config.json` in the data folder (`%APPDATA%\pergo` by default). A custom data folder is saved in `HKCU\Software\Pergo\DataDir`; backups live in `<data folder>/backups`. Add `#[serde(deny_unknown_fields)]` to new config structs.
 - **Dependencies:** declare versions in `[workspace.dependencies]` in the root `Cargo.toml`; application crates inherit them with `.workspace = true`.
 - **Safety on the dev machine:** do not run real package updates, uninstalls, leftover deletes, cache/junk wipes, cleaners, free-space erase, or unrecoverable deletes on the user's system unless the user asks. Delete temporary test files afterwards. Files go to the Recycle Bin and registry keys are backed up before delete; keep destructive confirmations.
 - **Do not edit `Cargo.lock` by hand.** Use `cargo` commands.
@@ -566,7 +569,7 @@ Pergo runs package manager commands on behalf of the user and can start an eleva
 
 - The elevated helper: `pergo.exe --elevated-job <plan.json>` runs only the Chocolatey packages listed in the plan. It must not run arbitrary commands, and it must keep the plan file in a private temporary directory.
 - Command construction: package IDs come from manager output and are passed as separate process arguments, never through a visible shell.
-- Settings: `pergo.config.json` is plain JSON next to the executable. It holds preferences only, no secrets.
+- Settings: `pergo.config.json` is plain JSON in the data folder (`%APPDATA%\pergo` by default). It holds preferences only, no secrets. A custom data folder path is saved in `HKCU\Software\Pergo\DataDir`.
 - Elevated job folders (`%TEMP%\pergo-job-*`) are deleted by the caller after the job finishes.
 
 ## Supported versions
@@ -596,7 +599,8 @@ crates/pergo/src/
   main.rs        CLI flags (--tui, --list, --list-programs, --help, --version),
                  --elevated-job helper mode; the only file at the root
   base/
-    config.rs         portable settings (`pergo.config.json` next to the exe)
+    config.rs         settings (`pergo.config.json` in the data folder)
+    storage.rs        data folder (`%APPDATA%\pergo`, custom path in HKCU) and move
     model.rs          `Package`, `InstalledItem`, `Program`, `CleanupTarget`,
                       leftover, autorun, junk, cleaner, backup, Store, tool types
     util.rs           formatting, env expansion, command-line parsing
@@ -606,7 +610,7 @@ crates/pergo/src/
   sources/
     inventory.rs      nine Installed sources, dedupe, registry matching, counts
     scan.rs           parallel update and installed scans (one thread per source)
-    cache.rs          `%APPDATA%\pergo\cache.json` installed list cache
+    cache.rs          data folder cache (`cache.json`, release info, icons)
     programs.rs       Registry uninstall entries and MSI/built-in uninstaller
     store.rs          Microsoft Store app listing and Remove-AppxPackage
     catalog.rs        Install tab search: winget/scoop/choco, npm registry, PyPI
@@ -630,7 +634,7 @@ crates/pergo/src/
     evidence.rs       free space erase (Evidence remover)
     unrecoverable.rs  overwrite and delete files permanently
   system/
-    registry.rs       registry read/delete helpers
+    registry.rs       registry read/write/delete helpers
     registry_paths.rs shared uninstall registry roots for program scans
     backup.rs         registry backup list, restore, delete
     autorun.rs        startup registry keys, Startup folder, and services
@@ -1054,23 +1058,30 @@ refreshes the DWM frame so the tint follows the theme. `glass_opacity` scales
 the frame alpha from the card alpha; when the backdrop is off, card and frame
 alphas are forced to 1.0. Settings > Appearance shows the Glass material row
 with Acrylic and Mica buttons and text for the effective mode.
-Imported theme files are copied to `<exe folder>/themes`.
+Imported theme files are copied to `<data folder>/themes`.
 `themes::vscode_themes` lists themes from VS Code and common forks installed
 in the user profile. Applying a palette calls `theme::set_palette` and
 `theme::refresh`. The Settings Help page has a search box (`help_filter`) that
 filters topics by title, detail, or section label.
 
-`Config::path()` is `<exe folder>/pergo.config.json`. Table keys are namespaced
-per view (`updates.name`, `installed.name`).
+`Config::path()` is `<data folder>/pergo.config.json`. `storage::dir()` returns
+the data folder: `%APPDATA%\pergo` by default, or the custom folder saved in
+`HKCU\Software\Pergo\DataDir`. When the custom folder is missing, Pergo falls
+back to the default folder. Settings > General > Storage shows the data folder
+with Open folder, Change folder, and Use default actions. `storage::move_to`
+moves `pergo.config.json`, `backups/`, `themes/`, `cache.json`,
+`release-cache.json`, `uninstalled.json`, and `icons/`, updates the registry
+setting, and rewrites saved theme paths with `Config::relocate_theme_paths`.
+Table keys are namespaced per view (`updates.name`, `installed.name`).
 
-`cache.rs` saves the Installed list to `%APPDATA%\pergo\cache.json`. Old
+`cache.rs` saves the Installed list to `<data folder>/cache.json`. Old
 `Package` rows load as minimal `InstalledItem` rows. On start the GUI shows these
 rows at once while a fresh installed scan runs; the first live scan message
 replaces the cached rows. The Updates page is never cached: it always starts
 from a fresh scan. Release lookups start as rows arrive, and each lookup result
 updates the table as it finishes.
 
-Registry backups live in the `backups` folder next to the app
+Registry backups live in the `backups` folder inside the data folder
 (`backup::backups_dir`). `backup::create_registry_backup` saves a key before
 deletion; Backups can restore or delete a saved file. `Config.backup_retention_days`
 defaults to 5 days and accepts 1-365 days; `0` keeps backups forever.

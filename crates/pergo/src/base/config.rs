@@ -1,10 +1,10 @@
-//! Portable settings stored in `pergo.config.json` next to the executable.
+//! Settings stored in `pergo.config.json` in the Pergo data folder.
 
 use crate::base::model::Package;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Largest minimum release age accepted in settings.
 pub const MAX_RELEASE_AGE_DAYS: u32 = 365;
@@ -192,18 +192,27 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Folder that holds the portable config and the `themes` folder.
+    /// Folder that holds the settings, backups, themes, and cache.
     pub fn dir() -> PathBuf {
-        std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
-            .unwrap_or_else(|| PathBuf::from("."))
+        crate::base::storage::dir()
     }
 
-    /// Settings file path. Pergo is portable, so the file lives in the same
-    /// folder as the executable.
+    /// Settings file path in the data folder.
     pub fn path() -> PathBuf {
         Self::dir().join("pergo.config.json")
+    }
+
+    /// Rewrite saved theme paths after the data folder moves. Themes inside
+    /// the old `themes` folder follow the folder; VS Code themes keep their
+    /// original path.
+    pub fn relocate_theme_paths(&mut self, old_themes: &Path, new_themes: &Path) {
+        for slot in [&mut self.theme, &mut self.theme_light, &mut self.theme_dark] {
+            if let Some(path) = slot.as_deref()
+                && let Ok(rest) = Path::new(path).strip_prefix(old_themes)
+            {
+                *slot = Some(new_themes.join(rest).to_string_lossy().into_owned());
+            }
+        }
     }
 
     /// Read settings from `pergo.config.json`, or use defaults.
@@ -612,6 +621,22 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&config).unwrap_or_default())
                 .unwrap_or_default();
         assert!(loaded.sidebar_collapsed);
+    }
+
+    #[test]
+    fn relocate_theme_paths_moves_imported_themes_only() {
+        use std::path::Path;
+        let mut config = Config {
+            theme_light: Some(r"C:\old\themes\light.json".to_string()),
+            theme_dark: Some(r"C:\vscode\dark.json".to_string()),
+            ..Config::default()
+        };
+        config.relocate_theme_paths(Path::new(r"C:\old\themes"), Path::new(r"C:\new\themes"));
+        assert_eq!(
+            config.theme_light.as_deref(),
+            Some(r"C:\new\themes\light.json")
+        );
+        assert_eq!(config.theme_dark.as_deref(), Some(r"C:\vscode\dark.json"));
     }
 
     #[test]

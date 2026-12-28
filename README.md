@@ -35,7 +35,7 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
 - **Uninstall without leftovers.** Every uninstall runs through the right manager, built-in uninstaller, MSI, or `Remove-AppxPackage`. Pergo then finds the folders, shortcuts, and registry keys that were left behind.
 - **Clean up what builds up.** Package caches, junk files, browser caches, startup entries, and broken uninstall registry keys are in the same window, with a confirmation before anything is removed.
 - **Safe by default.** Nothing in Windows changes without your action. Leftover files go to the Recycle Bin, registry keys are saved to `backups` before delete, and the scanner skips system folders and data that belongs to other apps.
-- **Fast and portable.** One `pergo.exe` with no installer and no console windows. Settings, themes, and backups live next to the exe, and the Installed list loads from a cache while a fresh scan runs.
+- **Fast and portable.** One `pergo.exe` with no installer and no console windows. Settings, themes, backups, and cache live in `%APPDATA%\pergo` by default, and the Installed list loads from a cache while a fresh scan runs.
 
 ## Features
 
@@ -65,8 +65,8 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
 - **Queue and stop.** Start another action while a job runs and it waits in a queue. Pause, reorder, or cancel the queue from the app logo. Stop ends a running command and its child processes.
 - **One administrator prompt.** The desktop app asks for administrator rights once at startup, so updates run without more UAC prompts. Turn it off in Settings; Chocolatey updates then start one hidden elevated helper per job.
 - **Release age policy.** Set a minimum release age in Settings to hide and block upgrades that are too new.
-- **Fast start.** The Installed list is cached in `%APPDATA%\pergo\cache.json`, while Updates always scan fresh in the background.
-- **Portable settings.** `pergo.config.json`, imported themes in `themes`, and registry backups in `backups` live next to the exe.
+- **Fast start.** The Installed list is cached in the data folder (`%APPDATA%\pergo\cache.json` by default), while Updates always scan fresh in the background.
+- **One data folder.** `pergo.config.json`, imported themes in `themes`, registry backups in `backups`, and the cache live in `%APPDATA%\pergo`. Change the folder in Settings > General.
 - **Fonts.** Settings > Font picks any installed font.
 - **Terminal and script modes.** `--tui` starts a terminal updater. `--list` and `--list-programs` print tab-separated text and exit.
 
@@ -84,7 +84,7 @@ pergo --elevated-job <plan.json>  Internal helper for Chocolatey jobs
 
 ## Install
 
-Pergo has no installer. Download `pergo.exe` from [Releases](../../releases/latest), put it in any folder, and run it. Settings, themes, and backups stay in that folder. The release exe is built for x64 Windows 10 and 11.
+Pergo has no installer. Download `pergo.exe` from [Releases](../../releases/latest), put it in any folder, and run it. Settings live in `%APPDATA%\pergo`; change the folder in Settings. The release exe is built for x64 Windows 10 and 11.
 
 On first run the desktop app asks Windows for administrator rights, so updates need no more UAC prompts. You can decline; the app still works, and Chocolatey updates ask once per job. To stop the startup prompt, turn off **Run as administrator at startup** in Settings.
 
@@ -128,12 +128,13 @@ Only for work that needs it. The desktop app asks for administrator rights once 
 <details>
 <summary><b>What does Pergo change on my system?</b></summary>
 
-Pergo installs no services and makes no registry changes on its own. It keeps these files:
+Pergo installs no services. It keeps its files in one data folder, `%APPDATA%\pergo` by default, and writes one registry value when you pick a custom folder:
 
-- `pergo.config.json` next to the exe: your settings.
-- `themes/` next to the exe: imported theme files.
-- `backups/` next to the exe: registry keys saved before delete. Backups older than 5 days are removed by default; set 0 to keep them.
-- `%APPDATA%\pergo\cache.json`: the Installed list cache.
+- `pergo.config.json`: your settings.
+- `themes/`: imported theme files.
+- `backups/`: registry keys saved before delete. Backups older than 5 days are removed by default; set 0 to keep them.
+- `cache.json`, `release-cache.json`, `uninstalled.json`, and `icons/`: cache and uninstall history.
+- `HKCU\Software\Pergo\DataDir`: the custom data folder path, when you set one in Settings > General.
 - `%TEMP%\pergo-job-*`: short-lived folders for elevated Chocolatey jobs, removed when the job ends.
 
 Leftover cleanup sends files and folders to the Recycle Bin and backs up registry keys before delete. Junk and cache cleaning removes the selected items after you confirm.
@@ -157,7 +158,7 @@ Leftover items start unselected. Nothing is deleted until you select items and c
 <details>
 <summary><b>Where do my settings live?</b></summary>
 
-`pergo.config.json` sits next to `pergo.exe`. Keep the exe and its files together if you move Pergo. The Installed cache is in `%APPDATA%\pergo\cache.json`.
+Settings, imported themes, registry backups, and cache live in `%APPDATA%\pergo`. Use Settings > General to move the folder; Pergo moves the files with it.
 
 </details>
 

@@ -439,7 +439,7 @@ pub fn source_color(src: &str) -> Rgba {
     theme::source_color(base)
 }
 
-/// Open the portable config folder in Explorer.
+/// Open the Pergo data folder in Explorer.
 pub fn open_config_folder() {
     let dir = Config::dir();
     let _ = std::fs::create_dir_all(&dir);

@@ -24,18 +24,13 @@ pub struct ScanCache {
 
 /// Cache file path in the user's app data folder.
 pub fn path() -> PathBuf {
-    std::env::var("APPDATA").map_or_else(
-        |_| crate::base::config::Config::dir().join("cache.json"),
-        |base| PathBuf::from(base).join("pergo").join("cache.json"),
-    )
+    crate::base::storage::dir().join("cache.json")
 }
 
 /// Folder holding every Pergo cache file: the installed list cache, the
 /// release-info cache, and the cached icons subfolder.
 pub fn dir() -> PathBuf {
-    path()
-        .parent()
-        .map_or_else(crate::base::config::Config::dir, Path::to_path_buf)
+    crate::base::storage::dir()
 }
 
 fn remove_counting(file: &Path) -> u64 {

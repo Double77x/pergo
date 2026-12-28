@@ -7,9 +7,9 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
-    KEY_WRITE, REG_DWORD, REG_EXPAND_SZ, REG_SAM_FLAGS, REG_SZ, REG_VALUE_TYPE, RegCloseKey,
-    RegDeleteKeyExW, RegDeleteTreeW, RegDeleteValueW, RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW,
-    RegQueryValueExW,
+    KEY_WRITE, REG_DWORD, REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SAM_FLAGS, REG_SZ,
+    REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteKeyExW, RegDeleteTreeW, RegDeleteValueW,
+    RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -211,6 +211,58 @@ pub fn get_string(key: &RegKey, name: &str) -> Option<String> {
     Some(utf16_string(&data))
 }
 
+/// Write a string value, creating the key when it does not exist.
+pub fn set_string(
+    root: Root,
+    path: &str,
+    name: &str,
+    value: &str,
+    view: View,
+) -> Result<(), String> {
+    let path_w = wide(path);
+    let mut hkey = HKEY::default();
+    let err = {
+        #[allow(unsafe_code)]
+        unsafe {
+            RegCreateKeyExW(
+                root.hkey(),
+                PCWSTR(path_w.as_ptr()),
+                None,
+                None,
+                REG_OPTION_NON_VOLATILE,
+                KEY_WRITE | view.flag(),
+                None,
+                &raw mut hkey,
+                None,
+            )
+        }
+    };
+    if err != ERROR_SUCCESS {
+        return Err(registry_error("Could not create the registry key", err.0));
+    }
+    let key = RegKey { handle: hkey };
+    let name_w = wide(name);
+    let value_w = wide(value);
+    let value_bytes: Vec<u8> = value_w.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+    let err = {
+        #[allow(unsafe_code)]
+        unsafe {
+            RegSetValueExW(
+                key.handle,
+                PCWSTR(name_w.as_ptr()),
+                None,
+                REG_SZ,
+                Some(value_bytes.as_slice()),
+            )
+        }
+    };
+    if err == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(registry_error("Could not write the registry value", err.0))
+    }
+}
+
 /// Read a DWORD value.
 pub fn get_dword(key: &RegKey, name: &str) -> Option<u32> {
     let (ty, data) = query_raw(key, name)?;
@@ -386,6 +438,36 @@ mod tests {
     fn root_names_match_reg_exe() {
         assert_eq!(Root::Hkcu.short(), "HKCU");
         assert_eq!(Root::Hklm.short(), "HKLM");
+    }
+
+    #[test]
+    fn writes_reads_and_removes_a_string_value() {
+        let path = format!(
+            "Software\\PergoTestString_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        );
+        assert!(
+            set_string(
+                Root::Hkcu,
+                &path,
+                "DataDir",
+                r"C:\Temp\pergo data",
+                View::Bit64
+            )
+            .is_ok()
+        );
+        let value =
+            open(Root::Hkcu, &path, View::Bit64).and_then(|key| get_string(&key, "DataDir"));
+        assert_eq!(value.as_deref(), Some(r"C:\Temp\pergo data"));
+        assert!(delete_value(Root::Hkcu, &path, "DataDir", View::Bit64).is_ok());
+        assert_eq!(
+            value_exists(Root::Hkcu, &path, "DataDir", View::Bit64),
+            Ok(false)
+        );
+        let _ = delete_key(Root::Hkcu, &path, View::Bit64);
     }
 
     #[test]

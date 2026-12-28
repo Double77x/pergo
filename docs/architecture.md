@@ -11,7 +11,8 @@ crates/pergo/src/
   main.rs        CLI flags (--tui, --list, --list-programs, --help, --version),
                  --elevated-job helper mode; the only file at the root
   base/
-    config.rs         portable settings (`pergo.config.json` next to the exe)
+    config.rs         settings (`pergo.config.json` in the data folder)
+    storage.rs        data folder (`%APPDATA%\pergo`, custom path in HKCU) and move
     model.rs          `Package`, `InstalledItem`, `Program`, `CleanupTarget`,
                       leftover, autorun, junk, cleaner, backup, Store, tool types
     util.rs           formatting, env expansion, command-line parsing
@@ -21,7 +22,7 @@ crates/pergo/src/
   sources/
     inventory.rs      nine Installed sources, dedupe, registry matching, counts
     scan.rs           parallel update and installed scans (one thread per source)
-    cache.rs          `%APPDATA%\pergo\cache.json` installed list cache
+    cache.rs          data folder cache (`cache.json`, release info, icons)
     programs.rs       Registry uninstall entries and MSI/built-in uninstaller
     store.rs          Microsoft Store app listing and Remove-AppxPackage
     catalog.rs        Install tab search: winget/scoop/choco, npm registry, PyPI
@@ -45,7 +46,7 @@ crates/pergo/src/
     evidence.rs       free space erase (Evidence remover)
     unrecoverable.rs  overwrite and delete files permanently
   system/
-    registry.rs       registry read/delete helpers
+    registry.rs       registry read/write/delete helpers
     registry_paths.rs shared uninstall registry roots for program scans
     backup.rs         registry backup list, restore, delete
     autorun.rs        startup registry keys, Startup folder, and services
@@ -469,23 +470,30 @@ refreshes the DWM frame so the tint follows the theme. `glass_opacity` scales
 the frame alpha from the card alpha; when the backdrop is off, card and frame
 alphas are forced to 1.0. Settings > Appearance shows the Glass material row
 with Acrylic and Mica buttons and text for the effective mode.
-Imported theme files are copied to `<exe folder>/themes`.
+Imported theme files are copied to `<data folder>/themes`.
 `themes::vscode_themes` lists themes from VS Code and common forks installed
 in the user profile. Applying a palette calls `theme::set_palette` and
 `theme::refresh`. The Settings Help page has a search box (`help_filter`) that
 filters topics by title, detail, or section label.
 
-`Config::path()` is `<exe folder>/pergo.config.json`. Table keys are namespaced
-per view (`updates.name`, `installed.name`).
+`Config::path()` is `<data folder>/pergo.config.json`. `storage::dir()` returns
+the data folder: `%APPDATA%\pergo` by default, or the custom folder saved in
+`HKCU\Software\Pergo\DataDir`. When the custom folder is missing, Pergo falls
+back to the default folder. Settings > General > Storage shows the data folder
+with Open folder, Change folder, and Use default actions. `storage::move_to`
+moves `pergo.config.json`, `backups/`, `themes/`, `cache.json`,
+`release-cache.json`, `uninstalled.json`, and `icons/`, updates the registry
+setting, and rewrites saved theme paths with `Config::relocate_theme_paths`.
+Table keys are namespaced per view (`updates.name`, `installed.name`).
 
-`cache.rs` saves the Installed list to `%APPDATA%\pergo\cache.json`. Old
+`cache.rs` saves the Installed list to `<data folder>/cache.json`. Old
 `Package` rows load as minimal `InstalledItem` rows. On start the GUI shows these
 rows at once while a fresh installed scan runs; the first live scan message
 replaces the cached rows. The Updates page is never cached: it always starts
 from a fresh scan. Release lookups start as rows arrive, and each lookup result
 updates the table as it finishes.
 
-Registry backups live in the `backups` folder next to the app
+Registry backups live in the `backups` folder inside the data folder
 (`backup::backups_dir`). `backup::create_registry_backup` saves a key before
 deletion; Backups can restore or delete a saved file. `Config.backup_retention_days`
 defaults to 5 days and accepts 1-365 days; `0` keeps backups forever.

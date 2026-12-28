@@ -215,7 +215,7 @@ struct RawTheme {
     colors: HashMap<String, String>,
 }
 
-/// Folder for imported theme files, next to the executable.
+/// Folder for imported theme files, in the Pergo data folder.
 pub fn imported_dir() -> PathBuf {
     Config::dir().join("themes")
 }
@@ -369,7 +369,7 @@ struct ThemeProbe {
     colors: Option<Value>,
 }
 
-/// Import a theme file into the portable `themes` folder and return its new path
+/// Import a theme file into the data folder's `themes` folder and return its new path
 /// and loaded palette. Invalid theme files are rejected. The file is saved in
 /// the flat Pergo format so `include` chains stay self-contained.
 pub fn import_theme(src: &Path) -> Result<(PathBuf, LoadedTheme), String> {
@@ -435,7 +435,7 @@ pub fn sort_theme_entries(entries: &mut [ThemeEntry]) {
     });
 }
 
-/// Theme files in the portable `themes` folder.
+/// Theme files in the data folder's `themes` folder.
 pub fn imported_themes() -> Vec<ThemeEntry> {
     let dir = imported_dir();
     let Ok(entries) = fs::read_dir(&dir) else {

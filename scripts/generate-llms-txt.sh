@@ -54,7 +54,8 @@ programs, Microsoft Store) with uninstall and leftover cleanup. Caches merges
 manager cache clearing with junk cleanup. Package manager logic lives in
 \`crates/pergo/src/managers/\`. The GUI asks for administrator rights at startup;
 Chocolatey updates then run without more UAC prompts. Settings, imported themes,
-and registry backups live next to the executable.
+registry backups, and cache live in the data folder (\`%APPDATA%\\pergo\` by
+default).
 
 ## Repository Map
 

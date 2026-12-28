@@ -56,6 +56,10 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 6] = [
                 "Use Scan leftovers to search for remaining files and registry keys. Open location shows the install folder.",
             ),
             (
+                "Leftovers later",
+                "Programs you uninstall with Pergo stay in Settings under Uninstalled. Scan leftovers later for one program or all of them.",
+            ),
+            (
                 "Remove entry",
                 "Registry rows can remove only their registry entry. Program files stay on disk.",
             ),
@@ -137,7 +141,11 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 6] = [
             ),
             (
                 "Backups",
-                "Registry keys are saved as .reg files in the backups folder next to the app. Open Backups to restore or delete a saved key.",
+                "Registry keys are saved as .reg files in the backups folder inside the Pergo data folder. Open Backups to restore or delete a saved key.",
+            ),
+            (
+                "Data folder",
+                "Settings > General shows the folder for settings, backups, themes, and cache. It is %APPDATA%\\pergo by default. Change folder moves all files to the new folder.",
             ),
             (
                 "Administrator",

@@ -1,4 +1,4 @@
-//! Registry backups stored in a portable `backups` folder next to the exe.
+//! Registry backups stored in the `backups` folder in the Pergo data folder.
 
 use crate::base::config::Config;
 use crate::base::model::BackupEntry;

@@ -10,7 +10,7 @@ Pergo runs package manager commands on behalf of the user and can start an eleva
 
 - The elevated helper: `pergo.exe --elevated-job <plan.json>` runs only the Chocolatey packages listed in the plan. It must not run arbitrary commands, and it must keep the plan file in a private temporary directory.
 - Command construction: package IDs come from manager output and are passed as separate process arguments, never through a visible shell.
-- Settings: `pergo.config.json` is plain JSON next to the executable. It holds preferences only, no secrets.
+- Settings: `pergo.config.json` is plain JSON in the data folder (`%APPDATA%\pergo` by default). It holds preferences only, no secrets. A custom data folder path is saved in `HKCU\Software\Pergo\DataDir`.
 - Elevated job folders (`%TEMP%\pergo-job-*`) are deleted by the caller after the job finishes.
 
 ## Supported versions

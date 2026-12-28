@@ -519,9 +519,9 @@ pub fn autorun_request(entry: &AutorunEntry) -> Option<IconRequest> {
     })
 }
 
-/// Folder holding cached icon PNGs, next to the installed-list cache.
+/// Folder holding cached icon PNGs, in the Pergo data folder.
 fn icon_cache_dir() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|base| PathBuf::from(base).join("pergo").join("icons"))
+    Some(crate::base::storage::dir().join("icons"))
 }
 
 /// Stable cache file for one icon key (FNV-1a 64-bit, hex). The version
