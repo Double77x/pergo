@@ -15,7 +15,7 @@ pub(super) use icons::{spawn_icons, spawn_size_fill};
 pub(super) use jobs::{spawn_job_gui, spawn_uninstall_installed};
 pub(super) use scans::{
     spawn_autorun_scan, spawn_broken_scan, spawn_cache_stats, spawn_junk_scan,
-    spawn_leftover_delete, spawn_leftover_scan, spawn_theme_scan,
+    spawn_leftover_delete, spawn_leftover_scan, spawn_leftover_scan_items, spawn_theme_scan,
 };
 pub(super) use tools::{
     spawn_cleaner_clean, spawn_cleaner_scan, spawn_evidence_erase, spawn_unrecoverable_delete,

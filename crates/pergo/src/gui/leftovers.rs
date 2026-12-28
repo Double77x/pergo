@@ -60,16 +60,22 @@ impl PergoApp {
             .py(px(8.));
         for (i, name) in self.leftovers.names.iter().enumerate() {
             let icon = self
-                .installed
-                .iter()
-                .find(|it| &it.name == name)
-                .and_then(|it| {
-                    let key = if it.icon_key.is_empty() {
-                        format!("{}|{}", it.source, it.id)
-                    } else {
-                        it.icon_key.clone()
-                    };
-                    self.icons.get(&key)
+                .leftovers
+                .icon_keys
+                .get(i)
+                .and_then(|key| self.icons.get(key))
+                .or_else(|| {
+                    self.installed
+                        .iter()
+                        .find(|it| &it.name == name)
+                        .and_then(|it| {
+                            let key = if it.icon_key.is_empty() {
+                                format!("{}|{}", it.source, it.id)
+                            } else {
+                                it.icon_key.clone()
+                            };
+                            self.icons.get(&key)
+                        })
                 });
             if rail {
                 let tip = name.clone();

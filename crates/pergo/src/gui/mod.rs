@@ -11,6 +11,7 @@ use crate::base::model::{
 };
 use crate::base::util;
 use crate::cleanup::cleaner::CleanKind;
+use crate::sources::cache::UninstallRecord;
 use crate::sources::catalog::InstallCandidate;
 use crate::sources::release::ReleaseInfo;
 use crate::sources::update;
@@ -78,6 +79,7 @@ pub(super) enum Modal {
     Fonts,
     Confirm,
     ClearAppCache,
+    ClearUninstalls,
     Uninstall(Package),
     ClearCaches,
     Install(InstallCandidate),
@@ -234,6 +236,8 @@ enum Tab {
 #[derive(Default)]
 pub(super) struct LeftoverState {
     pub(super) names: Vec<String>,
+    /// Icon keys matching `names`, when the scan started from known rows.
+    pub(super) icon_keys: Vec<String>,
     pub(super) items: Vec<LeftoverItem>,
     pub(super) scanning: bool,
     pub(super) done: bool,
@@ -384,6 +388,8 @@ pub struct PergoApp {
     cache_stats_loaded: bool,
     cache_stats_rescan: bool,
     hidden_view: bool,
+    /// Programs uninstalled through Pergo, newest first.
+    uninstalled: Vec<UninstallRecord>,
     log_scroll: ScrollHandle,
     updates_scroll: table::TableScroll,
     installed_scroll: table::TableScroll,
@@ -431,6 +437,8 @@ pub struct PergoApp {
     theme_query: String,
     help_filter: Entity<InputState>,
     help_query: String,
+    uninstalled_filter: Entity<InputState>,
+    uninstalled_query: String,
     package_info: HashMap<String, ReleaseInfo>,
     info_pending: HashSet<String>,
     resize_origin: Option<columns::ResizeOrigin>,

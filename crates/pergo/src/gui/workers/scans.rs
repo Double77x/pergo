@@ -2,7 +2,7 @@
 //! cache stats, and themes.
 
 use crate::base::cancel;
-use crate::base::model::{CleanupTarget, LeftoverItem};
+use crate::base::model::{CleanupTarget, InstalledItem, LeftoverItem};
 use crate::cleanup::{junk, leftover};
 use crate::managers;
 use crate::system::{autorun, dead_registry};
@@ -12,6 +12,16 @@ use std::sync::mpsc::Sender;
 /// Scan for leftover items on a background thread.
 pub(in crate::gui) fn spawn_leftover_scan(tx: Sender<AppMsg>, targets: Vec<CleanupTarget>) {
     std::thread::spawn(move || {
+        let items = leftover::scan_targets(&targets);
+        let _ = tx.send(AppMsg::LeftoversDone(items));
+    });
+}
+
+/// Build cleanup targets from saved uninstall rows and scan them on a
+/// background thread, so source-root lookups never block the UI.
+pub(in crate::gui) fn spawn_leftover_scan_items(tx: Sender<AppMsg>, sources: Vec<InstalledItem>) {
+    std::thread::spawn(move || {
+        let targets: Vec<CleanupTarget> = sources.iter().map(leftover::target_for).collect();
         let items = leftover::scan_targets(&targets);
         let _ = tx.send(AppMsg::LeftoversDone(items));
     });

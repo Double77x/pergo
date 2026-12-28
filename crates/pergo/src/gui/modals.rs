@@ -46,6 +46,7 @@ impl PergoApp {
             Modal::Fonts => self.render_fonts(cx),
             Modal::Confirm => self.render_confirm(cx),
             Modal::ClearAppCache => Self::render_clear_app_cache_confirm(cx),
+            Modal::ClearUninstalls => Self::render_clear_uninstalls_confirm(cx),
             Modal::Uninstall(pkg) => Self::render_uninstall_confirm(&pkg, cx),
             Modal::ClearCaches => self.render_cache_confirm(cx),
             Modal::Install(candidate) => Self::render_install_confirm(&candidate, cx),
@@ -158,6 +159,44 @@ impl PergoApp {
                                 ));
                                 this.open_settings_page(
                                     super::settings::SettingsPage::General,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    ),
+            )
+    }
+
+    /// Confirmation for clearing the uninstalled programs list from Settings.
+    /// Both outcomes return to the Uninstalled settings page.
+    fn render_clear_uninstalls_confirm(cx: &mut Context<Self>) -> Div {
+        modal_panel("Clear uninstalled list")
+            .child(modal_text(
+                "Clear the uninstalled programs list? This removes the history only. Files and registry keys on disk do not change.",
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        theme::button("uninstalled-clear-cancel", "Cancel", ButtonKind::Standard)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_settings_page(
+                                    super::settings::SettingsPage::Uninstalled,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+                    .child(
+                        theme::button("uninstalled-clear-ok", "Clear list", ButtonKind::Danger)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                crate::sources::cache::clear_uninstalled();
+                                this.uninstalled.clear();
+                                this.push_log("Cleared the uninstalled programs list.".to_string());
+                                this.open_settings_page(
+                                    super::settings::SettingsPage::Uninstalled,
                                     window,
                                     cx,
                                 );

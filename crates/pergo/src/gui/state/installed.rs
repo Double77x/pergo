@@ -102,6 +102,7 @@ impl PergoApp {
         }
         self.installed_loaded = true;
         self.save_cache();
+        self.uninstalled = cache::prune_uninstalled_for_installed(&self.installed);
         self.load_missing_icons();
     }
 
@@ -110,6 +111,7 @@ impl PergoApp {
         self.tab = Tab::Installed;
         self.leftovers = LeftoverState {
             names: names.to_vec(),
+            icon_keys: Vec::new(),
             items: Vec::new(),
             scanning: true,
             done: false,
@@ -139,7 +141,7 @@ impl PergoApp {
     /// Ask the GUI to load app icons that are not in the icon map yet. Keys
     /// already requested are skipped so source updates do not start duplicate
     /// icon threads for the same rows.
-    pub(super) fn load_missing_icons(&mut self) {
+    pub(in crate::gui) fn load_missing_icons(&mut self) {
         let mut requests: Vec<icons::IconRequest> = Vec::new();
         // Installed rows are queued unbuilt; the icon worker builds their
         // requests (which probe the filesystem) off the UI thread.
@@ -151,6 +153,14 @@ impl PergoApp {
             }
             self.icons_requested.insert(key);
             items.push(item.clone());
+        }
+        for record in &self.uninstalled {
+            let key = icons::item_key(&record.item);
+            if self.icons.contains_key(&key) || self.icons_requested.contains(&key) {
+                continue;
+            }
+            self.icons_requested.insert(key);
+            items.push(record.item.clone());
         }
         for entry in &self.autorun {
             let key = icons::autorun_key(entry);

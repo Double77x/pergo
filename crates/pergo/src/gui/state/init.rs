@@ -48,6 +48,7 @@ impl PergoApp {
             update::spawn_check(tx.clone());
         }
         let cache = cache::load();
+        let uninstalled = crate::sources::cache::load_uninstalled();
         let cached_installed = cache.as_ref().is_some_and(|c| !c.installed.is_empty());
         scan::spawn_scan_gui(tx.clone(), enabled);
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search..."));
@@ -127,6 +128,18 @@ impl PergoApp {
                 }
             },
         );
+        let uninstalled_filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search uninstalled programs"));
+        let uninstalled_sub = cx.subscribe_in(
+            &uninstalled_filter,
+            window,
+            |this: &mut Self, state, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.uninstalled_query = state.read(cx).value().to_string();
+                    cx.notify();
+                }
+            },
+        );
         let theme_name = themes::effective_palette(&config).1;
         let mut initial_log = Vec::new();
         if config.run_as_admin && !elevate::is_elevated() {
@@ -177,6 +190,7 @@ impl PergoApp {
             cache_stats_loaded: false,
             cache_stats_rescan: false,
             hidden_view: false,
+            uninstalled,
             log_scroll: ScrollHandle::new(),
             updates_scroll: TableScroll::default(),
             installed_scroll: TableScroll::default(),
@@ -215,6 +229,8 @@ impl PergoApp {
             theme_query: String::new(),
             help_filter,
             help_query: String::new(),
+            uninstalled_filter,
+            uninstalled_query: String::new(),
             package_info: HashMap::new(),
             info_pending: HashSet::new(),
             resize_origin: None,
@@ -260,7 +276,15 @@ impl PergoApp {
             stop_requested: false,
             busy: None,
             busy_started: None,
-            _subscriptions: vec![sub, font_sub, install_sub, theme_sub, help_sub, glass_sub],
+            _subscriptions: vec![
+                sub,
+                font_sub,
+                install_sub,
+                theme_sub,
+                help_sub,
+                glass_sub,
+                uninstalled_sub,
+            ],
         };
         if pruned_backups > 0 {
             app.push_log(format!(

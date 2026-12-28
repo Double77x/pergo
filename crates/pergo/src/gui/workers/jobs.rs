@@ -7,7 +7,7 @@ use crate::base::model::{CleanupTarget, InstalledItem, Package};
 use crate::base::util;
 use crate::cleanup::leftover;
 use crate::managers;
-use crate::sources::{programs, store};
+use crate::sources::{cache, programs, store};
 use crate::tui::app::{AppMsg, ItemState};
 use std::sync::mpsc::Sender;
 
@@ -46,16 +46,18 @@ fn installed_to_package(item: &InstalledItem) -> Package {
     }
 }
 
-/// After a successful uninstall, scan leftovers for the captured targets and
-/// tell the window to open the Leftovers view.
-fn finish_cleanup(tx: &Sender<AppMsg>, kind: JobKind, targets: &[CleanupTarget]) {
-    if kind != JobKind::Uninstall || targets.is_empty() {
+/// After a successful uninstall, save the history record, scan leftovers for
+/// the captured items, and tell the window to open the Leftovers view.
+fn finish_cleanup(tx: &Sender<AppMsg>, kind: JobKind, items: &[InstalledItem]) {
+    if kind != JobKind::Uninstall || items.is_empty() {
         return;
     }
-    let names: Vec<String> = targets.iter().map(|t| t.name.clone()).collect();
+    cache::record_uninstalled(items);
+    let targets: Vec<CleanupTarget> = items.iter().map(leftover::target_for).collect();
+    let names: Vec<String> = items.iter().map(|item| item.name.clone()).collect();
     let _ = tx.send(AppMsg::LeftoversStarted { names });
-    let items = leftover::scan_targets(targets);
-    let _ = tx.send(AppMsg::LeftoversDone(items));
+    let found = leftover::scan_targets(&targets);
+    let _ = tx.send(AppMsg::LeftoversDone(found));
 }
 
 /// Run a package upgrade, install, uninstall, or reinstall job.
@@ -64,28 +66,28 @@ pub(in crate::gui) fn spawn_job_gui(
     kind: JobKind,
     tx: Sender<AppMsg>,
     stop_on_error: bool,
-    cleanup_target: Option<CleanupTarget>,
+    cleanup_source: Option<InstalledItem>,
 ) {
     std::thread::spawn(move || {
         let managers = managers::all_managers();
-        let cleanup: Vec<(String, String, CleanupTarget)> = if kind == JobKind::Uninstall {
+        let uninstall_items: Vec<(String, String, InstalledItem)> = if kind == JobKind::Uninstall {
             selected
                 .iter()
                 .map(|p| {
-                    let target = if selected.len() == 1
-                        && let Some(target) = cleanup_target.clone()
+                    let item = if selected.len() == 1
+                        && let Some(item) = cleanup_source.clone()
                     {
-                        target
+                        item
                     } else {
-                        leftover::target_for(&InstalledItem::from_package(p))
+                        InstalledItem::from_package(p)
                     };
-                    (p.source.clone(), p.id.clone(), target)
+                    (p.source.clone(), p.id.clone(), item)
                 })
                 .collect()
         } else {
             Vec::new()
         };
-        let mut succeeded: Vec<CleanupTarget> = Vec::new();
+        let mut succeeded: Vec<InstalledItem> = Vec::new();
         let mut ok = 0usize;
         let mut fail = 0usize;
         let total = selected.len();
@@ -180,11 +182,11 @@ pub(in crate::gui) fn spawn_job_gui(
                             if r.ok {
                                 ok += 1;
                                 if kind == JobKind::Uninstall
-                                    && let Some((_, _, target)) = cleanup
+                                    && let Some((_, _, item)) = uninstall_items
                                         .iter()
                                         .find(|(s, id, _)| s == &r.source && id == &r.id)
                                 {
-                                    succeeded.push(target.clone());
+                                    succeeded.push(item.clone());
                                 }
                                 let _ = tx.send(AppMsg::Updated {
                                     source: r.source.clone(),
@@ -247,11 +249,11 @@ pub(in crate::gui) fn spawn_job_gui(
                     send_pkg_state(&tx, pkg, ItemState::Done);
                     let _ = tx.send(AppMsg::UpdateProgress(format!("    ok: {}", pkg.id)));
                     if kind == JobKind::Uninstall
-                        && let Some((_, _, target)) = cleanup
+                        && let Some((_, _, item)) = uninstall_items
                             .iter()
                             .find(|(s, id, _)| s == &pkg.source && id == &pkg.id)
                     {
-                        succeeded.push(target.clone());
+                        succeeded.push(item.clone());
                     }
                     let _ = tx.send(AppMsg::Updated {
                         source: pkg.source.clone(),
@@ -292,13 +294,12 @@ pub(in crate::gui) fn spawn_uninstall_installed(
     stop_on_error: bool,
 ) {
     std::thread::spawn(move || {
-        let cleanup: Vec<CleanupTarget> = targets.iter().map(leftover::target_for).collect();
         let managers = managers::all_managers();
         let elevated = elevate::is_elevated();
         let total = targets.len();
         let mut ok = 0usize;
         let mut fail = 0usize;
-        let mut succeeded: Vec<CleanupTarget> = Vec::new();
+        let mut succeeded: Vec<InstalledItem> = Vec::new();
         let mut choco_done = vec![false; total];
         let mut stopped = false;
         if !elevated {
@@ -372,7 +373,7 @@ pub(in crate::gui) fn spawn_uninstall_installed(
                                 );
                                 if r.ok {
                                     ok += 1;
-                                    succeeded.push(cleanup[k].clone());
+                                    succeeded.push(targets[k].clone());
                                     let _ = tx.send(AppMsg::Updated {
                                         source: targets[k].source.clone(),
                                         id: targets[k].id.clone(),
@@ -438,7 +439,7 @@ pub(in crate::gui) fn spawn_uninstall_installed(
                     ok += 1;
                     send_item_state(&tx, &item.source, &item.id, ItemState::Done);
                     let _ = tx.send(AppMsg::UpdateProgress(format!("    ok: {}", item.id)));
-                    succeeded.push(cleanup[i].clone());
+                    succeeded.push(item.clone());
                     let _ = tx.send(AppMsg::Updated {
                         source: item.source.clone(),
                         id: item.id.clone(),

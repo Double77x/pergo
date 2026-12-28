@@ -2,11 +2,13 @@
 //! entry removal.
 
 use super::super::{
-    JobKind, LeftoverState, Modal, PergoApp, QueuedAction, QueuedKind, plural, workers,
+    JobKind, LeftoverState, Modal, PergoApp, QueuedAction, QueuedKind, Tab, plural, workers,
 };
 use crate::base::model::{CleanupTarget, InstalledItem};
 use crate::base::util;
+use crate::sources::cache::UninstallRecord;
 use crate::tui::app::Mode;
+use crate::ui::icons;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
 
@@ -90,21 +92,68 @@ impl PergoApp {
             return;
         }
         let names: Vec<String> = targets.iter().map(|p| p.name.clone()).collect();
+        let icon_keys: Vec<String> = targets.iter().map(icons::item_key).collect();
         let cleanup: Vec<CleanupTarget> = targets
             .iter()
             .map(crate::cleanup::leftover::target_for)
             .collect();
+        self.open_leftover_scan(cleanup, names, icon_keys, cx);
+    }
+
+    /// Open the leftover view for saved uninstall records. Targets are built
+    /// on the scan worker thread so source-root lookups never block the UI.
+    pub(in crate::gui) fn scan_leftovers_for_uninstalled(
+        &mut self,
+        records: &[UninstallRecord],
+        cx: &mut Context<Self>,
+    ) {
+        if records.is_empty() {
+            return;
+        }
+        let names: Vec<String> = records.iter().map(|r| r.item.name.clone()).collect();
+        let icon_keys: Vec<String> = records.iter().map(|r| icons::item_key(&r.item)).collect();
+        let items: Vec<InstalledItem> = records.iter().map(|r| r.item.clone()).collect();
+        self.begin_leftover_scan(names, icon_keys, cx);
+        workers::spawn_leftover_scan_items(self.tx.clone(), items);
+    }
+
+    /// Close any modal, switch to the Installed tab, and show the leftover
+    /// view while the background scan runs.
+    pub(in crate::gui) fn open_leftover_scan(
+        &mut self,
+        cleanup: Vec<CleanupTarget>,
+        names: Vec<String>,
+        icon_keys: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if cleanup.is_empty() {
+            return;
+        }
+        self.begin_leftover_scan(names, icon_keys, cx);
+        workers::spawn_leftover_scan(self.tx.clone(), cleanup);
+    }
+
+    /// Reset the leftover view and switch to it before a scan starts.
+    fn begin_leftover_scan(
+        &mut self,
+        names: Vec<String>,
+        icon_keys: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let scan_label = names.join(", ");
+        self.modal = None;
+        self.tab = Tab::Installed;
         self.leftovers_open = true;
         self.view_sort = None;
         self.leftovers = LeftoverState {
-            names: names.clone(),
+            names,
+            icon_keys,
             items: Vec::new(),
             scanning: true,
             done: false,
         };
         self.status = "Scanning for leftover items...".to_string();
-        self.push_log(format!("Scanning leftovers for: {}", names.join(", ")));
-        workers::spawn_leftover_scan(self.tx.clone(), cleanup);
+        self.push_log(format!("Scanning leftovers for: {scan_label}"));
         cx.notify();
     }
 
