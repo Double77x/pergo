@@ -19,8 +19,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Name shown for the built-in ARKE theme.
-pub const DEFAULT_THEME_NAME: &str = "Default (ARKE)";
+/// Name shown for the built-in default theme.
+pub const DEFAULT_THEME_NAME: &str = "Default";
 
 /// Prefix of the config path for a built-in theme (`builtin:nord`). Built-in
 /// themes live in code, not in files, so the config stores this id instead of

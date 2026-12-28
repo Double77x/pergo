@@ -1,4 +1,4 @@
-//! Details pane beside the tables, in the ARKE preview style. It shows the
+//! Details pane beside the tables, in the shared preview style. It shows the
 //! selected row's name, source, actions, info and description.
 //!
 //! Shared preview types and drawing helpers live here. The pane shell, toggle,

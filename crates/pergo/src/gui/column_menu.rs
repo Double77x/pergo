@@ -21,7 +21,7 @@ pub(super) struct ColumnMenuEntry {
     pub(super) visible: bool,
 }
 
-/// Trigger for the Columns popover, styled as the ARKE toolbar button.
+/// Trigger for the Columns popover, styled as the standard toolbar button.
 pub(super) struct ColumnsTrigger {
     id: &'static str,
     show_label: bool,

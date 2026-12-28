@@ -1,4 +1,4 @@
-//! The desktop GUI: a GPUI window styled with ARKE design tokens.
+//! The desktop GUI: a GPUI window styled with the default theme tokens.
 //!
 //! Layout: a 48 px top bar over a translucent Mica or Acrylic backdrop, then a
 //! sidebar card, the main work card, and a log card with 8 px gaps. Rows are

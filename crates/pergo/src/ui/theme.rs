@@ -1,6 +1,6 @@
 //! Runtime theme tokens for GPUI.
 //!
-//! The built-in palette is ARKE's dark "black" palette (`crates/ui/src/theme.rs`).
+//! The built-in palette is the default dark palette.
 //! Settings can load a user theme (VS Code JSON or a simple flat JSON) through
 //! [`crate::ui::themes`]; call [`set_palette`] and then [`refresh`] to apply it.
 
@@ -12,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use std::sync::{LazyLock, RwLock};
 
-// Raw palette (ARKE dark "black" shade).
+// Raw palette (default dark shade).
 const GROUND: u32 = 0x0010_1012;
 const MICA_PAPER: u32 = 0x001e_1f22;
 const OVERLAY: u32 = 0x0022_2326;
@@ -410,7 +410,7 @@ pub fn elev_dialog() -> Vec<BoxShadow> {
     ]
 }
 
-// --- Type roles (ARKE)
+// --- Type roles
 
 /// Font size for captions, details and helper values.
 pub const FS_12: Pixels = px(12.);
@@ -614,7 +614,7 @@ fn apply_colors(cx: &mut App, p: &Palette) {
     });
 }
 
-/// ARKE button styles.
+/// Default button styles.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ButtonKind {
     /// Outlined in `line_strong`.
@@ -691,13 +691,13 @@ fn style_button(el: Stateful<Div>, kind: ButtonKind) -> Stateful<Div> {
     }
 }
 
-/// A small ARKE button: 26 px high, 12 px text, radius 8.
+/// A small button: 26 px high, 12 px text, radius 8.
 pub fn button(id: impl Into<ElementId>, label: &str, kind: ButtonKind) -> Stateful<Div> {
     let el = button_base(id, kind).child(label.to_owned());
     style_button(el, kind)
 }
 
-/// A small ARKE button with an icon before the label.
+/// A small button with an icon before the label.
 pub fn button_with_icon(
     id: impl Into<ElementId>,
     icon: impl Into<Icon>,
@@ -740,7 +740,7 @@ pub enum CheckState {
     Indeterminate,
 }
 
-/// An ARKE checkbox: 16 px box, radius 4, accent fill with a dark check.
+/// A checkbox: 16 px box, radius 4, accent fill with a dark check.
 pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
     checkbox_state(
         id,
@@ -752,7 +752,7 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
     )
 }
 
-/// An ARKE checkbox that also shows the partial (minus) state.
+/// A checkbox that also shows the partial (minus) state.
 pub fn checkbox_state(id: impl Into<ElementId>, state: CheckState) -> Stateful<Div> {
     let base = div()
         .id(id)
