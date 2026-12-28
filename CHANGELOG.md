@@ -2,13 +2,31 @@
 
 All notable changes to Pergo are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-28
 
 ### Added
 
 - Pergo data folder: settings, imported themes, registry backups, and cache live in `%APPDATA%\pergo` by default. Settings > General > Storage shows the folder, opens it, and can move it to any folder (saved in `HKCU\Software\Pergo\DataDir`) or back to the default.
+- Uninstall history: Settings > Uninstalled lists programs you removed with Pergo. You can scan leftovers for one program or all of them, remove one record, or clear the list. The list is saved in the data folder.
+
+### Changed
+
+- Settings no longer has a separate Changelog page. The changelog now sits under Updates and shows the last five versions from the repository root `CHANGELOG.md` as Markdown.
+
+## [0.1.0] - 2026-12-25
+
+### Added
+
+- GPUI desktop app with Updates, Installed, and Caches tabs.
+- Terminal UI (`--tui`) and list mode (`--list`).
+- Package managers: Winget, Scoop, Chocolatey, uv, npm, pnpm, pip.
+- Per-package progress in the GUI and TUI, with byte-fraction and percent parsing.
+- Chocolatey elevation through one hidden elevated helper job per update batch.
+- Portable settings (`pergo.config.json` next to the executable).
+- Cache listing and clearing for each manager that supports it.
+- Embedded application icon.
 - GUI asks for administrator rights once at startup (`run_as_admin` setting), so Winget, Chocolatey, and other updates run without more UAC prompts. The Help popover explains this, and Settings has a toggle for it.
-- Custom user themes: import a theme JSON file or pick a VS Code theme installed on the PC from Settings > Theme. Imported themes are copied to the `themes` folder in the data folder.
+- Custom user themes: import a theme JSON file or pick a VS Code theme installed on the PC from Settings > Theme. Imported themes are copied to the portable `themes` folder.
 - Main cards are more translucent over the acrylic backdrop and follow the selected theme.
 - Settings > Appearance has a Glass material choice: Acrylic (live blur of the windows behind, heavy on the GPU, default) or Mica (fast wallpaper tint, no blur).
 - Release workflow builds, checks, and attaches `pergo.exe` to GitHub Releases on version tags and manual runs.
@@ -27,16 +45,3 @@ All notable changes to Pergo are documented here. The format follows [Keep a Cha
 - Split the leftover scanner, table engine, Settings modal, app state, Tools tab, Install tab, Caches tab, Installed tab, Autorun tab, details pane, window chrome, and background workers into focused module folders (`cleanup/leftover_scan/`, `gui/table/`, `gui/settings/`, `gui/state/`, `gui/tools_view/`, `gui/install/`, `gui/caches/`, `gui/installed/`, `gui/autorun_view/`, `gui/preview/`, `gui/chrome/`, `gui/workers/`). The Install table now shares the table text sort helper.
 - Finished splitting `gui/state/`, `gui/settings/`, and `gui/package_view/` into focused child modules (`state/{queue,installed,jobs,shell}.rs`, `settings/{theme,general}.rs`, `package_view/{mod,toolbar,list,row}.rs`). Shared selected-update checks and glass-opacity stepping, reuse of fitted Updates widths in the header and table, single-pass source grouping, and borrowed Installed selection keys remove repeated scans and allocations.
 - Build tooling keeps `target/` between passing local quality runs (`./scripts/quality-gates.sh`, `make ci`, `./scripts/code-quality.sh check`) so rebuilds stay fast. `./scripts/sweep-target.sh` (or `make sweep`) trims `target/` to 6 GiB with `cargo-sweep` and drops incremental caches older than 14 days; `make clean` and `./scripts/code-quality.sh clean` remain a full reset, and `./scripts/doctor.sh` warns when `target/` passes 5 GB.
-
-## [0.1.0] - 2026-12-25
-
-### Added
-
-- GPUI desktop app with Updates, Installed, and Caches tabs.
-- Terminal UI (`--tui`) and list mode (`--list`).
-- Package managers: Winget, Scoop, Chocolatey, uv, npm, pnpm, pip.
-- Per-package progress in the GUI and TUI, with byte-fraction and percent parsing.
-- Chocolatey elevation through one hidden elevated helper job per update batch.
-- Portable settings (`pergo.config.json` next to the executable).
-- Cache listing and clearing for each manager that supports it.
-- Embedded application icon.
