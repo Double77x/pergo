@@ -18,6 +18,7 @@ env:
   RUST_BACKTRACE: 1
   CARGO_REGISTRIES_CRATES_IO_PROTOCOL: sparse
   CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -34,9 +35,9 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
       - name: Validate agent manifest
-        run: cargo run --quiet -p xtask --bin xtask -- agents validate
+        run: cargo run --quiet --locked -p xtask --bin xtask -- agents validate
       - name: Validate LLM context files
-        run: cargo run --quiet -p xtask --bin xtask -- agents check-context
+        run: cargo run --quiet --locked -p xtask --bin xtask -- agents check-context
       - name: Validate skills
         run: bash scripts/validate-skills.sh
 

@@ -42,7 +42,13 @@ pub(super) fn run_fmt_check() -> Result<(), XtaskError> {
 }
 
 pub(super) fn run_clippy_check(config: &XtaskConfig) -> Result<(), XtaskError> {
-    let mut clippy_args = vec!["clippy", "--workspace", "--all-targets", "--all-features"];
+    let mut clippy_args = vec![
+        "clippy",
+        "--workspace",
+        "--all-targets",
+        "--all-features",
+        "--locked",
+    ];
     if config.lint_thresholds.clippy_warnings_as_errors {
         clippy_args.extend(&["--", "-D", "warnings"]);
     }
@@ -50,7 +56,10 @@ pub(super) fn run_clippy_check(config: &XtaskConfig) -> Result<(), XtaskError> {
 }
 
 pub(super) fn run_build_check() -> Result<(), XtaskError> {
-    commands::execute("cargo", &["build", "--workspace", "--all-targets"])
+    commands::execute(
+        "cargo",
+        &["build", "--workspace", "--all-targets", "--locked"],
+    )
 }
 
 pub(super) fn has_executed_tests(output: &str) -> bool {
@@ -85,6 +94,7 @@ pub(super) fn run_test_check() -> Result<(), XtaskError> {
                 "--lcov",
                 "--output-path",
                 "lcov.info",
+                "--locked",
             ],
         );
     }
@@ -99,11 +109,14 @@ pub(super) fn run_test_check() -> Result<(), XtaskError> {
                 "--all-features",
                 "--workspace",
                 "--no-tests=fail",
+                "--locked",
             ],
         )
     } else {
-        let output =
-            commands::execute_captured("cargo", &["test", "--all-features", "--workspace"])?;
+        let output = commands::execute_captured(
+            "cargo",
+            &["test", "--all-features", "--workspace", "--locked"],
+        )?;
         if !has_executed_tests(&output) {
             return Err(XtaskError::CommandFailure {
                 command: "cargo test (zero tests found in workspace)".to_string(),
@@ -121,8 +134,10 @@ pub(super) fn run_test_check() -> Result<(), XtaskError> {
 /// "no library targets found" when no member has a library. The doc-test check
 /// skips in that case instead of failing the gate.
 fn workspace_has_library_target() -> Result<bool, XtaskError> {
-    let metadata =
-        commands::execute_captured("cargo", &["metadata", "--format-version", "1", "--no-deps"])?;
+    let metadata = commands::execute_captured(
+        "cargo",
+        &["metadata", "--format-version", "1", "--no-deps", "--locked"],
+    )?;
     let parsed: serde_json::Value =
         serde_json::from_str(&metadata).map_err(|e| XtaskError::InvalidConfig {
             message: format!("cargo metadata output is not valid JSON: {e}"),
@@ -154,7 +169,10 @@ pub(super) fn run_doc_test() -> Result<(), XtaskError> {
         println!("  ! no library targets in workspace, skipping doc tests");
         return Ok(());
     }
-    commands::execute("cargo", &["test", "--workspace", "--doc", "--all-features"])
+    commands::execute(
+        "cargo",
+        &["test", "--workspace", "--doc", "--all-features", "--locked"],
+    )
 }
 
 /// Build rustdoc for every workspace member with warnings denied.
@@ -166,7 +184,13 @@ pub(super) fn run_doc_test() -> Result<(), XtaskError> {
 pub(super) fn run_doc_check() -> Result<(), XtaskError> {
     commands::execute_with_env(
         "cargo",
-        &["doc", "--workspace", "--no-deps", "--all-features"],
+        &[
+            "doc",
+            "--workspace",
+            "--no-deps",
+            "--all-features",
+            "--locked",
+        ],
         &[("RUSTDOCFLAGS", "-D warnings")],
     )
 }

@@ -159,7 +159,7 @@ except Exception as exc:
     sys.exit(2)
 
 result = subprocess.run(
-    ['cargo', 'metadata', '--format-version', '1', '--all-features'],
+    ['cargo', 'metadata', '--format-version', '1', '--all-features', '--locked'],
     capture_output=True,
     text=True,
     encoding='utf-8',
@@ -239,7 +239,7 @@ PY
 )
 
 if [[ -n "$MSRV_MAJOR_MINOR" && "$RUSTC_MAJOR_MINOR" == "$MSRV_MAJOR_MINOR" ]]; then
-  CARGO_CMD=(cargo check --workspace --all-targets --all-features)
+  CARGO_CMD=(cargo check --workspace --all-targets --all-features --locked)
 elif command -v rustup &>/dev/null; then
   msrv_toolchain_installed() {
     rustup toolchain list 2>/dev/null | awk -v msrv="$MSRV" '
@@ -258,7 +258,7 @@ elif command -v rustup &>/dev/null; then
     fi
   fi
   if msrv_toolchain_installed; then
-    CARGO_CMD=(cargo +"$MSRV" check --workspace --all-targets --all-features)
+    CARGO_CMD=(cargo +"$MSRV" check --workspace --all-targets --all-features --locked)
   fi
 fi
 
