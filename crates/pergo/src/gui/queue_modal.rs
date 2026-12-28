@@ -52,6 +52,7 @@ impl IntoElement for QueueTrigger {
             .relative()
             .flex_none()
             .mr(px(6.))
+            .cursor_pointer()
             .rounded(theme::R_8)
             .when(self.open || self.count > 0, |s| s.bg(theme::wash_strong()))
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
