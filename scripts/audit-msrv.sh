@@ -162,6 +162,8 @@ result = subprocess.run(
     ['cargo', 'metadata', '--format-version', '1', '--all-features'],
     capture_output=True,
     text=True,
+    encoding='utf-8',
+    errors='replace',
 )
 
 if result.returncode != 0:

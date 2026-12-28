@@ -25,7 +25,7 @@ pub(super) fn token_matches(text: &str, token: &str, boundary: bool) -> bool {
     token_matches_lower(&text.to_lowercase(), token, boundary)
 }
 
-/// Same as [`token_matches`] for text that is already lowercase.
+/// Same as `token_matches` for text that is already lowercase.
 pub(super) fn token_matches_lower(lower: &str, token: &str, boundary: bool) -> bool {
     if token.is_empty() {
         return false;
