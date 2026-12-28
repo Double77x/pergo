@@ -1,0 +1,35 @@
+{
+  "version": "1.0",
+  "description": "Cross-repo context for AI agents working in Pergo",
+  "last_verified": "2026-12-25",
+  "related_repos": [
+    {
+      "name": "rust-2026-template",
+      "url": "https://github.com/d-oit/rust-2026-template",
+      "relationship": "parent-template",
+      "agent_context_url": "https://raw.githubusercontent.com/d-oit/rust-2026-template/main/AGENTS.md",
+      "llms_txt_url": "https://raw.githubusercontent.com/d-oit/rust-2026-template/main/llms.txt",
+      "description": "Source of Pergo's agent layout, skills, CI/CD workflows, xtask quality engine, and tooling configuration. Check here for newer skills.",
+      "pinned_ref": "main",
+      "last_verified": "2026-12-25",
+      "trust_level": "high"
+    }
+  ],
+  "shared_skills": [
+    {
+      "skill": "build-rust",
+      "canonical_source": "d-oit/rust-2026-template/.agents/skills/build-rust/",
+      "override_local": false
+    },
+    {
+      "skill": "lint-rust",
+      "canonical_source": "d-oit/rust-2026-template/.agents/skills/lint-rust/",
+      "override_local": false
+    },
+    {
+      "skill": "test-rust",
+      "canonical_source": "d-oit/rust-2026-template/.agents/skills/test-rust/",
+      "override_local": false
+    }
+  ]
+}

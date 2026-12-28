@@ -1,0 +1,115 @@
+# Rust build artifacts (root and nested crate target folders)
+target/
+
+# Temporary local Rust toolchain bootstrap artifacts
+/.cargo-home/
+/.rustup-home/
+/.rustup-tmp/
+/.rustup-init
+/rustup-init
+
+# Generated documentation
+/doc/
+
+# Local development notes
+docs/todo.md
+
+# IDE and editor files
+.idea/
+*.iml
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+.cursor/
+.cursorrules
+
+# Coverage reports
+lcov.info
+coverage/
+*.profraw
+*.profdata
+
+# Benchmark results
+criterion/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+config/profiles/local.json
+
+# cargo-dist artifacts
+dist/
+
+# Generated reports (keep DORA-REPORT.md tracked)
+# /reports/
+/reports/quality-report.json
+
+# Stale CI status files (use .agents/ci/ instead)
+/ci-status.json
+/ci-summary.md
+
+# Generated CI status and telemetry artifacts (uploaded as GH Actions artifacts, not committed)
+.agents/ci/ci-status.json
+.agents/ci/ci-summary.md
+.agents/ci/quality-run.json
+.agents/ci/quality-summary.md
+
+# Local tool state
+.do-harness/
+.ruff_cache/
+
+# cargo-fuzz artifacts
+fuzz/corpus/
+fuzz/artifacts/
+fuzz/coverage/
+fuzz/target/
+
+# Flamegraph output
+flamegraph.svg
+perf.data
+perf.data.old
+
+# LLVM profiling data
+default.profraw
+
+# Temporary files
+*.tmp
+*.bak
+*.orig
+*.log
+
+# Guardrail: block dummy/test/data files from root
+/dummy_*
+/test_*
+/data_*
+
+# WSL2 Windows line endings
+*.bat~
+
+# proptest regression files (auto-saved failing cases)
+.proptest-regressions/
+
+# cargo-audit advisory DB cache and local registry/git caches
+.cargo/advisory-db/
+.cargo/registry/
+.cargo/git/
+.blackboxcli/
+
+# insta pending snapshots
+*.snap.new
+
+# LLM context files (llms.txt, llms-full.txt) are generated and committed;
+# verify freshness with `bash scripts/generate-llms-txt.sh --check`.
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Node.js
+node_modules/
+
+# Monitoring runtime volumes (if bind-mounted locally)
+monitoring/grafana-data/
+monitoring/prometheus-data/

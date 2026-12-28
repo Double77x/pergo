@@ -1,0 +1,408 @@
+//! Small wrappers around the Windows registry APIs used by the app.
+
+use crate::base::util::wide;
+use serde::{Deserialize, Serialize};
+use windows::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS,
+};
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
+    KEY_WRITE, REG_DWORD, REG_EXPAND_SZ, REG_SAM_FLAGS, REG_SZ, REG_VALUE_TYPE, RegCloseKey,
+    RegDeleteKeyExW, RegDeleteTreeW, RegDeleteValueW, RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW,
+    RegQueryValueExW,
+};
+use windows::core::{PCWSTR, PWSTR};
+
+/// Root registry hive used by the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Root {
+    /// Current user hive.
+    Hkcu,
+    /// Local machine hive.
+    Hklm,
+}
+
+impl Root {
+    /// Win32 handle for this hive.
+    pub fn hkey(self) -> HKEY {
+        match self {
+            Self::Hkcu => HKEY_CURRENT_USER,
+            Self::Hklm => HKEY_LOCAL_MACHINE,
+        }
+    }
+
+    /// Short name used in registry paths and `reg.exe` commands.
+    pub fn short(self) -> &'static str {
+        match self {
+            Self::Hkcu => "HKCU",
+            Self::Hklm => "HKLM",
+        }
+    }
+}
+
+/// Registry view for 32-bit and 64-bit keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum View {
+    /// Native 64-bit view.
+    Bit64,
+    /// 32-bit view (`WOW6432Node`). Kept for callers that address 32-bit keys.
+    #[allow(dead_code)]
+    Bit32,
+}
+
+impl View {
+    fn flag(self) -> REG_SAM_FLAGS {
+        match self {
+            Self::Bit64 => KEY_WOW64_64KEY,
+            Self::Bit32 => KEY_WOW64_32KEY,
+        }
+    }
+}
+
+/// An open registry key that closes itself.
+pub struct RegKey {
+    handle: HKEY,
+}
+
+impl Drop for RegKey {
+    fn drop(&mut self) {
+        #[allow(unsafe_code)]
+        unsafe {
+            let _ = RegCloseKey(self.handle);
+        }
+    }
+}
+
+fn open_key(
+    root: Root,
+    path: &str,
+    view: View,
+    access: REG_SAM_FLAGS,
+) -> Result<Option<RegKey>, u32> {
+    let path = wide(path);
+    let mut hkey = HKEY::default();
+    let err = {
+        #[allow(unsafe_code)]
+        unsafe {
+            RegOpenKeyExW(
+                root.hkey(),
+                PCWSTR(path.as_ptr()),
+                None,
+                access | view.flag(),
+                &raw mut hkey,
+            )
+        }
+    };
+    if err == ERROR_SUCCESS {
+        Ok(Some(RegKey { handle: hkey }))
+    } else if err == ERROR_FILE_NOT_FOUND {
+        Ok(None)
+    } else {
+        Err(err.0)
+    }
+}
+
+/// Open a key for reading. Returns `None` when it does not exist.
+pub fn open(root: Root, path: &str, view: View) -> Option<RegKey> {
+    open_key(root, path, view, KEY_READ).ok().flatten()
+}
+
+/// True when a registry key exists. Missing keys return `Ok(false)`.
+pub fn key_exists(root: Root, path: &str, view: View) -> Result<bool, String> {
+    open_key(root, path, view, KEY_READ)
+        .map(|key| key.is_some())
+        .map_err(|code| registry_error("Could not open the registry key", code))
+}
+
+/// True when a registry value exists. A missing key or value returns `Ok(false)`.
+pub fn value_exists(root: Root, path: &str, name: &str, view: View) -> Result<bool, String> {
+    let key = match open_key(root, path, view, KEY_READ) {
+        Ok(Some(key)) => key,
+        Ok(None) => return Ok(false),
+        Err(code) => return Err(registry_error("Could not open the registry key", code)),
+    };
+    let name_w = wide(name);
+    let err = {
+        #[allow(unsafe_code)]
+        unsafe {
+            RegQueryValueExW(key.handle, PCWSTR(name_w.as_ptr()), None, None, None, None)
+        }
+    };
+    if err == ERROR_SUCCESS {
+        Ok(true)
+    } else if err == ERROR_FILE_NOT_FOUND {
+        Ok(false)
+    } else {
+        Err(registry_error("Could not read the registry value", err.0))
+    }
+}
+
+fn registry_error(action: &str, code: u32) -> String {
+    if code == ERROR_ACCESS_DENIED.0 {
+        format!(
+            "{action}: access was denied (error {code}). Run as administrator; some system keys also need ownership."
+        )
+    } else if code == ERROR_FILE_NOT_FOUND.0 {
+        format!("{action}: the item no longer exists (error {code}).")
+    } else {
+        format!("{action} (error {code}).")
+    }
+}
+
+fn query_raw(key: &RegKey, name: &str) -> Option<(REG_VALUE_TYPE, Vec<u8>)> {
+    let name_w = wide(name);
+    let mut ty = REG_VALUE_TYPE::default();
+    let mut len = 0u32;
+    let err = {
+        #[allow(unsafe_code)]
+        unsafe {
+            RegQueryValueExW(
+                key.handle,
+                PCWSTR(name_w.as_ptr()),
+                None,
+                Some(&raw mut ty),
+                None,
+                Some(&raw mut len),
+            )
+        }
+    };
+    if err != ERROR_SUCCESS {
+        return None;
+    }
+    let mut data = vec![0u8; len as usize + 2];
+    let mut got = data.len() as u32;
+    let err = {
+        #[allow(unsafe_code)]
+        unsafe {
+            RegQueryValueExW(
+                key.handle,
+                PCWSTR(name_w.as_ptr()),
+                None,
+                Some(&raw mut ty),
+                Some(data.as_mut_ptr()),
+                Some(&raw mut got),
+            )
+        }
+    };
+    if err != ERROR_SUCCESS {
+        return None;
+    }
+    data.truncate(got as usize);
+    Some((ty, data))
+}
+
+fn utf16_string(data: &[u8]) -> String {
+    let units: Vec<u16> = data
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| u16::from_le_bytes(*b))
+        .collect();
+    let end = units.iter().position(|&c| c == 0).unwrap_or(units.len());
+    String::from_utf16_lossy(&units[..end])
+}
+
+/// Read a string value. Returns `None` when missing or not a string.
+pub fn get_string(key: &RegKey, name: &str) -> Option<String> {
+    let (ty, data) = query_raw(key, name)?;
+    if ty != REG_SZ && ty != REG_EXPAND_SZ {
+        return None;
+    }
+    Some(utf16_string(&data))
+}
+
+/// Read a DWORD value.
+pub fn get_dword(key: &RegKey, name: &str) -> Option<u32> {
+    let (ty, data) = query_raw(key, name)?;
+    if ty != REG_DWORD || data.len() < 4 {
+        return None;
+    }
+    Some(u32::from_le_bytes([data[0], data[1], data[2], data[3]]))
+}
+
+/// Names of the subkeys of a key.
+pub fn subkeys(key: &RegKey) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut index = 0u32;
+    loop {
+        let mut buf = vec![0u16; 256];
+        let mut len = buf.len() as u32;
+        let err = {
+            #[allow(unsafe_code)]
+            unsafe {
+                RegEnumKeyExW(
+                    key.handle,
+                    index,
+                    Some(PWSTR(buf.as_mut_ptr())),
+                    &raw mut len,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+        };
+        if err == ERROR_NO_MORE_ITEMS || err != ERROR_SUCCESS {
+            break;
+        }
+        out.push(String::from_utf16_lossy(&buf[..len as usize]));
+        index += 1;
+    }
+    out
+}
+
+/// String values of a key as `(name, data)` pairs.
+pub fn values(key: &RegKey) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut index = 0u32;
+    loop {
+        let mut name_buf = vec![0u16; 512];
+        let mut name_len = name_buf.len() as u32;
+        let mut ty = 0u32;
+        let mut data_len = 0u32;
+        let err = {
+            #[allow(unsafe_code)]
+            unsafe {
+                RegEnumValueW(
+                    key.handle,
+                    index,
+                    Some(PWSTR(name_buf.as_mut_ptr())),
+                    &raw mut name_len,
+                    None,
+                    Some(&raw mut ty),
+                    None,
+                    Some(&raw mut data_len),
+                )
+            }
+        };
+        if err == ERROR_NO_MORE_ITEMS || err != ERROR_SUCCESS {
+            break;
+        }
+        let current = index;
+        index += 1;
+        if ty != REG_SZ.0 && ty != REG_EXPAND_SZ.0 {
+            continue;
+        }
+        let mut data = vec![0u8; data_len as usize + 2];
+        let mut got = data.len() as u32;
+        let mut name_len_again = name_buf.len() as u32;
+        let err = {
+            #[allow(unsafe_code)]
+            unsafe {
+                RegEnumValueW(
+                    key.handle,
+                    current,
+                    Some(PWSTR(name_buf.as_mut_ptr())),
+                    &raw mut name_len_again,
+                    None,
+                    Some(&raw mut ty),
+                    Some(data.as_mut_ptr()),
+                    Some(&raw mut got),
+                )
+            }
+        };
+        if err != ERROR_SUCCESS {
+            continue;
+        }
+        data.truncate(got as usize);
+        let name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+        out.push((name, utf16_string(&data)));
+    }
+    out
+}
+
+/// Delete a key and all of its subkeys. A key that is already gone is success.
+pub fn delete_key(root: Root, path: &str, view: View) -> Result<(), String> {
+    if !key_exists(root, path, view)? {
+        return Ok(());
+    }
+    let path_w = wide(path);
+    let hk = root.hkey();
+    let tree_result = {
+        #[allow(unsafe_code)]
+        unsafe {
+            RegDeleteTreeW(hk, PCWSTR(path_w.as_ptr()))
+        }
+    };
+    if tree_result == ERROR_SUCCESS || tree_result == ERROR_FILE_NOT_FOUND {
+        let key_result = {
+            #[allow(unsafe_code)]
+            unsafe {
+                RegDeleteKeyExW(hk, PCWSTR(path_w.as_ptr()), view.flag().0, None)
+            }
+        };
+        if key_result == ERROR_SUCCESS || key_result == ERROR_FILE_NOT_FOUND {
+            return Ok(());
+        }
+        return Err(registry_error(
+            "Could not delete the registry key",
+            key_result.0,
+        ));
+    }
+    if !key_exists(root, path, view)? {
+        return Ok(());
+    }
+    Err(registry_error(
+        "Could not delete the registry key's subkeys",
+        tree_result.0,
+    ))
+}
+
+/// Delete one value from a key. A missing key or value is success.
+pub fn delete_value(root: Root, path: &str, name: &str, view: View) -> Result<(), String> {
+    let key = match open_key(root, path, view, KEY_WRITE) {
+        Ok(Some(key)) => key,
+        Ok(None) => return Ok(()),
+        Err(code) => return Err(registry_error("Could not open the registry key", code)),
+    };
+    let name_w = wide(name);
+    let err = {
+        #[allow(unsafe_code)]
+        unsafe {
+            RegDeleteValueW(key.handle, PCWSTR(name_w.as_ptr()))
+        }
+    };
+    if err == ERROR_SUCCESS || err == ERROR_FILE_NOT_FOUND {
+        Ok(())
+    } else {
+        Err(registry_error("Could not remove the registry value", err.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_utf16_values() {
+        let data = "Hello\0"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<u8>>();
+        assert_eq!(utf16_string(&data), "Hello");
+    }
+
+    #[test]
+    fn root_names_match_reg_exe() {
+        assert_eq!(Root::Hkcu.short(), "HKCU");
+        assert_eq!(Root::Hklm.short(), "HKLM");
+    }
+
+    #[test]
+    fn deleting_missing_items_is_success() {
+        let path = format!(
+            "Software\\PergoTestMissingKey_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        );
+        assert!(delete_key(Root::Hkcu, &path, View::Bit64).is_ok());
+        assert!(delete_value(Root::Hkcu, &path, "Missing", View::Bit64).is_ok());
+        assert_eq!(key_exists(Root::Hkcu, &path, View::Bit64), Ok(false));
+        assert_eq!(
+            value_exists(Root::Hkcu, &path, "Missing", View::Bit64),
+            Ok(false)
+        );
+    }
+}

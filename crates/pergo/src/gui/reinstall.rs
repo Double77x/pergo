@@ -1,0 +1,80 @@
+//! Re-install an npm global package with pnpm.
+
+use super::{JobKind, PergoApp};
+use crate::base::model::Package;
+use crate::managers;
+use crate::tui::app::{AppMsg, ItemState, Mode};
+use std::sync::mpsc::Sender;
+
+impl PergoApp {
+    /// Re-install an npm package with pnpm: add it with pnpm, then remove
+    /// the npm copy. Runs as a one-package job.
+    pub(super) fn reinstall_with_pnpm(&mut self, pkg: Package) {
+        if matches!(self.mode, Mode::Scanning | Mode::Updating) || pkg.source != "npm" {
+            return;
+        }
+        self.mode = Mode::Updating;
+        self.job = JobKind::ReinstallPnpm;
+        self.log.clear();
+        self.progress = (0, 1);
+        self.status = format!("Reinstalling {} with pnpm...", pkg.name);
+        let mut pkgs = self.begin_job(vec![pkg]);
+        if let Some(pkg) = pkgs.pop() {
+            spawn_reinstall_pnpm(self.tx.clone(), pkg);
+        }
+    }
+}
+
+fn spawn_reinstall_pnpm(tx: Sender<AppMsg>, pkg: Package) {
+    std::thread::spawn(move || {
+        let _ = tx.send(AppMsg::UpdateProgress(format!(
+            "[1/1] Reinstalling {} ({}) with pnpm",
+            pkg.name, pkg.id
+        )));
+        let _ = tx.send(AppMsg::UpdateItem {
+            source: pkg.source.clone(),
+            id: pkg.id.clone(),
+            state: ItemState::Running(None),
+        });
+        let mut log = |line: String| {
+            if let Some(frac) = managers::parse_progress(&line) {
+                let _ = tx.send(AppMsg::UpdateItem {
+                    source: pkg.source.clone(),
+                    id: pkg.id.clone(),
+                    state: ItemState::Running(Some(frac)),
+                });
+            }
+            let _ = tx.send(AppMsg::UpdateProgress(format!("    {line}")));
+        };
+        match managers::reinstall_with_pnpm(&pkg, &mut log) {
+            Ok(()) => {
+                let _ = tx.send(AppMsg::UpdateProgress(format!("    ok: {}", pkg.id)));
+                let _ = tx.send(AppMsg::UpdateItem {
+                    source: pkg.source.clone(),
+                    id: pkg.id.clone(),
+                    state: ItemState::Done,
+                });
+                let _ = tx.send(AppMsg::Updated {
+                    source: "npm".to_string(),
+                    id: pkg.id.clone(),
+                });
+                let _ = tx.send(AppMsg::Updated {
+                    source: "pnpm".to_string(),
+                    id: pkg.id.clone(),
+                });
+                let _ = tx.send(AppMsg::UpdateProgress("PROGRESS 1/1".to_string()));
+                let _ = tx.send(AppMsg::UpdateFinished { ok: 1, fail: 0 });
+            }
+            Err(e) => {
+                let _ = tx.send(AppMsg::UpdateProgress(format!("    FAIL {}: {e}", pkg.id)));
+                let _ = tx.send(AppMsg::UpdateItem {
+                    source: pkg.source.clone(),
+                    id: pkg.id.clone(),
+                    state: ItemState::Failed,
+                });
+                let _ = tx.send(AppMsg::UpdateProgress("PROGRESS 1/1".to_string()));
+                let _ = tx.send(AppMsg::UpdateFinished { ok: 0, fail: 1 });
+            }
+        }
+    });
+}

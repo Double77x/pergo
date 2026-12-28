@@ -1,0 +1,1015 @@
+//! Small helpers shared by the app: formatting, paths, and shell actions.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Seconds since the Unix epoch.
+pub fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Human-readable size such as `12.3 MB`.
+pub fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0usize;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+/// Format an integer with comma thousands separators: `273279` -> `273,279`.
+pub fn format_thousands(value: u64) -> String {
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Format a count with comma thousands separators.
+pub fn format_count(value: usize) -> String {
+    format_thousands(value as u64)
+}
+
+/// Estimated completion fraction (0.0..0.99) for a step or item that has
+/// been running for `elapsed_ms`, given its expected duration from history.
+/// Without history this falls back to [`indeterminate_fraction`]. The result
+/// approaches but never reaches 1.0 — completion is reported by the task
+/// finishing, not by the estimate.
+pub fn estimated_fraction(elapsed_ms: u64, expected_ms: Option<u64>) -> f32 {
+    let Some(expected) = expected_ms.filter(|e| *e > 0) else {
+        return indeterminate_fraction(elapsed_ms);
+    };
+    let t = elapsed_ms as f32 / expected as f32;
+    if t < 1.0 {
+        (0.9 * t).clamp(0.0, 0.99)
+    } else {
+        (0.9 + 0.09 * (1.0 - (-(t - 1.0)).exp())).clamp(0.0, 0.99)
+    }
+}
+
+/// Activity fraction for a task with no duration history: a slow breathing
+/// pulse between 0.08 and 0.30, period 3 s. Honest about being unknown —
+/// it shows the task is alive without inventing a percentage.
+pub fn indeterminate_fraction(elapsed_ms: u64) -> f32 {
+    let phase = (elapsed_ms % 3000) as f32 / 3000.0;
+    let wave = if phase < 0.5 {
+        phase * 2.0
+    } else {
+        (1.0 - phase) * 2.0
+    };
+    0.08 + 0.22 * wave
+}
+
+/// Byte index of `needle` in `haystack`, ASCII-case-insensitively, without
+/// allocating a lowercased copy of either string.
+pub fn find_ascii_ci(haystack: &str, needle: &str) -> Option<usize> {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.is_empty() {
+        return Some(0);
+    }
+    if n.len() > h.len() {
+        return None;
+    }
+    (0..=h.len() - n.len()).find(|&i| h[i..i + n.len()].eq_ignore_ascii_case(n))
+}
+
+/// Case-insensitive (ASCII) ordering without allocating lowercased copies.
+/// Equivalent to comparing `a.to_ascii_lowercase()` with `b`'s.
+pub fn cmp_ascii_lowercase(a: &str, b: &str) -> std::cmp::Ordering {
+    a.bytes()
+        .map(|c| c.to_ascii_lowercase())
+        .cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
+}
+
+/// UTC date and time such as `2026-12-26 14:45`.
+pub fn timestamp_label(epoch_secs: u64) -> String {
+    let days = (epoch_secs / 86_400) as i64;
+    let rem = epoch_secs % 86_400;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    if month <= 2 {
+        year += 1;
+    }
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}",
+        rem / 3600,
+        (rem % 3600) / 60
+    )
+}
+
+/// UTC date only, such as `2026-12-26`.
+pub fn epoch_date_label(epoch_secs: u64) -> String {
+    timestamp_label(epoch_secs)
+        .split(' ')
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Normalize a date from ISO (`YYYY-MM-DD...`), compact (`YYYYMMDD` or
+/// `YYYYMMDDHHMMSS`), `DD/MM/YYYY`, `MM/DD/YYYY`, `YYYY/MM/DD`, or
+/// `YYYY.MM.DD` to `YYYY-MM-DD`.
+pub fn normalize_date(raw: &str) -> Option<String> {
+    let token = raw
+        .trim()
+        .split(|c: char| c.is_whitespace() || c == 'T')
+        .next()?
+        .trim();
+    let digits = token.bytes().take_while(u8::is_ascii_digit).count();
+    if digits >= 8 {
+        let head = token.get(0..8)?;
+        let (Ok(year), Ok(month), Ok(day)) = (
+            head.get(0..4)?.parse::<i32>(),
+            head.get(4..6)?.parse::<u32>(),
+            head.get(6..8)?.parse::<u32>(),
+        ) else {
+            return None;
+        };
+        return format_date(year, month, day);
+    }
+    if token.len() >= 10
+        && token.as_bytes().get(4) == Some(&b'-')
+        && let (Ok(year), Ok(month), Ok(day)) = (
+            token.get(0..4)?.parse::<i32>(),
+            token.get(5..7)?.parse::<u32>(),
+            token.get(8..10)?.parse::<u32>(),
+        )
+    {
+        return format_date(year, month, day);
+    }
+    let sep = if token.contains('/') {
+        '/'
+    } else if token.contains('-') {
+        '-'
+    } else if token.contains('.') {
+        '.'
+    } else {
+        return None;
+    };
+    let parts: Vec<&str> = token.split(sep).collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let (a, b, c) = (
+        parts[0].parse::<u32>().ok()?,
+        parts[1].parse::<u32>().ok()?,
+        parts[2].parse::<u32>().ok()?,
+    );
+    if parts[0].len() == 4 {
+        return format_date(i32::try_from(a).ok()?, b, c);
+    }
+    let (day, month) = if a > 12 {
+        (a, b)
+    } else if b > 12 {
+        (b, a)
+    } else {
+        (a, b)
+    };
+    format_date(i32::try_from(c).ok()?, month, day)
+}
+
+/// Validate a date and format it as `YYYY-MM-DD`.
+pub fn format_date(year: i32, month: u32, day: u32) -> Option<String> {
+    if !(1..=12).contains(&month) || day == 0 || day > days_in_month(year, month) {
+        return None;
+    }
+    Some(format!("{year:04}-{month:02}-{day:02}"))
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+/// Format a stored date as `YYYY-MM-DD`. Returns an empty string when the
+/// text is not a known date.
+pub fn date_label(raw: &str) -> String {
+    normalize_date(raw).unwrap_or_default()
+}
+
+/// Replace characters that are not safe in a file name.
+pub fn sanitize_file_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(64)
+        .collect();
+    let trimmed = cleaned.trim_matches(|c| c == '.' || c == '_');
+    if trimmed.is_empty() {
+        "item".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Read a string field from an executable's version resource, such as
+/// `CompanyName` or `FileDescription`.
+pub fn file_version_string(path: &str, field: &str) -> Option<String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Storage::FileSystem::{
+            GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+        };
+        use windows::core::PCWSTR;
+        let path_w = wide(path);
+        let size = {
+            #[allow(unsafe_code)]
+            unsafe {
+                GetFileVersionInfoSizeW(PCWSTR(path_w.as_ptr()), None)
+            }
+        };
+        if size == 0 {
+            return None;
+        }
+        let mut data = vec![0u8; size as usize];
+        let loaded = {
+            #[allow(unsafe_code)]
+            unsafe {
+                GetFileVersionInfoW(
+                    PCWSTR(path_w.as_ptr()),
+                    None,
+                    size,
+                    data.as_mut_ptr().cast(),
+                )
+                .is_ok()
+            }
+        };
+        if !loaded {
+            return None;
+        }
+        let mut ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+        let mut len = 0u32;
+        let query = wide("\\VarFileInfo\\Translation");
+        let got = {
+            #[allow(unsafe_code)]
+            unsafe {
+                VerQueryValueW(
+                    data.as_ptr().cast(),
+                    PCWSTR(query.as_ptr()),
+                    &raw mut ptr,
+                    &raw mut len,
+                )
+                .as_bool()
+            }
+        };
+        let (lang, codepage) = if got && len >= 4 && !ptr.is_null() {
+            let pair = {
+                #[allow(unsafe_code)]
+                unsafe {
+                    std::slice::from_raw_parts(ptr.cast::<u16>(), 2)
+                }
+            };
+            (pair[0], pair[1])
+        } else {
+            (0x0409, 0x04b0)
+        };
+        let query = wide(&format!(
+            "\\StringFileInfo\\{lang:04x}{codepage:04x}\\{field}"
+        ));
+        let got = {
+            #[allow(unsafe_code)]
+            unsafe {
+                VerQueryValueW(
+                    data.as_ptr().cast(),
+                    PCWSTR(query.as_ptr()),
+                    &raw mut ptr,
+                    &raw mut len,
+                )
+                .as_bool()
+            }
+        };
+        if !got || ptr.is_null() || len == 0 {
+            return None;
+        }
+        let units = {
+            #[allow(unsafe_code)]
+            unsafe {
+                std::slice::from_raw_parts(ptr.cast::<u16>(), len as usize)
+            }
+        };
+        let end = units.iter().position(|&c| c == 0).unwrap_or(units.len());
+        let text = String::from_utf16_lossy(&units[..end]);
+        let trimmed = text.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (path, field);
+        None
+    }
+}
+
+/// Expand `%NAME%` environment variables inside a path.
+pub fn expand_env(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('%') else {
+            out.push('%');
+            out.push_str(after);
+            return out;
+        };
+        let name = &after[..end];
+        if !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '(' | ')'))
+            && let Ok(value) = std::env::var(name)
+        {
+            out.push_str(&value);
+        } else {
+            out.push('%');
+            out.push_str(name);
+            out.push('%');
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Byte and file count of a directory tree, ignoring links and unreadable
+/// entries.
+pub fn dir_stats(root: &Path) -> (u64, usize) {
+    dir_stats_inner(root, false)
+}
+
+/// Byte and file count of a directory tree, also counting empty folders.
+/// Links and unreadable entries are ignored; the root folder itself is not
+/// counted.
+pub fn dir_stats_with_empty(root: &Path) -> (u64, usize) {
+    dir_stats_inner(root, true)
+}
+
+/// Walk one subtree whose root counts as a non-root folder for empty-folder
+/// purposes. Returns `(bytes, files)`, where `files` also includes empty
+/// folders when `count_empty` is set.
+fn walk_subtree(root: &Path, count_empty: bool) -> (u64, usize) {
+    let mut bytes = 0u64;
+    let mut files = 0usize;
+    let mut empty_dirs = 0usize;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut children = 0usize;
+        for entry in entries.flatten() {
+            children += 1;
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                stack.push(entry.path());
+            } else if ft.is_file()
+                && let Ok(meta) = entry.metadata()
+            {
+                bytes += meta.len();
+                files += 1;
+            }
+        }
+        if count_empty && children == 0 {
+            empty_dirs += 1;
+        }
+    }
+    (bytes, files + empty_dirs)
+}
+
+fn dir_stats_inner(root: &Path, count_empty: bool) -> (u64, usize) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // Read the root once: count its files here and collect child folders.
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return (0, 0);
+    };
+    let mut bytes = 0u64;
+    let mut files = 0usize;
+    let mut child_dirs: Vec<PathBuf> = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        if ft.is_dir() {
+            child_dirs.push(entry.path());
+        } else if ft.is_file()
+            && let Ok(meta) = entry.metadata()
+        {
+            bytes += meta.len();
+            files += 1;
+        }
+    }
+
+    if child_dirs.len() < 2 {
+        for dir in &child_dirs {
+            let (sub_bytes, sub_files) = walk_subtree(dir, count_empty);
+            bytes += sub_bytes;
+            files += sub_files;
+        }
+        return (bytes, files);
+    }
+
+    // Fan out over the top-level child folders. Each subtree root counts as
+    // a non-root folder, matching the sequential walk.
+    let workers = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .min(8)
+        .min(child_dirs.len());
+    if workers < 2 {
+        for dir in &child_dirs {
+            let (sub_bytes, sub_files) = walk_subtree(dir, count_empty);
+            bytes += sub_bytes;
+            files += sub_files;
+        }
+        return (bytes, files);
+    }
+
+    let next = AtomicUsize::new(0);
+    let indexed = std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        for _ in 0..workers {
+            handles.push(scope.spawn(|| {
+                let mut sub_bytes = 0u64;
+                let mut sub_files = 0usize;
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    if index >= child_dirs.len() {
+                        break;
+                    }
+                    let (part_bytes, part_files) = walk_subtree(&child_dirs[index], count_empty);
+                    sub_bytes += part_bytes;
+                    sub_files += part_files;
+                }
+                (sub_bytes, sub_files)
+            }));
+        }
+        let mut totals = (0u64, 0usize);
+        for handle in handles {
+            if let Ok((part_bytes, part_files)) = handle.join() {
+                totals.0 += part_bytes;
+                totals.1 += part_files;
+            }
+        }
+        totals
+    });
+    bytes += indexed.0;
+    files += indexed.1;
+    (bytes, files)
+}
+
+/// Case-insensitive `*` and `?` wildcard match for file names.
+pub fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.to_ascii_lowercase().chars().collect();
+    let t: Vec<char> = text.to_ascii_lowercase().chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star = None::<usize>;
+    let mut mark = 0usize;
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            pi += 1;
+            mark = ti;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            mark += 1;
+            ti = mark;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+/// Expand a path that may contain `*` or `?` in one or more components.
+pub fn expand_glob(pattern: &Path) -> Vec<PathBuf> {
+    let mut current = vec![PathBuf::new()];
+    let mut absolute = false;
+    for (idx, comp) in pattern.components().enumerate() {
+        let text = comp.as_os_str().to_string_lossy();
+        if idx == 0 && text == "/" {
+            absolute = true;
+            current = vec![PathBuf::from("/")];
+            continue;
+        }
+        let has_wildcard = text.contains('*') || text.contains('?');
+        if !has_wildcard {
+            for base in &mut current {
+                base.push(text.as_ref());
+            }
+            continue;
+        }
+        let mut next = Vec::new();
+        for base in &current {
+            let search = if base.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                base.as_path()
+            };
+            let Ok(entries) = std::fs::read_dir(search) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if wildcard_match(&text, &name) {
+                    next.push(entry.path());
+                }
+            }
+        }
+        current = next;
+    }
+    let _ = absolute;
+    current
+}
+
+/// UTF-16 with trailing NUL, for Windows API calls.
+pub fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Command builder that never shows a console window.
+pub fn hidden_command(program: &str) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut c = Command::new(program);
+        c.creation_flags(CREATE_NO_WINDOW);
+        c
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new(program)
+    }
+}
+
+/// Run a command hidden and wait for it. Returns an error with stderr text.
+pub fn run_hidden(program: &str, args: &[&str]) -> Result<(), String> {
+    let output = hidden_command(program)
+        .args(args)
+        .output()
+        .map_err(|e| format!("could not start {program}: {e}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if detail.is_empty() {
+            Err(format!(
+                "{program} failed with exit code {}",
+                output.status.code().unwrap_or(-1)
+            ))
+        } else {
+            Err(detail)
+        }
+    }
+}
+
+/// Parse a Windows command line into the executable and its arguments.
+pub fn parse_command_line(cmd: &str) -> (String, Vec<String>) {
+    let cmd = cmd.trim();
+    if let Some(rest) = cmd.strip_prefix('"')
+        && let Some(end) = rest.find('"')
+    {
+        return (rest[..end].to_string(), split_args(&rest[end + 1..]));
+    }
+    let lower = cmd.to_ascii_lowercase();
+    if let Some(pos) = lower.find(".exe") {
+        let end = pos + 4;
+        return (cmd[..end].trim().to_string(), split_args(&cmd[end..]));
+    }
+    let mut parts = split_args(cmd);
+    if parts.is_empty() {
+        return (cmd.to_string(), Vec::new());
+    }
+    let exe = parts.remove(0);
+    (exe, parts)
+}
+
+fn split_args(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    for ch in text.chars() {
+        match ch {
+            '"' => quoted = !quoted,
+            c if c.is_whitespace() && !quoted => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Start a command line detached, without waiting for it to finish.
+pub fn spawn_command_line(cmd: &str) -> Result<(), String> {
+    let (exe, args) = parse_command_line(cmd);
+    if exe.is_empty() {
+        return Err("the command is empty".to_string());
+    }
+    match hidden_command(&exe).args(&args).spawn() {
+        Ok(_) => Ok(()),
+        Err(_) => hidden_command("cmd.exe")
+            .args(["/C", cmd])
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("could not start {cmd}: {e}")),
+    }
+}
+
+/// Open a folder in File Explorer.
+pub fn open_folder(path: &Path) -> Result<(), String> {
+    if !path.exists() {
+        return Err(format!("The folder does not exist: {}", path.display()));
+    }
+    hidden_command("explorer.exe")
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not open the folder: {e}"))
+}
+
+/// Open a folder in Explorer with the file selected.
+pub fn reveal_file(path: &Path) -> Result<(), String> {
+    let arg = format!("/select,{}", path.display());
+    hidden_command("explorer.exe")
+        .arg(arg)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not open Explorer: {e}"))
+}
+
+/// Open a file or URI with the default Windows handler.
+pub fn shell_open(target: &str, params: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        use windows::core::PCWSTR;
+        let op = wide("open");
+        let file = wide(target);
+        let p = wide(params);
+        let res = {
+            #[allow(unsafe_code)]
+            unsafe {
+                ShellExecuteW(
+                    None,
+                    PCWSTR(op.as_ptr()),
+                    PCWSTR(file.as_ptr()),
+                    PCWSTR(p.as_ptr()),
+                    PCWSTR(std::ptr::null()),
+                    SW_SHOWNORMAL,
+                )
+            }
+        };
+        if res.0 as isize > 32 {
+            Ok(())
+        } else {
+            Err(format!("Windows could not open {target}"))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (target, params);
+        Err("Shell open is only supported on Windows".to_string())
+    }
+}
+
+/// Move a file or folder to the Recycle Bin. Falls back to permanent delete
+/// when the shell cannot handle the path.
+pub fn recycle_path(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::Shell::{
+            FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+            SHFILEOPSTRUCTW, SHFileOperationW,
+        };
+        use windows::core::PCWSTR;
+        let mut wide_path: Vec<u16> = path.as_os_str().encode_wide().collect();
+        wide_path.push(0);
+        wide_path.push(0);
+        let flags =
+            (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_SILENT.0 | FOF_NOERRORUI.0) as u16;
+        let mut op = SHFILEOPSTRUCTW {
+            hwnd: HWND::default(),
+            wFunc: FO_DELETE,
+            pFrom: PCWSTR(wide_path.as_ptr()),
+            fFlags: flags,
+            ..Default::default()
+        };
+        let res = {
+            #[allow(unsafe_code)]
+            unsafe {
+                SHFileOperationW(&raw mut op)
+            }
+        };
+        if res == 0 && !op.fAnyOperationsAborted.as_bool() {
+            return Ok(());
+        }
+    }
+    delete_path_permanent(path)
+}
+
+#[allow(clippy::permissions_set_readonly_false)]
+fn clear_readonly(path: &Path) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(path)?;
+    let mut perms = meta.permissions();
+    if perms.readonly() {
+        perms.set_readonly(false);
+        std::fs::set_permissions(path, perms)?;
+    }
+    if meta.is_dir() && !meta.file_type().is_symlink() {
+        for entry in std::fs::read_dir(path)? {
+            clear_readonly(&entry?.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Delete a file or folder without using the Recycle Bin.
+pub fn delete_path_permanent(path: &Path) -> Result<(), String> {
+    let remove = || {
+        if path.is_dir() {
+            std::fs::remove_dir_all(path)
+        } else {
+            std::fs::remove_file(path)
+        }
+    };
+    match remove() {
+        Ok(()) => Ok(()),
+        Err(first) => {
+            if clear_readonly(path).is_ok() && remove().is_ok() {
+                return Ok(());
+            }
+            Err(format!("could not delete {}: {first}", path.display()))
+        }
+    }
+}
+
+/// Total size in bytes and item count in the Windows Recycle Bin.
+pub fn recycle_bin_stats() -> (u64, usize) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Shell::{SHQUERYRBINFO, SHQueryRecycleBinW};
+        use windows::core::PCWSTR;
+        let mut info = SHQUERYRBINFO {
+            cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32,
+            ..Default::default()
+        };
+        let res = {
+            #[allow(unsafe_code)]
+            unsafe {
+                SHQueryRecycleBinW(PCWSTR(std::ptr::null()), &raw mut info)
+            }
+        };
+        if res.is_ok() {
+            let size = u64::try_from(info.i64Size).unwrap_or(0);
+            let count = usize::try_from(info.i64NumItems).unwrap_or(0);
+            (size, count)
+        } else {
+            (0, 0)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        (0, 0)
+    }
+}
+
+/// Empty the Windows Recycle Bin without dialogs or sound.
+pub fn empty_recycle_bin() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Shell::SHEmptyRecycleBinW;
+        use windows::core::PCWSTR;
+        let res = {
+            #[allow(unsafe_code)]
+            unsafe {
+                SHEmptyRecycleBinW(None, PCWSTR(std::ptr::null()), 0x7)
+            }
+        };
+        res.map_err(|e| e.message())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("The Recycle Bin is only available on Windows".to_string())
+    }
+}
+
+/// Read an environment variable as a path, or `None` when empty.
+pub fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var(name)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Create a temporary file next to `dest` for an atomic write.
+///
+/// Write to the returned file, then call [`commit_atomic_file`] to replace
+/// `dest`. The temporary file sits in the same folder so the final rename
+/// stays on one drive.
+pub fn atomic_temp_file(dest: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let mut temp_name = match dest.file_name() {
+        Some(name) => name.to_owned(),
+        None => std::ffi::OsString::from("file"),
+    };
+    temp_name.push(format!(".tmp-{}", std::process::id()));
+    let temp = dest.with_file_name(temp_name);
+    let file = std::fs::File::create(&temp)?;
+    Ok((temp, file))
+}
+
+/// Replace `dest` with the temporary file from [`atomic_temp_file`].
+///
+/// The temporary file is removed (best effort) when the rename fails, so a
+/// failed write leaves the old file in place and no stray temporary file.
+pub fn commit_atomic_file(temp: &Path, dest: &Path) -> std::io::Result<()> {
+    match std::fs::rename(temp, dest) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let _ = std::fs::remove_file(temp);
+            Err(error)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn estimates_progress_from_expected_duration() {
+        assert_eq!(estimated_fraction(0, Some(100_000)), 0.0);
+        assert!((estimated_fraction(50_000, Some(100_000)) - 0.45).abs() < 0.001);
+        assert!((estimated_fraction(100_000, Some(100_000)) - 0.9).abs() < 0.001);
+        let over = estimated_fraction(400_000, Some(100_000));
+        assert!(over > 0.9 && over <= 0.99);
+        assert_eq!(
+            estimated_fraction(10_000, Some(0)),
+            indeterminate_fraction(10_000)
+        );
+    }
+
+    #[test]
+    fn indeterminate_fraction_pulses() {
+        assert!((indeterminate_fraction(0) - 0.08).abs() < 0.001);
+        assert!((indeterminate_fraction(1500) - 0.30).abs() < 0.001);
+        assert!((indeterminate_fraction(3000) - 0.08).abs() < 0.001);
+        assert!((estimated_fraction(1500, None) - 0.30).abs() < 0.001);
+    }
+
+    #[test]
+    fn formats_sizes() {
+        assert_eq!(format_bytes(0), "0 B");
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(1536), "1.5 KB");
+        assert_eq!(format_bytes(5 * 1024 * 1024), "5.0 MB");
+    }
+
+    #[test]
+    fn formats_counts_with_commas() {
+        assert_eq!(format_thousands(0), "0");
+        assert_eq!(format_thousands(999), "999");
+        assert_eq!(format_thousands(1000), "1,000");
+        assert_eq!(format_thousands(273_279), "273,279");
+        assert_eq!(format_thousands(1_234_567), "1,234,567");
+        assert_eq!(format_count(12_345), "12,345");
+    }
+
+    #[test]
+    fn parses_quoted_commands() {
+        let (exe, args) = parse_command_line("\"C:\\Program Files\\App\\uninst.exe\" /S /quiet");
+        assert_eq!(exe, "C:\\Program Files\\App\\uninst.exe");
+        assert_eq!(args, vec!["/S", "/quiet"]);
+    }
+
+    #[test]
+    fn parses_plain_commands() {
+        let (exe, args) = parse_command_line("C:\\App\\uninst.exe /remove");
+        assert_eq!(exe, "C:\\App\\uninst.exe");
+        assert_eq!(args, vec!["/remove"]);
+    }
+
+    #[test]
+    fn matches_wildcards() {
+        assert!(wildcard_match("thumbcache_*.db", "thumbcache_256.db"));
+        assert!(!wildcard_match("thumbcache_*.db", "iconcache_256.db"));
+        assert!(wildcard_match("a?c", "abc"));
+    }
+
+    #[test]
+    fn sanitizes_names() {
+        assert_eq!(sanitize_file_name("Google Chrome"), "Google_Chrome");
+        assert_eq!(sanitize_file_name("???"), "item");
+    }
+
+    #[test]
+    fn labels_timestamps() {
+        assert_eq!(timestamp_label(0), "1970-01-01 00:00");
+        assert_eq!(timestamp_label(1_793_000_000), "2026-10-26 07:33");
+        assert_eq!(epoch_date_label(1_793_000_000), "2026-10-26");
+    }
+
+    #[test]
+    fn dir_stats_counts_files_and_empty_folders() {
+        let base =
+            std::env::temp_dir().join(format!("pergo-util-dir-stats-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(std::fs::create_dir_all(base.join("a")).is_ok());
+        assert!(std::fs::create_dir_all(base.join("b").join("sub")).is_ok());
+        assert!(std::fs::create_dir_all(base.join("empty")).is_ok());
+        assert!(std::fs::write(base.join("root.txt"), b"abc").is_ok());
+        assert!(std::fs::write(base.join("a").join("one.txt"), b"1234").is_ok());
+        assert!(std::fs::write(base.join("b").join("two.txt"), b"12345").is_ok());
+        assert!(std::fs::write(base.join("b").join("sub").join("three.txt"), b"123456").is_ok());
+        // A symlink, when it can be created, must not change the totals.
+        #[cfg(windows)]
+        {
+            let _ = std::os::windows::fs::symlink_file(
+                base.join("root.txt"),
+                base.join("a").join("link.txt"),
+            );
+        }
+
+        let stats = dir_stats(&base);
+        let with_empty = dir_stats_with_empty(&base);
+        let _ = std::fs::remove_dir_all(&base);
+
+        // 3 + 4 + 5 + 6 bytes in four files, plus one empty folder.
+        assert_eq!(stats, (18, 4));
+        assert_eq!(with_empty, (18, 5));
+    }
+
+    #[test]
+    fn normalizes_dates() {
+        assert_eq!(normalize_date("20261224"), Some("2026-12-24".to_string()));
+        assert_eq!(
+            normalize_date("20261224120000"),
+            Some("2026-12-24".to_string())
+        );
+        assert_eq!(
+            normalize_date("2026-12-24T10:11:12Z"),
+            Some("2026-12-24".to_string())
+        );
+        assert_eq!(normalize_date("2026.12.24"), Some("2026-12-24".to_string()));
+        assert_eq!(normalize_date("31/02/2026"), None);
+        assert_eq!(date_label(" 20261224 "), "2026-12-24");
+        assert_eq!(date_label("unknown"), "");
+        assert_eq!(date_label("20245126"), "");
+        assert_eq!(date_label(""), "");
+    }
+}

@@ -1,0 +1,252 @@
+<p align="center"><img src="crates/pergo/assets/icon.svg" width="96" alt="Pergo logo"></p>
+
+<h1 align="center">Pergo</h1>
+
+<p align="center"><b>Update, uninstall, and clean Windows software from one window.</b><br>
+Native GPUI desktop app, written in Rust, one portable exe.</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-d14d08" alt="Windows 10 and 11">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-d14d08" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/Rust-1.100%2B-d14d08" alt="Rust 1.100 or newer">
+</p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.webp">
+  <img src=".github/assets/hero.webp" alt="Pergo on the Installed tab with Syncthing Tray selected and its details pane open">
+</picture>
+
+<div align="center">
+
+<table align="center">
+  <tr>
+    <td align="center" width="25%"><h3>7</h3>package managers<br><sub>winget, scoop, choco, npm, pnpm, pip, uv</sub></td>
+    <td align="center" width="25%"><h3>9</h3>installed sources<br><sub>the 7 managers plus Registry programs and Store apps</sub></td>
+    <td align="center" width="25%"><h3>6</h3>tabs in one window<br><sub>Updates, Installed, Install, Caches, Autorun, Tools</sub></td>
+    <td align="center" width="25%"><h3>1</h3>portable exe<br><sub>no installer, no console windows</sub></td>
+  </tr>
+</table>
+
+## Why Pergo
+
+- **Everything in one window.** Winget, Scoop, Chocolatey, npm, pnpm, pip, and uv updates sit beside installed programs, new installs, caches, startup items, and cleanup tools.
+- **Uninstall without leftovers.** Every uninstall runs through the right manager, built-in uninstaller, MSI, or `Remove-AppxPackage`. Pergo then finds the folders, shortcuts, and registry keys that were left behind.
+- **Clean up what builds up.** Package caches, junk files, browser caches, startup entries, and broken uninstall registry keys are in the same window, with a confirmation before anything is removed.
+- **Safe by default.** Nothing in Windows changes without your action. Leftover files go to the Recycle Bin, registry keys are saved to `backups` before delete, and the scanner skips system folders and data that belongs to other apps.
+- **Fast and portable.** One `pergo.exe` with no installer and no console windows. Settings, themes, and backups live next to the exe, and the Installed list loads from a cache while a fresh scan runs.
+
+## Features
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/updates-dark.webp"><img src=".github/assets/updates.webp" alt="Updates tab with Oh My Posh selected and its details pane open"></picture><br><b>Updates</b><br>Scans the enabled managers for newer versions. Each row shows the installed version, available version, release age, and source, with a details pane and one-click update. Hide upgrades you do not want to see.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/install-dark.webp"><img src=".github/assets/install.webp" alt="Install tab with search results for node and the Node.js details pane open"></picture><br><b>Install</b><br>Search the enabled managers at once. Results stream in as each source answers, with a details card, release dates, downloads, and install after confirmation.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/caches-dark.webp"><img src=".github/assets/caches.webp" alt="Caches tab with package manager caches and junk files"></picture><br><b>Caches</b><br>Package caches and junk files in one table with one selection and one <b>Clear selected</b> job. Junk covers temp files, browser caches, crash dumps, Windows Update cache, thumbnails, prefetch, the Recycle Bin, and loose junk files.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/autorun-dark.webp"><img src=".github/assets/autorun.webp" alt="Autorun tab with registry entries, startup files, and services"></picture><br><b>Autorun</b><br>Registry Run and RunOnce keys, Startup folder items, and services, with sidebar filters. Run an entry, remove it, open its folder, or enable and disable a service.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/tools-dark.webp"><img src=".github/assets/tools.webp" alt="Tools tab showing the Browsers cleaner list"></picture><br><b>Tools</b><br>Windows tools, browser, Office, and Windows cleaners, Evidence remover, Unrecoverable delete, and Broken entries. Hunter mode and Backups open from the Installed sidebar.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/appearance-dark.webp"><img src=".github/assets/appearance.webp" alt="Settings Appearance page with light and dark scheme cards and theme tiles"></picture><br><b>Appearance</b><br>Follow Windows or pick Light or Dark. Use a built-in theme (Nord, Catppuccin, Dracula, Gruvbox, Solarized, Tokyo Night, Rosé Pine, One Dark), add a theme file, or pick a VS Code theme already on the PC.</td>
+  </tr>
+</table>
+
+### Across the app
+
+- **Installed.** One merged list from nine sources with app icons, duplicate removal, filters, sorting, and resizable columns. Uninstall, scan leftovers, open the install location, or remove a registry entry from the row menu.
+- **Tables and details.** Every table has sortable headers, resizable columns, a Columns menu, a filter box, and a group toggle. Updates, Installed, and Install add a details pane beside the list. Column layout is saved per view.
+- **Queue and stop.** Start another action while a job runs and it waits in a queue. Pause, reorder, or cancel the queue from the app logo. Stop ends a running command and its child processes.
+- **One administrator prompt.** The desktop app asks for administrator rights once at startup, so updates run without more UAC prompts. Turn it off in Settings; Chocolatey updates then start one hidden elevated helper per job.
+- **Release age policy.** Set a minimum release age in Settings to hide and block upgrades that are too new.
+- **Fast start.** The Installed list is cached in `%APPDATA%\pergo\cache.json`, while Updates always scan fresh in the background.
+- **Portable settings.** `pergo.config.json`, imported themes in `themes`, and registry backups in `backups` live next to the exe.
+- **Fonts.** Settings > Font picks any installed font.
+- **Terminal and script modes.** `--tui` starts a terminal updater. `--list` and `--list-programs` print tab-separated text and exit.
+
+## Command line
+
+```text
+pergo                             Open the desktop app
+pergo --tui                       Open the terminal updater
+pergo --list                      Print available updates and exit
+pergo --list-programs             Print installed programs and Store apps and exit
+pergo --version                   Print the version and exit
+pergo --help                      Show all options and exit
+pergo --elevated-job <plan.json>  Internal helper for Chocolatey jobs
+```
+
+## Install
+
+Pergo has no installer. Download `pergo.exe` from [Releases](../../releases/latest), put it in any folder, and run it. Settings, themes, and backups stay in that folder. The release exe is built for x64 Windows 10 and 11.
+
+On first run the desktop app asks Windows for administrator rights, so updates need no more UAC prompts. You can decline; the app still works, and Chocolatey updates ask once per job. To stop the startup prompt, turn off **Run as administrator at startup** in Settings.
+
+Pergo is not code-signed yet, so Windows may show a SmartScreen warning the first time you open it. You can verify the download (see below) or [build it from source](#building-from-source).
+
+I only publish Pergo on [GitHub Releases](../../releases). No other download site is mine. If you get Pergo from another site, it may be changed or unsafe.
+
+### Verify the download
+
+Each GitHub Release includes `pergo.exe.sha256` next to `pergo.exe`. The file holds the SHA-256 hash of the exe. Download both files into the same folder.
+
+In PowerShell, run:
+
+```powershell
+$expected = ((Get-Content .\pergo.exe.sha256) -split '\s+')[0]
+$actual = (Get-FileHash .\pergo.exe -Algorithm SHA256).Hash
+if ($actual -eq $expected) { 'OK' } else { 'MISMATCH' }
+```
+
+`Get-FileHash` prints uppercase letters and the checksum file uses lowercase letters. PowerShell compares them without case.
+
+You can also check that GitHub Actions built the exe from this repository (public repositories only, with the GitHub CLI):
+
+```bash
+gh attestation verify pergo.exe --repo Double77x/pergo
+```
+
+Use the `pergo.exe.sha256` file from the same release as `pergo.exe`, because each release has a different hash.
+
+A matching hash shows the exe matches the file list published with the release. The attestation shows the release was built by this repository's GitHub Actions workflow.
+
+## FAQ
+
+<details>
+<summary><b>Does Pergo need administrator rights?</b></summary>
+
+Only for work that needs it. The desktop app asks for administrator rights once at startup. If you accept, updates run without more UAC prompts. If you decline, it runs unelevated: normal updates still work, and Chocolatey updates start one hidden elevated copy of `pergo.exe` per job. Turn the startup prompt off in Settings.
+
+</details>
+
+<details>
+<summary><b>What does Pergo change on my system?</b></summary>
+
+Pergo installs no services and makes no registry changes on its own. It keeps these files:
+
+- `pergo.config.json` next to the exe: your settings.
+- `themes/` next to the exe: imported theme files.
+- `backups/` next to the exe: registry keys saved before delete. Backups older than 5 days are removed by default; set 0 to keep them.
+- `%APPDATA%\pergo\cache.json`: the Installed list cache.
+- `%TEMP%\pergo-job-*`: short-lived folders for elevated Chocolatey jobs, removed when the job ends.
+
+Leftover cleanup sends files and folders to the Recycle Bin and backs up registry keys before delete. Junk and cache cleaning removes the selected items after you confirm.
+
+</details>
+
+<details>
+<summary><b>Why are some installed apps missing from the Installed list?</b></summary>
+
+Installed scans each checked source and merges duplicates. Winget rows that only mirror EXE or MSI registry entries are dropped because the Registry programs source owns them. Non-Store MSIX helper packages are hidden. System components stay hidden until you turn on **Show system components** in Settings. Check the source boxes in the Installed sidebar to include a source.
+
+</details>
+
+<details>
+<summary><b>How safe is leftover cleanup?</b></summary>
+
+Leftover items start unselected. Nothing is deleted until you select items and confirm. Files and folders go to the Recycle Bin, registry keys are backed up before delete, and a failed backup stops the delete. Protected locations (Windows, WindowsApps, package caches, temp, and others) and data that belongs to another installed app are skipped. Shared package manager stores are never removed.
+
+</details>
+
+<details>
+<summary><b>Where do my settings live?</b></summary>
+
+`pergo.config.json` sits next to `pergo.exe`. Keep the exe and its files together if you move Pergo. The Installed cache is in `%APPDATA%\pergo\cache.json`.
+
+</details>
+
+<details>
+<summary><b>Does Pergo send any data?</b></summary>
+
+Pergo has no accounts, ads, or telemetry. It goes online only through the package managers you enable and to look up package details from the npm registry, PyPI, pypistats.org, and the Chocolatey community feed.
+
+</details>
+
+<details>
+<summary><b>Is there a terminal version?</b></summary>
+
+Yes. `pergo --tui` opens a terminal package updater. `pergo --list` prints available updates and `pergo --list-programs` prints installed programs and Store apps as tab-separated text for scripts. The other tabs are in the desktop app.
+
+</details>
+
+<details>
+<summary><b>Why does SmartScreen warn me on first run?</b></summary>
+
+The release exe is not code-signed yet, so Windows has no reputation for it yet. SmartScreen may ask for confirmation the first time. You can check the hash and build attestation (see [Verify the download](#verify-the-download)), read the source, or build it yourself.
+
+</details>
+
+<details>
+<summary><b>Does Pergo run on Linux or macOS?</b></summary>
+
+No. Pergo is Windows only. It uses Windows APIs for the registry, MSI, services, icons, the Recycle Bin, and elevation.
+
+</details>
+
+## What Pergo won't do
+
+- **Touch system folders or shared package stores.** Protected paths and shared manager roots are skipped.
+- **Run without Windows.** It calls Win32 APIs directly.
+- **Keep running after you close it.** There is no background service.
+- **Collect telemetry, show ads, or ask for an account.** No tracking, no ads, no sign-in.
+
+## Building from source
+
+You need Windows 10 or 11, Rust stable via rustup (MSRV 1.100), and the Windows SDK (`rc.exe` embeds the app icon).
+
+```bash
+cargo build --workspace            # debug build
+cargo build --release -p pergo     # release build -> target/release/pergo.exe
+cargo run -p pergo -- --list       # quick smoke test
+cargo nextest run --workspace      # tests (or: cargo test --workspace)
+./scripts/quality-gates.sh         # quality gate
+```
+
+Other commands:
+
+```bash
+./scripts/code-quality.sh check    # fmt + clippy + build + tests + audit
+./scripts/doctor.sh                # environment diagnostics
+./scripts/bootstrap.sh             # first-time setup: hooks, optional tools, gate
+./scripts/sweep-target.sh          # trim target/ to 6 GiB (drops old build data)
+```
+
+Build data stays in `target/` between runs so rebuilds stay fast. Run `./scripts/sweep-target.sh` (or `make sweep`; needs `cargo-sweep`: `cargo install --locked cargo-sweep`) to trim `target/` to 6 GiB by removing the oldest build files and to drop incremental caches not used in 14 days. `make clean` and `./scripts/code-quality.sh clean` do a full reset. `./scripts/doctor.sh` warns when `target/` passes 5 GB.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the conventions, [docs/architecture.md](docs/architecture.md) the code map and update flow, [docs/style.md](docs/style.md) the UI rules, and [AGENTS.md](AGENTS.md) the canonical rules for agents. The gate engine lives in `crates/xtask` and reads `config/xtask.json`. Checks whose tools are absent are skipped in the default tier; higher tiers fail closed.
+
+## Repository layout
+
+```text
+crates/
+  pergo/            application crate: GUI, TUI, managers, cleanup, themes (pergo.exe)
+  xtask/            quality-gate and release automation
+scripts/            development, quality, and release scripts
+config/xtask.json   verification tiers and thresholds
+docs/               architecture, UI style, ADRs
+.agents/skills/     agent skills; index in .agents/SKILLS.md
+.github/            CI, security workflow, Dependabot, README images, templates
+AGENTS.md           canonical agent rules
+```
+
+## Releases
+
+GitHub Actions builds and checks the portable exe on every `v*` tag and attaches `pergo.exe` and `pergo.exe.sha256` to the GitHub Release. On public repositories it also records a build provenance attestation. To publish a version:
+
+1. Update `VERSION` and run `bash scripts/propagate-version.sh` to sync the workspace version in `Cargo.toml`.
+2. Commit the change and tag it: `git tag -a vX.Y.Z -m "Release vX.Y.Z"`.
+3. Push the tag: `git push origin vX.Y.Z`.
+
+The **Release** workflow can also be run by hand; it publishes the current `VERSION` (or the tag you enter). After publishing, the workflow scans `pergo.exe` with VirusTotal and adds the report link to the release notes. Add a `VT_API_KEY` repository secret to turn this on; without it, the scan step is skipped with a warning.
+
+## Acknowledgements
+
+Pergo is built on [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), the UI framework of the Zed editor, through [gpui-kit](https://crates.io/crates/gpui-kit). The terminal UI uses [ratatui](https://ratatui.rs) and [crossterm](https://github.com/crossterm-rs/crossterm). Package source logos belong to their respective projects.
+
+## The name
+
+Pergo is a verb from classical Latin. *Pergo* (infinitive *pergere*) means "to go on", "to proceed", or "to press on". It joins *per-* ("through") and *rego* ("guide" or "direct"). In the first person it reads *pergo*: "I go on" or "I carry on". This encapsulates the spirit of the app. It moves software forward with updates, clears what is left behind, and helps you move forward.
+
+## License
+
+[MIT](LICENSE). Copyright © 2026 Dan (Double77x).

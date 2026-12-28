@@ -1,0 +1,562 @@
+//! `winget` package manager.
+//!
+//! Installed rows pass through `is_winget_owned` before they reach the
+//! Installed inventory. `winget list` also reports ARP-backed EXE/MSI entries
+//! and any package that it upgraded once can get `Origin Source: winget`.
+//! Only portable packages, MSIX packages, `Microsoft.Winget.Source_` rows,
+//! and rows under `WinGet\Packages` stay as winget rows.
+
+use crate::base::model::{InstalledItem, Package, RegistryRef};
+use crate::managers::{PackageManager, command, metadata, run_streaming, strip_ansi};
+use crate::system::registry::{Root, View};
+use std::collections::HashSet;
+
+/// One installed package from `winget list --details`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct WingetInstalled {
+    pub(super) name: String,
+    pub(super) id: String,
+    pub(super) version: String,
+    pub(super) publisher: String,
+    pub(super) local_identifier: String,
+    pub(super) package_family_name: String,
+    pub(super) scope: String,
+    pub(super) arch: String,
+    pub(super) install_location: String,
+    pub(super) installer_category: String,
+    pub(super) origin_source: String,
+}
+
+pub struct Winget;
+
+impl PackageManager for Winget {
+    fn name(&self) -> &'static str {
+        "winget"
+    }
+    fn is_available(&self) -> bool {
+        command("winget")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+    fn list_upgrades(&self) -> Result<Vec<Package>, String> {
+        let out = command("winget")
+            .args([
+                "upgrade",
+                "--disable-interactivity",
+                "--accept-source-agreements",
+            ])
+            .output()
+            .map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        Ok(parse_table(&text, "winget"))
+    }
+    fn list_installed(&self) -> Result<Vec<Package>, String> {
+        Ok(list_tracked()?
+            .into_iter()
+            .map(|row| Package {
+                name: row.name,
+                id: row.id,
+                current: row.version,
+                available: String::new(),
+                source: "winget".to_string(),
+                selected: false,
+            })
+            .collect())
+    }
+    fn list_installed_details(&self) -> Result<Vec<InstalledItem>, String> {
+        Ok(list_tracked()?
+            .into_iter()
+            .map(|row| {
+                let pkg = Package {
+                    name: row.name,
+                    id: row.id,
+                    current: row.version,
+                    available: String::new(),
+                    source: "winget".to_string(),
+                    selected: false,
+                };
+                let mut item = metadata::base_item(
+                    &pkg,
+                    "Winget",
+                    format!("winget uninstall --id {} --silent", pkg.id),
+                );
+                item.publisher = row.publisher;
+                item.install_location = row.install_location;
+                if !row.scope.is_empty() {
+                    item.scope = scope_label(&row.scope).to_string();
+                }
+                if !row.arch.is_empty() {
+                    item.arch = arch_label(&row.arch).to_string();
+                }
+                if let Some(reg) = local_identifier_ref(&row.local_identifier) {
+                    item.registry_key = reg.display();
+                    item.registry_ref = Some(reg);
+                }
+                if let Some(full) = msix_full_name(&row.local_identifier) {
+                    item.package_full_name = full.to_string();
+                    item.package_family_name = row.package_family_name;
+                }
+                item
+            })
+            .collect())
+    }
+    fn clear_cache(&self, _out: &mut dyn FnMut(String)) -> Result<bool, String> {
+        // Winget has no cache command.
+        Ok(false)
+    }
+    fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        let mut cmd = command("winget");
+        cmd.args([
+            "upgrade",
+            "--id",
+            &pkg.id,
+            "--silent",
+            "--accept-package-agreements",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ]);
+        let status = run_streaming(&mut cmd, out)?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("exit code {:?}", status.code()))
+        }
+    }
+    fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        let mut cmd = command("winget");
+        cmd.args([
+            "install",
+            "--id",
+            &pkg.id,
+            "--exact",
+            "--silent",
+            "--accept-package-agreements",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ]);
+        if !pkg.available.trim().is_empty() {
+            cmd.args(["--version", pkg.available.trim()]);
+        }
+        let status = run_streaming(&mut cmd, out)?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("exit code {:?}", status.code()))
+        }
+    }
+    fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        let mut cmd = command("winget");
+        cmd.args([
+            "uninstall",
+            "--id",
+            &pkg.id,
+            "--silent",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ]);
+        let status = run_streaming(&mut cmd, out)?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("exit code {:?}", status.code()))
+        }
+    }
+}
+
+fn find_substr(hay: &[char], needle: &str) -> Option<usize> {
+    let n: Vec<char> = needle.chars().collect();
+    if n.is_empty() {
+        return Some(0);
+    }
+    (0..hay.len()).find(|&i| hay[i..].starts_with(&n))
+}
+
+pub fn parse_table(text: &str, source: &str) -> Vec<Package> {
+    parse_rows(text, Some(source), false)
+}
+
+/// Installed packages that winget itself owns.
+///
+/// The row needs `Origin Source: winget`. It is then kept when it is portable,
+/// has an MSIX local identifier, uses `Microsoft.Winget.Source_`, or lives
+/// under `WinGet\Packages`. ARP-backed EXE/MSI programs are dropped so the
+/// registry source owns them and they do not appear twice. The legacy table
+/// fallback path runs only when `list --details` returns no rows.
+fn is_winget_owned(row: &WingetInstalled) -> bool {
+    if !row.origin_source.eq_ignore_ascii_case("winget") {
+        return false;
+    }
+    if row.installer_category.eq_ignore_ascii_case("portable") {
+        return true;
+    }
+    if msix_full_name(&row.local_identifier).is_some() {
+        return true;
+    }
+    let local = row.local_identifier.to_ascii_lowercase();
+    if local.contains("microsoft.winget.source_") {
+        return true;
+    }
+    row.install_location
+        .replace('/', "\\")
+        .to_ascii_lowercase()
+        .contains("\\microsoft\\winget\\packages\\")
+}
+
+fn list_tracked() -> Result<Vec<WingetInstalled>, String> {
+    let out = command("winget")
+        .args([
+            "list",
+            "--details",
+            "--disable-interactivity",
+            "--accept-source-agreements",
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    let text = strip_ansi(&String::from_utf8_lossy(&out.stdout));
+    let rows = parse_details(&text);
+    if !rows.is_empty() {
+        return Ok(rows.into_iter().filter(is_winget_owned).collect());
+    }
+    // Older winget builds without --details: fall back to the table output.
+    let out = command("winget")
+        .args([
+            "list",
+            "--disable-interactivity",
+            "--accept-source-agreements",
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    let text = strip_ansi(&String::from_utf8_lossy(&out.stdout));
+    Ok(parse_rows(&text, None, true)
+        .into_iter()
+        .filter(|pkg| pkg.source == "winget")
+        .map(|pkg| WingetInstalled {
+            name: pkg.name,
+            id: pkg.id,
+            version: pkg.current,
+            origin_source: "winget".to_string(),
+            ..WingetInstalled::default()
+        })
+        .collect())
+}
+
+/// Parse `winget list --details` blocks: `Name [Id]` followed by `Key: Value` lines.
+pub(super) fn parse_details(text: &str) -> Vec<WingetInstalled> {
+    let mut out = Vec::new();
+    let mut current: Option<WingetInstalled> = None;
+    for raw in text.lines() {
+        let line = raw.trim_end_matches('\r');
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some((name, id)) = parse_detail_header(trimmed) {
+            if let Some(row) = current.take() {
+                out.push(finish_detail_row(row));
+            }
+            current = Some(WingetInstalled {
+                name,
+                id,
+                ..WingetInstalled::default()
+            });
+            continue;
+        }
+        let Some(row) = current.as_mut() else {
+            continue;
+        };
+        let Some((key, value)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let value = value.trim().to_string();
+        match key.trim().to_ascii_lowercase().as_str() {
+            "version" => row.version = value,
+            "publisher" => row.publisher = value,
+            "local identifier" => row.local_identifier = value,
+            "package family name" => row.package_family_name = value,
+            "installed scope" => row.scope = value,
+            "installed architecture" => row.arch = value,
+            "installed location" => row.install_location = value,
+            "installer category" => row.installer_category = value,
+            "origin source" => row.origin_source = value,
+            _ => {}
+        }
+    }
+    if let Some(row) = current {
+        out.push(finish_detail_row(row));
+    }
+    out
+}
+
+fn finish_detail_row(mut row: WingetInstalled) -> WingetInstalled {
+    if row.installer_category.is_empty() && msix_full_name(&row.local_identifier).is_some() {
+        row.installer_category = "msix".to_string();
+    }
+    row
+}
+
+fn parse_detail_header(line: &str) -> Option<(String, String)> {
+    let line = strip_index_prefix(line);
+    let line = line.strip_suffix(']')?;
+    let open = line.rfind(" [")?;
+    let name = line[..open].trim();
+    let id = line[open + 2..].trim();
+    if name.is_empty() || id.is_empty() {
+        return None;
+    }
+    Some((name.to_string(), id.to_string()))
+}
+
+fn strip_index_prefix(line: &str) -> &str {
+    let Some(rest) = line.strip_prefix('(') else {
+        return line;
+    };
+    let Some((count, rest)) = rest.split_once(") ") else {
+        return line;
+    };
+    let mut parts = count.split('/');
+    let (Some(done), Some(total), None) = (parts.next(), parts.next(), parts.next()) else {
+        return line;
+    };
+    let is_number = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+    if is_number(done) && is_number(total) {
+        rest.trim_start()
+    } else {
+        line
+    }
+}
+
+/// Registry key that backs an `ARP\Scope\Arch\Key` local identifier.
+pub(super) fn local_identifier_ref(local: &str) -> Option<RegistryRef> {
+    let mut parts = local.trim().splitn(4, '\\');
+    if !parts.next()?.eq_ignore_ascii_case("ARP") {
+        return None;
+    }
+    let scope = parts.next()?;
+    let arch = parts.next()?;
+    let key = parts.next()?.trim();
+    if key.is_empty() {
+        return None;
+    }
+    let root = match scope.to_ascii_lowercase().as_str() {
+        "machine" => Root::Hklm,
+        "user" => Root::Hkcu,
+        _ => return None,
+    };
+    let base = if arch.eq_ignore_ascii_case("x86") {
+        "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+    } else {
+        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+    };
+    Some(RegistryRef {
+        root,
+        key_path: format!("{base}\\{key}"),
+        view: View::Bit64,
+    })
+}
+
+fn msix_full_name(local: &str) -> Option<&str> {
+    let (kind, rest) = local.trim().split_once('\\')?;
+    kind.eq_ignore_ascii_case("MSIX")
+        .then_some(rest)
+        .filter(|name| !name.is_empty())
+}
+
+fn scope_label(scope: &str) -> &'static str {
+    match scope.to_ascii_lowercase().as_str() {
+        "user" => "Current user",
+        "machine" => "All users",
+        _ => "",
+    }
+}
+
+fn arch_label(arch: &str) -> &'static str {
+    match arch.to_ascii_lowercase().as_str() {
+        "x64" => "64-bit",
+        "x86" => "32-bit",
+        "arm64" => "ARM64",
+        "neutral" => "Neutral",
+        _ => "",
+    }
+}
+
+/// Parse `winget list` output. Only rows that belong to a source (winget or
+/// msstore) are returned, so plain Add/Remove Programs entries are skipped.
+fn parse_rows(text: &str, default_source: Option<&str>, managed_only: bool) -> Vec<Package> {
+    let lines: Vec<&str> = text.lines().collect();
+    // find header line
+    let mut header_idx = None;
+    for (i, l) in lines.iter().enumerate() {
+        if l.contains("Name")
+            && l.contains("Id")
+            && l.contains("Version")
+            && l.contains("Available")
+            && l.contains("Source")
+        {
+            header_idx = Some(i);
+            break;
+        }
+    }
+    let Some(hi) = header_idx else { return vec![] };
+    let header: Vec<char> = lines[hi].chars().collect();
+    let i_name = find_substr(&header, "Name").unwrap_or(0);
+    let i_id = find_substr(&header[i_name..], "Id").map_or(i_name, |x| x + i_name);
+    let i_ver = find_substr(&header[i_id..], "Version").map_or(i_id, |x| x + i_id);
+    let i_avl = find_substr(&header[i_ver..], "Available").map_or(i_ver, |x| x + i_ver);
+    let i_src = find_substr(&header[i_avl..], "Source").map_or(i_avl, |x| x + i_avl);
+
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for l in &lines[hi + 1..] {
+        let t = l.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if t.chars().all(|c| c == '-') {
+            continue;
+        }
+        if t.contains("upgrades available") {
+            break;
+        }
+        if t.contains("package(s) have") {
+            break;
+        }
+        if t.contains("The following") {
+            continue;
+        }
+        let lc: Vec<char> = l.chars().collect();
+        let get = |a: usize, b: usize| -> String {
+            let end = b.min(lc.len());
+            let start = a.min(end);
+            lc[start..end].iter().collect::<String>().trim().to_string()
+        };
+        let name = get(i_name, i_id);
+        let id = get(i_id, i_ver);
+        let current = get(i_ver, i_avl);
+        let available = get(i_avl, i_src);
+        let src = get(i_src, lc.len());
+        if id.is_empty() {
+            continue;
+        }
+        if managed_only && src.is_empty() {
+            continue;
+        }
+        let source = if src.is_empty() {
+            default_source.map_or_else(String::new, str::to_string)
+        } else {
+            src
+        };
+        if managed_only && !seen.insert((id.clone(), source.clone())) {
+            continue;
+        }
+        out.push(Package {
+            name,
+            id,
+            current,
+            available,
+            source,
+            selected: false,
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WingetInstalled, is_winget_owned, local_identifier_ref, parse_details};
+    use crate::system::registry::{Root, View};
+
+    const DETAILS: &str = "(1/4) Example Tool [Example.Tool]\r\n\
+Version: 2.0\r\n\
+Publisher: Example Corp\r\n\
+Local Identifier: ARP\\Machine\\X64\\{GUID}\r\n\
+Installer Category: exe\r\n\
+Installed Scope: Machine\r\n\
+Installed Architecture: X64\r\n\
+Installed Location: C:\\Program Files\\Example\r\n\
+Origin Source: winget\r\n\
+(2/4) EXE App [Vendor.ExeApp]\r\n\
+Version: 1.0\r\n\
+Local Identifier: ARP\\Machine\\X86\\Vendor App\r\n\
+Installer Category: exe\r\n\
+Origin Source: msstore\r\n\
+(3/4) Store App [XP123]\r\n\
+Version: 3.0\r\n\
+Local Identifier: MSIX\\Vendor.StoreApp_1.0_x64__abc\r\n\
+Package Family Name: vendor.storeapp_abc\r\n\
+Origin Source: winget\r\n";
+
+    #[test]
+    fn parses_details_and_origin_source() {
+        let rows = parse_details(DETAILS);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].name, "Example Tool");
+        assert_eq!(rows[0].id, "Example.Tool");
+        assert_eq!(rows[0].version, "2.0");
+        assert_eq!(rows[0].publisher, "Example Corp");
+        assert_eq!(rows[0].origin_source, "winget");
+        assert_eq!(rows[0].install_location, "C:\\Program Files\\Example");
+        assert_eq!(rows[0].installer_category, "exe");
+        assert_eq!(rows[1].origin_source, "msstore");
+        assert_eq!(rows[2].installer_category, "msix");
+        assert_eq!(rows[2].package_family_name, "vendor.storeapp_abc");
+        assert_eq!(
+            rows[2].local_identifier,
+            "MSIX\\Vendor.StoreApp_1.0_x64__abc"
+        );
+    }
+
+    #[test]
+    fn keeps_only_winget_owned_packages() {
+        let mut arp = WingetInstalled {
+            origin_source: "winget".to_string(),
+            installer_category: "exe".to_string(),
+            local_identifier: "ARP\\Machine\\X64\\{GUID}".to_string(),
+            install_location: "C:\\Program Files\\Example".to_string(),
+            ..WingetInstalled::default()
+        };
+        assert!(!is_winget_owned(&arp));
+        arp.installer_category = "portable".to_string();
+        arp.local_identifier =
+            "ARP\\User\\X64\\Vendor.Tool_Microsoft.Winget.Source_8wekyb3d8bbwe".to_string();
+        arp.install_location =
+            "C:\\Users\\Me\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Vendor.Tool".to_string();
+        assert!(is_winget_owned(&arp));
+        let msix = WingetInstalled {
+            origin_source: "winget".to_string(),
+            installer_category: "msix".to_string(),
+            local_identifier: "MSIX\\Vendor.App_1_x64__abc".to_string(),
+            ..WingetInstalled::default()
+        };
+        assert!(is_winget_owned(&msix));
+        let untracked = WingetInstalled {
+            origin_source: String::new(),
+            installer_category: "msix".to_string(),
+            ..WingetInstalled::default()
+        };
+        assert!(!is_winget_owned(&untracked));
+    }
+
+    #[test]
+    fn maps_arp_local_identifiers_to_registry_keys() {
+        let Some(machine) = local_identifier_ref("ARP\\Machine\\X64\\Git_is1") else {
+            panic!("Machine ARP id should map to a registry key");
+        };
+        assert_eq!(machine.root, Root::Hklm);
+        assert_eq!(
+            machine.key_path,
+            "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Git_is1"
+        );
+        assert_eq!(machine.view, View::Bit64);
+        let Some(user) = local_identifier_ref("ARP\\User\\X86\\App") else {
+            panic!("User ARP id should map to a registry key");
+        };
+        assert_eq!(user.root, Root::Hkcu);
+        assert_eq!(
+            user.key_path,
+            "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\App"
+        );
+        assert!(local_identifier_ref("MSIX\\Vendor.App_1_x64__abc").is_none());
+        assert!(local_identifier_ref("something else").is_none());
+    }
+}

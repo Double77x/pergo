@@ -1,0 +1,197 @@
+//! Installed tab source sidebar: per-source visibility checks and counts.
+
+use super::super::PergoApp;
+use super::source_label;
+use crate::base::util;
+use crate::sources::inventory;
+use crate::ui::theme::{self, ButtonKind};
+use crate::ui::widgets::{rail_row, sidebar_row_action, source_icon, truncated_text};
+use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::component::Icon;
+use gpui_kit::component::scroll::ScrollableElement as _;
+#[allow(clippy::wildcard_imports)]
+use gpui_kit::prelude::*;
+#[allow(clippy::wildcard_imports)]
+use gpui_kit::*;
+
+impl PergoApp {
+    pub(in crate::gui) fn render_installed_sidebar(
+        &self,
+        width: f32,
+        rail: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let show_system = self.config.show_system_components;
+        let counts: Vec<(&'static str, usize)> = inventory::SOURCES
+            .iter()
+            .map(|&source| {
+                let count = self
+                    .installed
+                    .iter()
+                    .filter(|it| it.source == source && (show_system || !it.system_component))
+                    .count();
+                (source, count)
+            })
+            .collect();
+        let mut list = div()
+            .id("installed-source-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .flex()
+            .flex_col()
+            .gap(theme::GAP_XS)
+            .px(px(8.))
+            .py(px(8.));
+        for (source, count) in counts {
+            let checked = self.config.is_manager_enabled(source);
+            let key = source.to_string();
+            if rail {
+                let rail_key = key.clone();
+                list = list.child(
+                    rail_row(
+                        SharedString::from(format!("inst-src-{source}")),
+                        format!(
+                            "{} · {} · {}",
+                            source_label(source),
+                            util::format_count(count),
+                            if checked { "shown" } else { "hidden" }
+                        ),
+                        checked,
+                        div()
+                            .when(!checked, |s| s.opacity(0.45))
+                            .child(source_icon(source))
+                            .into_any_element(),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_manager(&rail_key);
+                        cx.notify();
+                    })),
+                );
+                continue;
+            }
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("inst-src-{source}")))
+                    .h(px(30.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .rounded(theme::R_8)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::wash()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_manager(&key);
+                        cx.notify();
+                    }))
+                    .child(theme::checkbox(
+                        SharedString::from(format!("inst-src-cb-{source}")),
+                        checked,
+                    ))
+                    .child(source_icon(source))
+                    .child(
+                        truncated_text(
+                            SharedString::from(format!("inst-src-label-{source}")),
+                            source_label(source),
+                        )
+                        .flex_1()
+                        .text_size(px(13.))
+                        .text_color(if checked {
+                            theme::text()
+                        } else {
+                            theme::text_muted()
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(12.))
+                            .text_color(theme::text_subtle())
+                            .child(util::format_count(count)),
+                    ),
+            );
+        }
+        div()
+            .w(px(width))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .rounded(theme::R_CARD)
+            .bg(theme::card())
+            .border_1()
+            .border_color(theme::card_border())
+            .overflow_hidden()
+            .child(Self::sidebar_header("Sources", rail, cx))
+            .child(if rail {
+                div().px(px(8.)).pb(px(4.)).child(
+                    rail_row(
+                        "inst-src-select-all",
+                        if inventory::SOURCES
+                            .iter()
+                            .all(|source| self.config.is_manager_enabled(source))
+                        {
+                            "Clear all sources".to_string()
+                        } else {
+                            "Select all sources".to_string()
+                        },
+                        false,
+                        Icon::new(AssetIconName::SquareCheck)
+                            .size(px(14.))
+                            .text_color(theme::text_subtle())
+                            .into_any_element(),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_all_sources();
+                        cx.notify();
+                    })),
+                )
+            } else {
+                div().px(px(8.)).pb(px(4.)).flex().child(
+                    theme::button(
+                        "inst-src-select-all",
+                        if inventory::SOURCES
+                            .iter()
+                            .all(|source| self.config.is_manager_enabled(source))
+                        {
+                            "Clear all"
+                        } else {
+                            "Select all"
+                        },
+                        ButtonKind::Standard,
+                    )
+                    .flex_1()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_all_sources();
+                        cx.notify();
+                    })),
+                )
+            })
+            .child(list)
+            .child(Self::render_sidebar_footer(
+                vec![
+                    sidebar_row_action(
+                        "side-hunter",
+                        AssetIconName::Crosshair,
+                        "Hunter mode",
+                        rail,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_hunter();
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                    sidebar_row_action("side-backups", AssetIconName::Archive, "Backups", rail)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_backups();
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ],
+                true,
+                rail,
+                cx,
+            ))
+    }
+}

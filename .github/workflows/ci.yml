@@ -1,0 +1,89 @@
+---
+# .github/workflows/ci.yml
+# pergo CI: agent-file validation, version consistency, and the Windows quality gate.
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_REGISTRIES_CRATES_IO_PROTOCOL: sparse
+  CARGO_INCREMENTAL: "0"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-agents:
+    name: Validate Agent Contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+      - name: Validate agent manifest
+        run: cargo run --quiet -p xtask --bin xtask -- agents validate
+      - name: Validate LLM context files
+        run: cargo run --quiet -p xtask --bin xtask -- agents check-context
+      - name: Validate skills
+        run: bash scripts/validate-skills.sh
+
+  version-check:
+    name: VERSION consistency check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Check VERSION against Cargo.toml
+        run: bash scripts/propagate-version.sh --check
+
+  workflow-validation:
+    name: Workflow Validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Validate workflow files
+        run: bash scripts/validate-workflows.sh
+
+  quality-gate:
+    name: Quality Gate (pull-request)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+      - name: Install quality tools
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c  # v2
+        with:
+          tool: cargo-nextest,cargo-audit,cargo-deny,cargo-machete
+      - name: Run quality gate
+        shell: bash
+        run: bash scripts/quality-gates.sh --tier pull-request
+
+  ci-success:
+    name: CI Success
+    if: always()
+    needs: [validate-agents, version-check, workflow-validation, quality-gate]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check job results
+        run: |
+          if [[ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" == "true" ]]; then
+            echo "One or more jobs failed."
+            exit 1
+          fi
+          echo "All CI jobs passed."

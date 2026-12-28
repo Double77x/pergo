@@ -1,0 +1,616 @@
+//! The desktop GUI: a GPUI window styled with ARKE design tokens.
+//!
+//! Layout: a 48 px top bar over a translucent Mica or Acrylic backdrop, then a
+//! sidebar card, the main work card, and a log card with 8 px gaps. Rows are
+//! 32 px high with a rounded wash.
+
+use crate::base::config::Config;
+use crate::base::model::{
+    AutorunEntry, BackupEntry, BrokenEntry, CleanItem, EvidenceDrive, InstalledItem, JunkCategory,
+    JunkGroup, LeftoverItem, Package, UnrecoverableItem, WindowInfo,
+};
+use crate::base::util;
+use crate::cleanup::cleaner::CleanKind;
+use crate::sources::catalog::InstallCandidate;
+use crate::sources::release::ReleaseInfo;
+use crate::sources::update;
+use crate::tui::app::Mode;
+use crate::ui::backdrop;
+use crate::ui::theme::{self, ButtonKind};
+use crate::ui::themes::ThemeEntry;
+use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::component::input::InputState;
+use gpui_kit::component::{Icon, IconName};
+#[allow(clippy::wildcard_imports)]
+use gpui_kit::prelude::*;
+#[allow(clippy::wildcard_imports)]
+use gpui_kit::*;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender};
+use std::time::Instant;
+
+mod autorun_view;
+mod backups_modal;
+mod caches;
+mod chrome;
+mod column_menu;
+mod columns;
+mod fonts_modal;
+mod hidden;
+mod hunter_modal;
+mod install;
+mod installed;
+mod installed_columns;
+mod leftovers;
+mod modals;
+mod motion;
+mod package_view;
+mod policy;
+mod preview;
+mod queue_modal;
+mod reinstall;
+mod scan;
+mod settings;
+mod state;
+mod table;
+mod tools_view;
+mod workers;
+
+/// Pick singular or plural text for a count.
+pub(super) fn plural(n: usize, one: &'static str, many: &'static str) -> &'static str {
+    if n == 1 { one } else { many }
+}
+
+/// Display label for a cleaner kind.
+pub(super) fn cleaner_label(kind: CleanKind) -> &'static str {
+    match kind {
+        CleanKind::Browsers => "Browsers",
+        CleanKind::Office => "Office",
+        CleanKind::Windows => "Windows",
+    }
+}
+
+/// Open modal. One modal opens at a time; pickers open from Settings.
+#[derive(Clone)]
+pub(super) enum Modal {
+    Settings,
+    Fonts,
+    Confirm,
+    ClearAppCache,
+    Uninstall(Package),
+    ClearCaches,
+    Install(InstallCandidate),
+    UninstallInstalled(Vec<InstalledItem>),
+    RemoveEntry(Box<InstalledItem>),
+    LeftoverDelete,
+    AutorunRemove(Vec<AutorunEntry>),
+    Backups,
+    Hunter,
+    CleanerConfirm(CleanKind),
+    EvidenceConfirm,
+    UnrecoverableConfirm,
+    BrokenEntriesDelete,
+}
+
+/// One action waiting for the current job to finish. Payloads are captured
+/// at click time; dispatch runs the same start path as an immediate click.
+#[derive(Clone)]
+pub(super) struct QueuedAction {
+    pub(super) label: String,
+    pub(super) kind: QueuedKind,
+}
+
+impl QueuedAction {
+    /// Expand a bulk action into one entry per item, so a multi-select
+    /// queued in one go looks and behaves like queueing each item
+    /// independently (individually reorderable and cancellable). Single-item
+    /// actions expand to themselves.
+    pub(super) fn expand(self) -> Vec<QueuedAction> {
+        let label = self.label;
+        match self.kind {
+            QueuedKind::Update(pkgs) if pkgs.len() > 1 => pkgs
+                .into_iter()
+                .map(|p| QueuedAction {
+                    label: format!("Update {}", p.name),
+                    kind: QueuedKind::Update(vec![p]),
+                })
+                .collect(),
+            QueuedKind::UninstallInstalled(items) if items.len() > 1 => items
+                .into_iter()
+                .map(|it| QueuedAction {
+                    label: format!("Uninstall {}", it.name),
+                    kind: QueuedKind::UninstallInstalled(vec![it]),
+                })
+                .collect(),
+            QueuedKind::ClearCaches { names, groups } if names.len() + groups.len() > 1 => {
+                let mut out: Vec<QueuedAction> = names
+                    .into_iter()
+                    .map(|name| QueuedAction {
+                        label: format!("Clear {name} cache"),
+                        kind: QueuedKind::ClearCaches {
+                            names: vec![name],
+                            groups: Vec::new(),
+                        },
+                    })
+                    .collect();
+                out.extend(groups.into_iter().map(|group| QueuedAction {
+                    label: format!("Clear {}", group.name),
+                    kind: QueuedKind::ClearCaches {
+                        names: Vec::new(),
+                        groups: vec![group],
+                    },
+                }));
+                out
+            }
+            QueuedKind::CleanerClean { kind, items } if items.len() > 1 => items
+                .into_iter()
+                .map(|item| QueuedAction {
+                    label: format!("Clean {}", item.name),
+                    kind: QueuedKind::CleanerClean {
+                        kind,
+                        items: vec![item],
+                    },
+                })
+                .collect(),
+            QueuedKind::EvidenceErase(roots) if roots.len() > 1 => roots
+                .into_iter()
+                .map(|root| QueuedAction {
+                    label: format!("Erase free space · {root}"),
+                    kind: QueuedKind::EvidenceErase(vec![root]),
+                })
+                .collect(),
+            QueuedKind::LeftoverDelete(items) if items.len() > 1 => items
+                .into_iter()
+                .map(|item| QueuedAction {
+                    label: format!("Delete leftover · {}", item.path),
+                    kind: QueuedKind::LeftoverDelete(vec![item]),
+                })
+                .collect(),
+            QueuedKind::UnrecoverableDelete(items) if items.len() > 1 => items
+                .into_iter()
+                .map(|item| QueuedAction {
+                    label: format!("Delete forever · {}", item.path),
+                    kind: QueuedKind::UnrecoverableDelete(vec![item]),
+                })
+                .collect(),
+            kind => vec![QueuedAction { label, kind }],
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) enum QueuedKind {
+    Update(Vec<Package>),
+    UninstallPackage(Package),
+    UninstallInstalled(Vec<InstalledItem>),
+    ClearCaches {
+        names: Vec<String>,
+        groups: Vec<JunkGroup>,
+    },
+    InstallOne(InstallCandidate),
+    CleanerClean {
+        kind: CleanKind,
+        items: Vec<CleanItem>,
+    },
+    EvidenceErase(Vec<String>),
+    LeftoverDelete(Vec<LeftoverItem>),
+    UnrecoverableDelete(Vec<UnrecoverableItem>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum JobKind {
+    Upgrade,
+    Uninstall,
+    Cache,
+    ReinstallPnpm,
+    Install,
+    LeftoverDelete,
+    Cleaner,
+    Evidence,
+    Unrecoverable,
+}
+
+/// One package in the running job, with its own progress state.
+#[derive(Clone)]
+struct JobItem {
+    source: String,
+    id: String,
+    name: String,
+    state: crate::tui::app::ItemState,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Updates,
+    Installed,
+    Caches,
+    Install,
+    Autorun,
+    Tools,
+}
+
+/// State of the leftover scan view.
+#[derive(Default)]
+pub(super) struct LeftoverState {
+    pub(super) names: Vec<String>,
+    pub(super) items: Vec<LeftoverItem>,
+    pub(super) scanning: bool,
+    pub(super) done: bool,
+}
+
+/// State of the Hunter mode picker.
+#[derive(Default)]
+pub(super) struct HunterState {
+    pub(super) windows: Vec<WindowInfo>,
+    pub(super) selected: Option<usize>,
+}
+
+/// Optional action shown in a toast. Clicking it opens `url` in the browser.
+#[derive(Clone)]
+pub(super) struct ToastAction {
+    pub(super) label: &'static str,
+    pub(super) url: String,
+}
+
+/// A short message shown in the bottom-right corner.
+#[derive(Clone)]
+pub(super) struct Toast {
+    pub(super) text: String,
+    pub(super) id: u64,
+    pub(super) open: bool,
+    pub(super) action: Option<ToastAction>,
+}
+
+/// Sidebar filter for the Autorun Manager.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AutorunFilter {
+    All,
+    Registry,
+    Startup,
+    Services,
+}
+
+impl AutorunFilter {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Registry => "registry",
+            Self::Startup => "startup",
+            Self::Services => "services",
+        }
+    }
+}
+
+/// Page shown inside the Tools tab.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ToolPage {
+    WindowsTools,
+    Browsers,
+    Office,
+    Windows,
+    Evidence,
+    Unrecoverable,
+    BrokenEntries,
+}
+
+impl ToolPage {
+    pub(super) const ALL: [Self; 7] = [
+        Self::WindowsTools,
+        Self::Browsers,
+        Self::Office,
+        Self::Windows,
+        Self::Evidence,
+        Self::Unrecoverable,
+        Self::BrokenEntries,
+    ];
+
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Self::WindowsTools => "tool-windows-tools",
+            Self::Browsers => "tool-browsers",
+            Self::Office => "tool-office",
+            Self::Windows => "tool-windows",
+            Self::Evidence => "tool-evidence",
+            Self::Unrecoverable => "tool-unrecoverable",
+            Self::BrokenEntries => "tool-broken-entries",
+        }
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::WindowsTools => "Windows tools",
+            Self::Browsers => "Browsers cleaner",
+            Self::Office => "Office cleaner",
+            Self::Windows => "Windows cleaner",
+            Self::Evidence => "Evidence remover",
+            Self::Unrecoverable => "Unrecoverable delete",
+            Self::BrokenEntries => "Broken entries",
+        }
+    }
+}
+
+/// Active section of the Caches tab sidebar.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) enum CacheView {
+    #[default]
+    AllCaches,
+    Manager(String),
+    Junk(Option<JunkCategory>),
+}
+
+pub struct PergoApp {
+    packages: Vec<Package>,
+    tab: Tab,
+    installed: Vec<InstalledItem>,
+    installed_raw: Vec<InstalledItem>,
+    installed_cached: bool,
+    installed_loaded: bool,
+    installed_scanning: bool,
+    installed_rescan: bool,
+    installed_progress: (usize, usize),
+    installed_scanning_name: String,
+    status: String,
+    mode: Mode,
+    log: Vec<String>,
+    filter: Entity<InputState>,
+    filter_text: String,
+    managers_found: Vec<String>,
+    rx: Receiver<crate::tui::app::AppMsg>,
+    tx: Sender<crate::tui::app::AppMsg>,
+    config: Config,
+    viewport_width: f32,
+    scan_progress: (usize, usize),
+    scanning_name: String,
+    progress: (usize, usize),
+    job_items: Vec<JobItem>,
+    collapsed: HashSet<String>,
+    /// Row currently hovered during a Columns popover drag: (row index,
+    /// token) for the insertion indicator and its expiry timer.
+    column_drag_over: Option<(usize, u64)>,
+    /// Whether each list groups rows by source (Updates, Installed, Install).
+    updates_grouped: bool,
+    installed_grouped: bool,
+    install_grouped: bool,
+    caches_grouped: bool,
+    autorun_grouped: bool,
+    cache_selected: HashSet<String>,
+    cache_view: CacheView,
+    source_filter: Option<String>,
+    junk: Vec<JunkGroup>,
+    junk_scanned: bool,
+    cache_stats: HashMap<String, (u64, usize)>,
+    cache_stats_in_flight: usize,
+    cache_stats_loaded: bool,
+    cache_stats_rescan: bool,
+    hidden_view: bool,
+    log_scroll: ScrollHandle,
+    updates_scroll: table::TableScroll,
+    installed_scroll: table::TableScroll,
+    leftovers_scroll: table::TableScroll,
+    autorun_scroll: table::TableScroll,
+    caches_scroll: table::TableScroll,
+    install_scroll: table::TableScroll,
+    log_focus: FocusHandle,
+    log_copied: bool,
+    log_expanded: bool,
+    /// Log panel fills the whole body area, hiding the main content.
+    log_fullscreen: bool,
+    toast: Option<Toast>,
+    toast_seq: u64,
+    /// Latest Pergo release from the startup or manual update check.
+    app_latest: Option<update::AppRelease>,
+    /// True while the update check runs.
+    app_update_checking: bool,
+    /// Error from the last update check.
+    app_update_error: Option<String>,
+    /// Version already announced in an update toast this session.
+    app_notified_version: Option<String>,
+    /// Release list shown in the Changelog settings page.
+    app_releases: Vec<update::AppRelease>,
+    /// True while the changelog loads.
+    app_releases_loading: bool,
+    /// True after the first changelog load finished.
+    app_releases_loaded: bool,
+    /// Error from the last changelog load.
+    app_releases_error: Option<String>,
+    job: JobKind,
+    modal: Option<Modal>,
+    settings_page: settings::SettingsPage,
+    fonts: Vec<String>,
+    font_filter: Entity<InputState>,
+    font_query: String,
+    themes: Vec<ThemeEntry>,
+    themes_loading: bool,
+    themes_loaded: bool,
+    theme_name: String,
+    theme_error: Option<String>,
+    glass_input: Entity<InputState>,
+    backdrop: backdrop::BackdropState,
+    theme_filter: Entity<InputState>,
+    theme_query: String,
+    help_filter: Entity<InputState>,
+    help_query: String,
+    package_info: HashMap<String, ReleaseInfo>,
+    info_pending: HashSet<String>,
+    resize_origin: Option<columns::ResizeOrigin>,
+    sort: Option<(columns::Column, bool)>,
+    view_resize: Option<table::ResizeOrigin>,
+    view_sort: Option<(table::Column, bool)>,
+    install: install::InstallState,
+    icons: HashMap<String, Arc<Image>>,
+    icons_requested: HashSet<String>,
+    /// Installed size computations currently running, keyed by (source, id).
+    size_in_flight: HashSet<(String, String)>,
+    /// Rows whose size fill was already attempted for the current list, so
+    /// a computed zero is not recomputed every render.
+    size_attempted: HashSet<(String, String)>,
+    /// Actions waiting for the current job to finish, shown in the queue panel.
+    queue: Vec<QueuedAction>,
+    /// When true, queued actions do not start automatically.
+    queue_paused: bool,
+    /// Start of the current job step (last `PROGRESS x/y` change).
+    step_started: Option<Instant>,
+    /// Start of the currently running job item and its (source, id) key.
+    item_started: Option<Instant>,
+    item_key: Option<(String, String)>,
+    /// Updates-scan timing: scan start and last finish-message time. Sources
+    /// run in parallel, so intervals between finish messages are the step
+    /// unit for estimation.
+    upd_scan_started: Option<Instant>,
+    upd_step_started: Option<Instant>,
+    /// Installed-scan timing, mirroring the updates-scan fields.
+    inst_scan_started: Option<Instant>,
+    inst_step_started: Option<Instant>,
+    leftovers_open: bool,
+    leftovers: LeftoverState,
+    hunter: HunterState,
+    backups: Vec<BackupEntry>,
+    autorun: Vec<AutorunEntry>,
+    autorun_filter: AutorunFilter,
+    autorun_loaded: bool,
+    tool_page: ToolPage,
+    browser_items: Vec<CleanItem>,
+    browser_scanned: bool,
+    office_items: Vec<CleanItem>,
+    office_scanned: bool,
+    windows_items: Vec<CleanItem>,
+    windows_scanned: bool,
+    evidence_drives: Vec<EvidenceDrive>,
+    evidence_scanned: bool,
+    unrecoverable: Vec<UnrecoverableItem>,
+    broken_entries: Vec<BrokenEntry>,
+    broken_scanned: bool,
+    broken_scanning: bool,
+    cleaner_job: Option<CleanKind>,
+    preview_index: usize,
+    stop_requested: bool,
+    busy: Option<String>,
+    /// Start of the current lightweight scan (`busy`), for its progress pulse.
+    busy_started: Option<Instant>,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// Open the main window. Called from `main` for default (GUI) mode.
+pub fn run() {
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::AllAssets)
+        .run(|cx| {
+            gpui_kit::init(cx);
+            let config = Config::load();
+            theme::apply(cx);
+            theme::set_font(cx, config.font_family.as_deref());
+            // Pick the window appearance for the material this PC can draw.
+            // Unsupported systems start opaque instead of flashing transparent.
+            let initial_backdrop = backdrop::effective_mode(config.backdrop);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(1180.), px(760.)),
+                    cx,
+                ))),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Pergo".into()),
+                    appears_transparent: true,
+                    ..Default::default()
+                }),
+                window_decorations: Some(WindowDecorations::Client),
+                window_min_size: Some(size(px(900.), px(560.))),
+                // Non-opaque appearances let GPUI clear to transparent so the
+                // backdrop shows through; `PergoApp` applies the DWM material.
+                window_background: initial_backdrop.window_background(),
+                ..Default::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                // `TitlebarOptions.title` is not applied as the Win32 window
+                // text in client-decorations mode, so set it explicitly or
+                // the taskbar falls back to showing "pergo.exe".
+                window.set_window_title("Pergo");
+                window.activate_window();
+                cx.new(|cx| PergoApp::new(window, cx))
+            })
+            .detach_and_log_err(cx);
+        });
+}
+
+impl Render for PergoApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.viewport_width = f32::from(window.bounds().size.width);
+        self.ensure_size_fill();
+        let mut root = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(theme::frame())
+            .child(self.render_top_bar(window, cx))
+            .child(self.render_body(window, cx));
+        if let Some(modal) = self.modal.clone() {
+            root = root.child(self.render_modal(modal, window, cx));
+        }
+        if let Some(toast) = self.toast.clone() {
+            let sample = motion::presence(
+                SharedString::from(format!("toast-{}", toast.id)),
+                toast.open,
+                motion::TOAST,
+                window,
+                cx,
+            );
+            if sample.should_render() {
+                let toast_id = toast.id;
+                let is_update = toast.action.is_some();
+                let mut content = div()
+                    .flex()
+                    .items_center()
+                    .gap(theme::GAP_SM)
+                    .child(
+                        Icon::new(if is_update {
+                            IconName::Info
+                        } else {
+                            IconName::Check
+                        })
+                        .size(px(14.))
+                        .text_color(if is_update {
+                            theme::signal()
+                        } else {
+                            theme::synced()
+                        }),
+                    )
+                    .child(
+                        div()
+                            .text_size(theme::FS_13)
+                            .text_color(theme::text())
+                            .child(toast.text.clone()),
+                    );
+                if let Some(action) = toast.action.clone() {
+                    let url = action.url.clone();
+                    content = content.child(
+                        theme::button_with_icon(
+                            SharedString::from(format!("toast-action-{toast_id}")),
+                            AssetIconName::ArrowDownToLine,
+                            action.label,
+                            ButtonKind::Primary,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            match util::shell_open(&url, "") {
+                                Ok(()) => {
+                                    if let Some(toast) = this.toast.as_mut()
+                                        && toast.id == toast_id
+                                    {
+                                        toast.open = false;
+                                    }
+                                }
+                                Err(e) => this.push_log(format!("    FAIL {e}")),
+                            }
+                            cx.notify();
+                        })),
+                    );
+                }
+                root = root.child(motion::toast_element(sample.progress, content));
+            } else {
+                self.toast = None;
+            }
+        }
+        root
+    }
+}

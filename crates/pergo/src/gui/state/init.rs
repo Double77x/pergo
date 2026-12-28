@@ -1,0 +1,308 @@
+//! App startup: initial config, channels, inputs, and the worker poll loop.
+
+use super::super::{
+    AutorunFilter, CacheView, HunterState, JobKind, LeftoverState, PergoApp, Tab, ToolPage,
+    install, plural, scan, settings, table::TableScroll,
+};
+use crate::base::config::Config;
+use crate::base::elevate;
+use crate::base::util;
+use crate::sources::{cache, update};
+use crate::tui::app::Mode;
+use crate::ui::backdrop;
+use crate::ui::themes;
+use gpui_kit::component::input::{InputEvent, InputState};
+#[allow(clippy::wildcard_imports)]
+use gpui_kit::prelude::*;
+#[allow(clippy::wildcard_imports)]
+use gpui_kit::*;
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+impl PergoApp {
+    pub(in crate::gui) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let mut config = Config::load();
+        // Migrate the legacy single theme into its light/dark slot.
+        if let Some(path) = config.theme.clone() {
+            if config.theme_light.is_none()
+                && config.theme_dark.is_none()
+                && let Ok(loaded) = themes::load_theme(std::path::Path::new(&path))
+            {
+                if loaded.palette.is_light() {
+                    config.theme_light = Some(path.clone());
+                } else {
+                    config.theme_dark = Some(path.clone());
+                }
+            }
+            config.theme = None;
+            config.save();
+        }
+        let pruned_backups =
+            crate::system::backup::prune_older_than_days(config.backup_retention_days);
+        let enabled = config.enabled_managers.clone();
+        let mut app_update_checking = false;
+        if config.check_updates_on_start {
+            app_update_checking = true;
+            update::spawn_check(tx.clone());
+        }
+        let cache = cache::load();
+        let cached_installed = cache.as_ref().is_some_and(|c| !c.installed.is_empty());
+        scan::spawn_scan_gui(tx.clone(), enabled);
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search..."));
+        let sub = cx.subscribe_in(&filter, window, |this: &mut Self, state, event, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.filter_text = state.read(cx).value().to_string();
+                cx.notify();
+            }
+        });
+        let install_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search packages to install"));
+        let install_sub = cx.subscribe_in(
+            &install_input,
+            window,
+            |this: &mut Self, state, event, _, cx| match event {
+                InputEvent::Change => {
+                    let text = state.read(cx).value().to_string();
+                    this.on_install_text_changed(&text, cx);
+                }
+                InputEvent::PressEnter { .. } => this.run_install_search(cx),
+                _ => {}
+            },
+        );
+        let font_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search fonts"));
+        let font_sub = cx.subscribe_in(
+            &font_filter,
+            window,
+            |this: &mut Self, state, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.font_query = state.read(cx).value().to_string();
+                    cx.notify();
+                }
+            },
+        );
+        let glass_input = cx.new(|cx| {
+            let mut state = InputState::new(window, cx);
+            state.set_value(
+                themes::glass_opacity_percent(&config).to_string(),
+                window,
+                cx,
+            );
+            state
+        });
+        let glass_sub = cx.subscribe_in(
+            &glass_input,
+            window,
+            |this: &mut Self, state, event, window, cx| {
+                let text = state.read(cx).value().to_string();
+                match event {
+                    InputEvent::Change => this.on_glass_text_changed(&text, false, window, cx),
+                    InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                        this.on_glass_text_changed(&text, true, window, cx);
+                    }
+                    InputEvent::Focus => {}
+                }
+            },
+        );
+        let theme_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search themes"));
+        let theme_sub = cx.subscribe_in(
+            &theme_filter,
+            window,
+            |this: &mut Self, state, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.theme_query = state.read(cx).value().to_string();
+                    cx.notify();
+                }
+            },
+        );
+        let help_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search help"));
+        let help_sub = cx.subscribe_in(
+            &help_filter,
+            window,
+            |this: &mut Self, state, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.help_query = state.read(cx).value().to_string();
+                    cx.notify();
+                }
+            },
+        );
+        let theme_name = themes::effective_palette(&config).1;
+        let mut initial_log = Vec::new();
+        if config.run_as_admin && !elevate::is_elevated() {
+            initial_log.push(
+                "Running without administrator rights. Some updates may fail or ask for permission."
+                    .to_string(),
+            );
+        }
+        let mut app = Self {
+            packages: Vec::new(),
+            tab: Tab::Updates,
+            installed: cache.as_ref().map_or_default(|c| c.installed.clone()),
+            installed_raw: Vec::new(),
+            installed_cached: cached_installed,
+            installed_loaded: cached_installed,
+            installed_scanning: false,
+            installed_rescan: false,
+            installed_progress: (0, 0),
+            installed_scanning_name: String::new(),
+            status: "Detecting package managers and scanning for updates...".to_string(),
+            mode: Mode::Scanning,
+            log: initial_log,
+            filter,
+            filter_text: String::new(),
+            managers_found: Vec::new(),
+            rx,
+            tx,
+            config,
+            viewport_width: 1180.0,
+            scan_progress: (0, 0),
+            scanning_name: String::new(),
+            progress: (0, 0),
+            job_items: Vec::new(),
+            collapsed: HashSet::new(),
+            column_drag_over: None,
+            updates_grouped: true,
+            installed_grouped: true,
+            install_grouped: true,
+            caches_grouped: true,
+            autorun_grouped: true,
+            cache_selected: HashSet::new(),
+            cache_view: CacheView::default(),
+            source_filter: None,
+            junk: Vec::new(),
+            junk_scanned: false,
+            cache_stats: HashMap::new(),
+            cache_stats_in_flight: 0,
+            cache_stats_loaded: false,
+            cache_stats_rescan: false,
+            hidden_view: false,
+            log_scroll: ScrollHandle::new(),
+            updates_scroll: TableScroll::default(),
+            installed_scroll: TableScroll::default(),
+            leftovers_scroll: TableScroll::default(),
+            autorun_scroll: TableScroll::default(),
+            caches_scroll: TableScroll::default(),
+            install_scroll: TableScroll::default(),
+            log_focus: cx.focus_handle(),
+            log_copied: false,
+            log_expanded: false,
+            log_fullscreen: false,
+            toast: None,
+            toast_seq: 0,
+            app_latest: None,
+            app_update_checking,
+            app_update_error: None,
+            app_notified_version: None,
+            app_releases: Vec::new(),
+            app_releases_loading: false,
+            app_releases_loaded: false,
+            app_releases_error: None,
+            job: JobKind::Upgrade,
+            modal: None,
+            settings_page: settings::SettingsPage::default(),
+            fonts: Vec::new(),
+            font_filter,
+            font_query: String::new(),
+            themes: Vec::new(),
+            themes_loading: false,
+            themes_loaded: false,
+            theme_name,
+            theme_error: None,
+            glass_input,
+            backdrop: backdrop::BackdropState::new(),
+            theme_filter,
+            theme_query: String::new(),
+            help_filter,
+            help_query: String::new(),
+            package_info: HashMap::new(),
+            info_pending: HashSet::new(),
+            resize_origin: None,
+            sort: None,
+            view_resize: None,
+            view_sort: None,
+            install: install::InstallState::new(install_input),
+            icons: HashMap::new(),
+            icons_requested: HashSet::new(),
+            size_in_flight: HashSet::new(),
+            size_attempted: HashSet::new(),
+            queue: Vec::new(),
+            queue_paused: false,
+            step_started: None,
+            item_started: None,
+            item_key: None,
+            upd_scan_started: None,
+            upd_step_started: None,
+            inst_scan_started: None,
+            inst_step_started: None,
+            leftovers_open: false,
+            leftovers: LeftoverState::default(),
+            hunter: HunterState::default(),
+            backups: Vec::new(),
+            autorun: Vec::new(),
+            autorun_filter: AutorunFilter::All,
+            autorun_loaded: false,
+            tool_page: ToolPage::WindowsTools,
+            browser_items: Vec::new(),
+            browser_scanned: false,
+            office_items: Vec::new(),
+            office_scanned: false,
+            windows_items: Vec::new(),
+            windows_scanned: false,
+            evidence_drives: Vec::new(),
+            evidence_scanned: false,
+            unrecoverable: Vec::new(),
+            broken_entries: Vec::new(),
+            broken_scanned: false,
+            broken_scanning: false,
+            cleaner_job: None,
+            preview_index: 0,
+            stop_requested: false,
+            busy: None,
+            busy_started: None,
+            _subscriptions: vec![sub, font_sub, install_sub, theme_sub, help_sub, glass_sub],
+        };
+        if pruned_backups > 0 {
+            app.push_log(format!(
+                "Removed {} expired {}.",
+                util::format_count(pruned_backups),
+                plural(pruned_backups, "backup", "backups")
+            ));
+        }
+        // Prefetch the Installed tab list while the updates scan runs.
+        app.ensure_installed_scan();
+        app.apply_effective_palette(window, cx);
+        // Poll the worker channel; GPUI has no cross-thread wakeup here.
+        // While a job or scan runs, also notify about eight times a second
+        // with no messages pending, so time-estimated progress bars advance
+        // through long silent stretches (for example a cache clear).
+        cx.spawn(async move |this, cx| {
+            let mut last_tick = Instant::now();
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                let alive = this
+                    .update(cx, |this, cx| {
+                        let mut notify = this.drain(cx);
+                        if !notify
+                            && this.progress_active()
+                            && last_tick.elapsed() >= Duration::from_millis(120)
+                        {
+                            notify = true;
+                        }
+                        if notify {
+                            last_tick = Instant::now();
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        })
+        .detach();
+        app
+    }
+}

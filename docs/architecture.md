@@ -1,0 +1,542 @@
+# Pergo architecture
+
+Pergo is a single Windows application crate (`crates/pergo`) plus a developer
+tooling crate (`crates/xtask`). UI style rules and the spacing scale live in
+`docs/style.md`. Source files are grouped by domain under `src/`
+(`base/`, `sources/`, `cleanup/`, `system/`, `ui/`, `tui/`, `gui/`,
+`managers/`).
+
+```text
+crates/pergo/src/
+  main.rs        CLI flags (--tui, --list, --list-programs, --help, --version),
+                 --elevated-job helper mode; the only file at the root
+  base/
+    config.rs         portable settings (`pergo.config.json` next to the exe)
+    model.rs          `Package`, `InstalledItem`, `Program`, `CleanupTarget`,
+                      leftover, autorun, junk, cleaner, backup, Store, tool types
+    util.rs           formatting, env expansion, command-line parsing
+    cancel.rs         cooperative job cancel flag, active child pid, process-tree kill
+    elevate.rs        administrator relaunch and UAC helper for Chocolatey jobs
+    console.rs        attach the parent console for CLI output
+  sources/
+    inventory.rs      nine Installed sources, dedupe, registry matching, counts
+    scan.rs           parallel update and installed scans (one thread per source)
+    cache.rs          `%APPDATA%\pergo\cache.json` installed list cache
+    programs.rs       Registry uninstall entries and MSI/built-in uninstaller
+    store.rs          Microsoft Store app listing and Remove-AppxPackage
+    catalog.rs        Install tab search: winget/scoop/choco, npm registry, PyPI
+    release.rs        release date/creation/download metadata lookups
+    update.rs         GitHub Releases update check and changelog
+  cleanup/
+    leftover.rs       cleanup target scans and delete (Recycle Bin, registry backups)
+    leftover_scan/    leftover matcher for uninstalled programs
+      mod.rs          scan API, scan_targets batch runner, backend handles
+      tokens.rs       token builder and word-boundary matcher
+      guard.rs        installed-program guard and protected-path check
+      scan.rs         registry, filesystem, and Store scan rules
+      tests.rs        fake-registry and filesystem scan tests
+    leftover_data.rs  fixed rule tables: stop words, unsafe folders, skip lists,
+                      registry locations
+    junk.rs           junk file scan and clean (safe cache and dump paths)
+    junk_targets.rs   fixed junk file location definitions
+    junk_rules.rs     junk extension, exclude, and 24-hour last-access rules
+                      with a bounded safe-root scanner
+    cleaner.rs        browsers, Office, and Windows history cleaners
+    evidence.rs       free space erase (Evidence remover)
+    unrecoverable.rs  overwrite and delete files permanently
+  system/
+    registry.rs       registry read/delete helpers
+    registry_paths.rs shared uninstall registry roots for program scans
+    backup.rs         registry backup list, restore, delete
+    autorun.rs        startup registry keys, Startup folder, and services
+    tools.rs          built-in Windows tools list and launch
+    hunter.rs         visible window list, process end, program matching
+    dead_registry.rs  conservative orphaned uninstall registry scanner
+  ui/
+    theme.rs          runtime palette tokens, GPUI theme colors, shared widgets
+    themes.rs         theme file parsing, import, VS Code theme discovery
+    theme_data.rs     built-in theme palettes and VS Code default colour tables
+    backdrop.rs       Mica/Acrylic/solid backdrop selection, DWM setup, fallbacks
+    widgets.rs        shared small GPUI widgets (truncated text, labels, empty and loading states, check slot, app icon, cached source SVG icons)
+    dialogs.rs        native Open/Save dialogs
+    fonts.rs          system font listing
+    icons.rs          icon extraction and PNG loading for Installed and Autorun
+  tui/
+    app.rs            TUI state and worker messages (`AppMsg`, `ItemState`)
+    ui.rs             TUI rendering (ratatui)
+  gui/
+    mod.rs            GUI shell: app state, tabs, modals, job kinds, window setup
+    state/            app state and actions
+      mod.rs          module declarations
+      init.rs         startup config, inputs, subscriptions, poll loop
+      messages.rs     worker message drain (`PergoApp::drain`)
+      progress.rs     progress bars and time estimates
+      queue.rs        action queue, busy and log helpers
+      installed.rs    installed scans, leftovers, icons, folder sizes
+      jobs.rs         job items, update and uninstall starts
+      shell.rs        tabs, refresh, toggles, palette, clipboard, toast, log
+      toolbar.rs      list filters, selection, toolbar search fields
+    chrome/           window chrome
+      mod.rs          body layout and active card switch
+      topbar.rs       tab row, drag area, edge-to-edge caption buttons
+      sidebar.rs      shared sidebar header/footer, Updates source sidebar
+      log.rs          log card header, progress, actions, and lines
+    table/            shared table engine
+      mod.rs          TableScroll, scroll areas, grouped rows, table cells
+      columns.rs      Column enum and metadata
+      widths.rs       fitted width and resize math
+      sort.rs         column comparators and index sorting
+      header.rs       header row, resize handles, Columns button
+    column_menu.rs    shared Columns popover: all columns in saved order,
+                      visibility checkboxes, toggle-all, drag-to-reorder
+    columns.rs        Updates table columns, widths, header, and row cells
+    package_view/     Updates card, toolbar, groups, rows, job cells
+      mod.rs          card shell and shared filtered/column data
+      toolbar.rs      scan progress, selected count, update and view actions
+      list.rs         empty states, source groups, group headers
+      row.rs          row cells, context menu, job progress cell
+    preview/          right-side details pane, with selection pagination and
+                      auto-close when nothing is selected
+      mod.rs          shared preview helpers, Info rows, pane width math
+      panel.rs        pane shell, toggle, Info block, pagination footer
+      package.rs      Updates package preview
+      installed.rs    Installed item preview
+      install.rs      Install result preview
+    hidden.rs         hidden upgrades view
+    installed/        Installed tab: source checkboxes, rows, uninstall and
+                      leftover actions, row menu
+      mod.rs          shared column text and source labels
+      sidebar.rs      source checkboxes
+      render.rs       toolbar, table card, rows, row menu
+      rows.rs         filtering, grouping, selection
+      actions.rs      uninstall, leftovers, open location, entry removal
+    installed_columns.rs  Installed columns and cells
+    leftovers.rs      leftover view shared by every source
+    caches/           Caches tab: package cache rows and junk groups
+      mod.rs          scan and clear jobs, confirmation totals
+      rows.rs         row keys, sorting, filtering, selection state
+      render.rs       sidebar, table card, and rows
+    autorun_view/     Autorun tab: startup entries and services
+      mod.rs          column sets, shared labels, tests
+      rows.rs         column choice, filtering, grouping, selection, refresh
+      sidebar.rs      filter sidebar
+      render.rs       toolbar, table card, rows
+      actions.rs      run, remove, service toggle, open folder
+    tools_view/       Tools tab
+      mod.rs          actions, scanning, cleaning, deletion handlers
+      render.rs       sidebar, Windows tools, Broken entries view
+      cleaners.rs     cleaner pages, Evidence remover, Unrecoverable delete
+    install/          Install tab search, sortable table, install confirmation
+      mod.rs          search state, result chunks, details, install confirmation
+      columns.rs      columns, widths, sorting, resize, column menu
+      render.rs       sidebar, results card, and rows
+    modals.rs         modal overlay, confirmations for every destructive action
+    settings/         Settings modal (General / Sources / Appearance /
+                      Updates / Changelog / Help)
+      mod.rs          page navigation, shared rows and page switch
+      theme.rs        colour scheme, backdrop, theme apply/import/delete
+      general.rs      General/Sources pages and cache settings row
+      appearance.rs   colour scheme, theme picker grid, glass, font
+      updates.rs      update check, download links, changelog cards
+      help.rs         fixed help topics and search filter
+    fonts_modal.rs    font picker modal
+    backups_modal.rs  backup list modal
+    hunter_modal.rs   Hunter mode window picker
+    policy.rs         age policy checks
+    queue_modal.rs    action queue popover from the logo (pause, reorder, cancel)
+    scan.rs           background update and installed scan workers
+    workers/          background workers
+      mod.rs          re-exports for the worker API
+      jobs.rs         package update, install, and uninstall jobs
+      caches.rs       cache clearing and junk cleanup
+      scans.rs        leftover, junk, broken-entry, autorun, cache, theme scans
+      icons.rs        icon extraction and installed size fill
+      tools.rs        cleaner, evidence, and unrecoverable delete jobs
+  managers/
+    mod.rs            `PackageManager` trait, cache metadata, streaming runner, progress parser
+    winget.rs scoop.rs choco.rs npm.rs pnpm.rs pip.rs uv.rs
+                      `winget.rs` filters Installed rows with `is_winget_owned`
+                      so winget keeps only portable, MSIX, and WinGet rows
+    cargo_cache.rs    cache-only `cargo` row: `registry\cache` and
+                      `registry\src` are deleted directly because cargo has
+                      no cache clean command
+crates/pergo/assets/  icon.svg, icon.ico, icon.png, app.rc (embedded by build.rs),
+                      sources/*.svg (package source icons from include_bytes!)
+```
+
+## Update flow
+
+1. `main.rs` selects GUI (default), TUI (`--tui`), or list (`--list`,
+   `--list-programs`), or prints `--help` / `--version`. The GUI also accepts
+   `--elevated-job <plan.json>` for the hidden Chocolatey helper.
+2. The GUI or TUI scans through each enabled manager in `managers/`. Update
+   scans check availability and run one thread per manager (`scan.rs`), so each
+   manager's rows arrive as soon as it finishes. Release metadata lookups run
+   on up to 8 worker threads and start as each manager returns rows. Scan and
+   update work run on background threads and send `AppMsg` values to the UI
+   thread.
+3. An update job groups selected packages by manager. Each package reports
+   `UpdateItem` messages (`Pending`, `Running(Option<f32>)`, `Done`, `Failed`).
+   `managers::parse_progress` turns pip byte fractions and percent lines into
+   per-package progress. When a manager reports no fraction (a long silent
+   step with no output), the GUI estimates it from elapsed time
+   against recent durations for that operation (`Config.task_durations`,
+   EMA-smoothed and persisted; see `util::estimated_fraction`), falling back
+   to an indeterminate pulse with no history. The channel poll loop also
+   notifies at ~8 Hz while a job or scan runs so those bars keep moving.
+   While a job runs, action buttons flip to queue variants ("Queue
+   update", "Queue clear", ...) instead of disabling: `queue_or_run`
+   captures the payload and appends a `QueuedAction` per item (bulk actions
+   expand via `QueuedAction::expand`, so a multi-select queued in one go
+   looks like queueing each item independently), and logs it. When the
+   current job finishes, `drain` dispatches the next queued action through
+   the same start paths. The app logo is a popover trigger (`queue_modal.rs`):
+   its badge shows the waiting count (with a hover tooltip naming the queue),
+   and the flyout offers pause/resume, reorder, and cancel. The queue is
+   in-memory only.
+4. The GUI asks for administrator rights once at startup with
+   `elevate::relaunch_elevated()` when `run_as_admin` is on. That process
+   restarts itself elevated and exits; updates in the elevated GUI need no more
+   UAC prompts. If the user declines, the GUI runs unelevated. Chocolatey
+   packages then need administrator rights: if `elevate::is_elevated()` is
+   false, `elevate::run_batch` writes a job plan to a private temp folder and
+   launches `pergo.exe --elevated-job <plan.json>` with
+   `ShellExecuteExW("runas")`. The helper runs all choco packages, writes
+   `log.txt` and `done.json`, and exits. The caller streams the log and deletes
+   the job folder.
+5. The Install tab searches the enabled managers, one thread per manager.
+   winget, scoop and choco use their command line; npm and pnpm use the npm
+   registry search API; pip and uv use the PyPI JSON API (exact package name).
+   Each manager sends `AppMsg::InstallSearchChunk` as it finishes, and
+   `AppMsg::InstallSearchDone` arrives when all managers finish or the 30 s
+   limit passes. Each search has a `search_id`; messages from older searches
+   are ignored, so a new search can start at any time. The table shows release
+   date, creation date, downloads and website. Selecting a row loads missing
+   details asynchronously (`release::lookup`; npm/pnpm creation date, PyPI
+   creation date and pypistats.org monthly downloads, Chocolatey feed download
+   total and first version date). Installing shows a confirmation modal, then
+   runs an install job (with the Chocolatey elevated helper when needed).
+   Typing schedules a search after a 400 ms pause (`debounce_id`). The
+   search box sits in the Install card header with the shared toolbar
+   search-field style (`search_field`), and the Search button collapses to
+   an icon when the toolbar is compact.
+6. Every table follows the shared standard in `gui/table/`: clickable
+   headers cycle the sort order, column edges drag to resize with full header
+   height dividers, and a Columns popover lists every column of the view
+   (`gui/column_menu.rs`) in saved order with visibility checkboxes, a
+   toggle-all row and drag-to-reorder rows. The insertion line follows the row
+   under the pointer (each row's drag-move handler checks its bounds, because
+   GPUI sends drag moves to every listener). Widths, order and visibility
+   are namespaced per view (`updates.<col>`, `installed.<col>`, `install.<col>`,
+   `autorun.<col>`, `services.<col>`, `caches.<col>`, `leftovers.<col>`);
+   `Config.column_order` and `Config.hidden_columns` persist order and hidden
+   columns, while optional extra columns stay in `Config.extra_columns` for
+   compatibility with existing configs.
+   Updates keeps `gui/columns.rs` for its row cells, Install keeps its own
+   column enum, and both reuse the shared width fitting, card width helpers,
+   and row primitives. A drag resizes one column up to 900 px and the table
+   scrolls sideways; saved widths are used as they are. Table bodies use
+   `TableScroll` from `gui/table/`. Every row uses `table_row` and
+   `table_cells`, and views compute columns and widths once per render. Long
+   flat tables (Installed, Autorun, Leftovers, Caches, Install) use
+   `virtual_table_body` with `v_virtual_list` and `table_virtual_scroll_area`,
+   so only the visible rows are built, in `H_ROW + ROW_GAP` slots. Small
+   tables use `table_scroll_area`. The horizontal viewport uses
+   `restrict_scroll_to_axis`, so the wheel at the bottom of a list does not
+   scroll sideways. Horizontal scrollbar overlays attach to the non-scrolling
+   outer frame, so the thumb does not move with the table body. A vertical
+   scrollbar is pinned to the card's right edge. Rows and cards use one 4 px
+   gap (`ROW_GAP`, `CARD_GAP`); source sidebars and Source columns show
+   `widgets::source_icon` logos. Every sidebar can collapse to an icon rail
+   (`SIDEBAR_RAIL_W`): the header toggle at the sidebar's top right (expand
+   at the rail's top) animates the card width through `motion::presence`,
+   rows swap to icon-only `widgets::rail_row` buttons with label-and-count
+   tooltips past the animation midpoint, and `Config.sidebar_collapsed`
+   persists the choice across restarts.
+   Every filter box uses the same `H_CTL_SM` height as the toolbar buttons and
+   fills the free header space between the title and the right-hand actions,
+   with a 120 px minimum width. The Installed sources pane has Select all /
+   Clear all. Toolbars check the list card width (`toolbar_compact`): when
+   space is short, gaps tighten to `GAP_SM`, the filter shrinks to 64 px, and button labels collapse to
+   icon-only buttons with a shared `Tooltip` (`widgets::adaptive_button`).
+7. Updates, Installed and Install show a `preview/` details card to the
+   right of the table when `Config.show_preview` is on, at least one row is
+   selected, and the list keeps at least 440 px. It closes when no row is
+   selected and opens again when a row is selected while the toggle is on.
+   Single selection shows the selected row; multiple selection shows the
+   current item's details with a previous/next pager at the bottom of the pane
+   (`N of M selected`) and a top divider above it.
+   The card holds an app icon or source tile, name, primary actions beside a
+   bordered `widgets::toolbar_group` badge for icon actions (wrapping on
+   narrow panes), Info rows and a wrapped description. The toolbar Details
+   button toggles it and saves the setting. It sits at the far right of the
+   toolbar, last in the utility group next to the pane it opens. Toolbar
+   actions use `widgets::adaptive_button`; view utilities (Select all, Columns,
+   Details) share `widgets::toolbar_group` with 1 px dividers.
+   The log card at the bottom starts closed as a header with the latest line;
+   clicking the header toggles `log_expanded`, and a new job opens it.
+   Copy, Save and Stop share the toolbar style on the right. Stop calls
+   `base::cancel::stop()` to set the cancel flag and kill the active child
+   process tree; workers check the flag between items, `run_streaming`
+   returns `stopped`, and the finished handler resets the job state with the
+   stopped status and log line. `managers::run_streaming` always uses null
+   stdin and managers pass `-y` where the command can prompt (for example
+   `pnpm cache delete -y`), so prompts cannot block a job.
+   The npm cache row measures only `<npm cache>\_cacache` (what `npm cache
+   clean --force` removes), not the `_npx` packages, `_prebuilds`, or `_logs`
+   beside it. The pnpm cache row measures and clears the pnpm metadata cache
+   (`pnpm cache path` / `pnpm cache delete -y`), not the shared package store.
+   Counts in tables, status lines, logs, modals and pagers go through
+   `util::format_count` so large values show comma thousands separators.
+
+## Installed flow
+
+1. The Installed tab lists nine sources: `winget`, `scoop`, `choco`, `npm`,
+   `pnpm`, `pip`, `uv`, `programs` (Registry uninstall entries), and
+   `ms_store` (Microsoft Store apps). `inventory::SOURCES` is the canonical
+   order and `inventory::scan_source` scans one source.
+   Source scanners own the classification rules:
+   - `managers/winget.rs::is_winget_owned` keeps only `Origin Source: winget`
+     rows that are portable, have an MSIX local identifier, use
+     `Microsoft.Winget.Source_`, or live under `WinGet\Packages`. Winget also
+     lists ARP-backed EXE/MSI entries, and an entry upgraded once can get the
+     winget origin source; those rows are dropped so the Registry programs
+     source owns them.
+   - `sources/store.rs` skips MSIX packages with `SignatureKind` Developer,
+     Enterprise, or None. Win32 installers register sparse packages with
+     those signatures for shell integration; they already show as EXE/registry
+     rows. `NonRemovable` and `System` packages stay flagged as system
+     components.
+   - `sources/programs.rs::resolve_install_location` uses ARP
+     `InstallLocation` first, then an existing executable from `DisplayIcon`
+     (after removing `,N` icon indexes), then the existing uninstaller
+     folder, then a matching `App Paths` entry. It rejects relative and UNC
+     paths and system or installer folders (`Windows`, `Windows\Installer`,
+     InstallShield, `Package Cache`, `Temp`, Common Files, `WindowsApps`).
+2. Source checkboxes live in the Installed sidebar and Settings. Every source
+   is scanned in parallel (`scan::spawn_installed_scan`, one thread per
+   source) and rows include system components; the checkboxes and the system
+   option filter the cached list without a new scan. Manual Refresh and
+   changes that alter installed rows rescan. Each source sends
+   `AppMsg::InstalledSource` when it finishes;
+   rows are deduped with `inventory::dedupe` and selection is kept across
+   refreshes. Dedupe groups manager, Store, and registry rows: a manager row
+   absorbs the first unused matching registry row (`matches_registry`), then
+   the first unused matching Store row by package family (`matches_store`);
+   unmatched Store rows share one row per package family; unmatched registry
+   rows stay. Each manager's `list_installed_details` fills what it can
+   for Installed details: installer and uninstall command for all managers,
+   plus package-folder metadata (location, install date, publisher,
+   website, comment, scope and arch) from `managers/metadata.rs` for pip and
+   uv (dist-info), npm and pnpm (package.json), Scoop (manifest.json), and
+   Chocolatey (local nuspec). Sizes are not walked during the scan: rows
+   with an unknown size are filled asynchronously afterwards
+   (`workers::spawn_size_fill`), triggered when the Installed tab renders
+   with the Size column or details pane in play, and saved back to
+   `cache::save` once the fill drains.
+3. `InstalledScanDone` finishes the scan, saves `cache::save`, and triggers
+   icon extraction once (`icons::item_request`). Requested icon keys are
+   tracked in `icons_requested`, so a refresh does not start duplicate icon
+   threads for rows that already have an icon. The Installed table renders
+   only the visible rows through `v_virtual_list`; scrolling calls the row
+   builder for the visible range instead of rebuilding every row.
+4. Uninstall routes by source in `workers::spawn_uninstall_installed`:
+   managers call `PackageManager::uninstall` (with `elevate::run_batch` for
+   Chocolatey when unelevated), `programs` runs the effective uninstaller or
+   MSI uninstall, and `ms_store` calls `store::uninstall`
+   (`Remove-AppxPackage`). Mixed batches report per-item progress and share
+   the log.
+5. Before an uninstall starts, one `CleanupTarget` per row is captured with
+   `leftover::target_for`. After the uninstall succeeds, `leftover::scan_targets`
+   scans registry keys, values, source path roots (with source-specific rules),
+   and general token matches. The GUI opens the Leftovers view for the
+   succeeded targets and refreshes the Installed scan. Leftover items start
+   unselected; files go to the Recycle Bin and registry keys are backed up
+   first (`leftover::delete_item`). The same cleanup runs for an uninstall
+   started from the Updates row menu.
+6. The Leftovers view replaces the Installed table while open. Its sidebar
+   lists the target names with app icons; Back returns to the Installed table
+   with the same source checks, filter, sort, and selection.
+
+## Leftover analysis
+
+`cleanup/leftover.rs` captures a `CleanupTarget` for the row before uninstall
+(`leftover::target_for`) and scans after uninstall (`leftover::scan_targets`).
+`cleanup/leftover_scan/` holds the leftover matcher:
+
+- `Tokens` builds phrases and words from the display name and publisher. It
+drops tokens shorter than four characters and common stop words.
+- Matching is case-insensitive substring matching, with a word-start check
+where enabled. Known registry and filesystem locations are scanned.
+- Protected and unsafe locations (`UNSAFE_FOLDER_PARTS`, Windows, temp,
+WindowsApps, Package Cache, WinSxS, and others) are skipped.
+`is_protected_location` combines `leftover::is_protected_path` with that list.
+- `Guard` loads the other installed programs from the registry. It blocks keys
+under another program's uninstall key, names, overlapping install folders, and
+shortcut or value text that mentions another installed program. This keeps
+shared vendor folders and other apps' data out of the results.
+- Tests use `Scan::with_parts` with a `RegistryAccess` fake and a temporary
+filesystem root, so the full scan runs without touching the real registry or
+disk.
+
+## Caches, Autorun, and Tools
+
+- The Caches tab has two sidebar sections: Package caches (All caches and each
+  enabled manager with a cache command from `managers::cache_info`, plus the
+  cache-only `cargo` row) and Junk files (All junk and each category with its
+  size). The `cargo` row always shows and measures `registry\cache` (downloaded
+  crates) and `registry\src` (unpacked crate sources) under `CARGO_HOME` or
+  `%USERPROFILE%\.cargo`; the `registry\index` folder stays. Cargo has no cache
+  clean command, so `managers::clear_cache` deletes those two folders directly
+  through `managers/cargo_cache.rs`. Rows share selection; one `Clear selected`
+  confirmation runs manager cache clears and junk cleaning in one job
+  (`workers::spawn_clean_gui`), writes the shared log, and refreshes sizes. Opening the tab starts a background junk scan while cache rows show
+  at once. The Recycle bin row gets its size and item count from
+  `SHQueryRecycleBinW` (`util::recycle_bin_stats`). Junk rows show real icons:
+  browser executables for browser caches, Windows tool or folder icons for
+  system caches, and the shell Recycle Bin icon; unknown groups and loose junk
+  files keep the broom fallback.
+  Junk targets come from fixed safe locations in `cleanup/junk.rs`: user and
+  Windows temp, Windows Update cache, Prefetch, known system dump folders plus
+  `MEMORY.DMP`, browser caches (including `History Provider Cache`,
+  Service Worker `ScriptCache`, shader caches, and Feeds cache), WER reports
+  and temp, Explorer thumbnail/icon caches, IE DOM store, and Recycle Bin.
+  A final "Loose junk files" group comes from `cleanup/junk_rules.rs`: its
+  16 extension patterns, exclude patterns (including the hard-coded `*./` and
+  `*../`), and 24-hour last-access rule applied under `%LOCALAPPDATA%`,
+  `%APPDATA%`, `%LOCALAPPDATA%\..\LocalLow`, and `%PROGRAMDATA%`. Already
+  covered cache/temp roots are skipped, reparse points are never followed, and
+  the walk stops at `MAX_DEPTH = 3` folder levels so the scan stays fast. The
+  drive-wide search and drive-root `file*.chk` scan are intentionally not
+  used. Rule research notes live in `docs/todo.md`.
+- Autorun runs `autorun::scan` and filters Runs, RunOnce, Startup folder
+  items, and services. The table switches to the services column set and
+  `services.*` keys when the Services filter is active.
+- Tools hosts Windows tools (`tools::TOOLS`), Browsers/Office/Windows cleaners
+  (`cleaner.rs`), Evidence remover (`evidence.rs`), Unrecoverable delete
+  (`unrecoverable.rs`), and Broken entries (`system/dead_registry.rs`). Hunter
+  mode and Backups are shared modals opened from the Installed sidebar and
+  Help.
+
+### Broken registry entries
+
+`system/dead_registry.rs` scans the four HKLM and HKCU uninstall roots (64-bit
+view, including WOW6432Node) and checks each entry conservatively:
+
+- Skip entries with no display name, `SystemComponent=1`, `ParentKeyName` or
+  `ParentDisplayName`, an update/hotfix/service-pack `ReleaseType`, or a title
+  that looks like an update (`Security Update for ...`, `Update for ...`).
+- Skip entries whose paths are on an unavailable volume (for example an
+  offline `D:` drive) or on a UNC path. An unreachable path is unknown, not
+  missing.
+- Keep any entry with an existing absolute, non-UNC path from
+  `InstallLocation`, `DisplayIcon`, or an uninstall command. Missing system
+  paths alone are not evidence.
+- MSI entries (`WindowsInstaller=1` or an `msiexec` command) are checked with
+  `MsiQueryProductStateW` using the product GUID from the key name or command.
+  The entry is live unless the state is `INSTALLSTATE_UNKNOWN`.
+- Non-MSI entries must have a missing app-owned path outside system folders
+  (`Windows`, `WindowsApps`, `Program Files\WindowsApps`, and similar).
+
+The page scans on open or Refresh and has a filter, Select all / Clear all,
+Scan, and Remove selected. Remove selected asks for confirmation when
+`Config.confirm_before_uninstall` is on. It saves a registry backup first when
+`Config.backup_before_delete` is on, and a failed backup blocks that delete.
+After a key is removed, matching rows leave the Installed list and cache. The
+page never deletes without a user action.
+
+## Themes, settings, and backups
+
+Themes live in two slots, `Config.theme_light` and `Config.theme_dark`
+(`None` uses the built-in palette for that mode; the legacy single
+`Config.theme` is migrated into its slot on load and cleared).
+`Config.color_scheme` (`system`/`light`/`dark`) selects the effective mode;
+system mode follows the Windows `AppsUseLightTheme` registry value (read at
+startup and when the Appearance page opens). The Settings Appearance page
+groups discovered themes into light/dark pairs (`themes::theme_groups`) and
+picking a pair fills both slots. `themes::load_theme` reads VS Code color
+themes (JSONC, `include` chains, `colors` map) and simple flat Pergo themes,
+then maps them to a `theme::Palette`; `themes::effective_palette` resolves
+the active slot plus the optional `Config.glass_opacity` override.
+`Config.backdrop` picks the glass material: `acrylic` (default, live blur, more GPU)
+or `mica` (fast wallpaper tint, no blur). `ui::backdrop` resolves it from the
+Windows build and `EnableTransparency`: Windows 11 22H2+ uses a DWM system
+backdrop (`DWMSBT_MAINWINDOW` for Mica, `DWMSBT_TRANSIENTWINDOW` for Acrylic),
+Windows 10 1809-22H2 can use the legacy accent blur when Acrylic is selected,
+and older builds, Windows 11 21H2, disabled transparency, or a rejected DWM
+attribute use opaque theme surfaces. Applying a palette also syncs
+`DWMWA_USE_IMMERSIVE_DARK_MODE` with the effective light/dark scheme and
+refreshes the DWM frame so the tint follows the theme. `glass_opacity` scales
+the frame alpha from the card alpha; when the backdrop is off, card and frame
+alphas are forced to 1.0. Settings > Appearance shows the Glass material row
+with Acrylic and Mica buttons and text for the effective mode.
+Imported theme files are copied to `<exe folder>/themes`.
+`themes::vscode_themes` lists themes from VS Code and common forks installed
+in the user profile. Applying a palette calls `theme::set_palette` and
+`theme::refresh`. The Settings Help page has a search box (`help_filter`) that
+filters topics by title, detail, or section label.
+
+`Config::path()` is `<exe folder>/pergo.config.json`. Table keys are namespaced
+per view (`updates.name`, `installed.name`).
+
+`cache.rs` saves the Installed list to `%APPDATA%\pergo\cache.json`. Old
+`Package` rows load as minimal `InstalledItem` rows. On start the GUI shows these
+rows at once while a fresh installed scan runs; the first live scan message
+replaces the cached rows. The Updates page is never cached: it always starts
+from a fresh scan. Release lookups start as rows arrive, and each lookup result
+updates the table as it finishes.
+
+Registry backups live in the `backups` folder next to the app
+(`backup::backups_dir`). `backup::create_registry_backup` saves a key before
+deletion; Backups can restore or delete a saved file. `Config.backup_retention_days`
+defaults to 5 days and accepts 1-365 days; `0` keeps backups forever.
+`backup::prune_older_than_days` removes expired backup files on start and when
+the setting changes. The stepper is in Settings and the Backups modal.
+
+## Extending and debugging
+
+- **Trace UI work:** worker threads send `AppMsg` values over the channel
+  owned by `PergoApp`; `PergoApp::drain` in `gui/state/messages.rs` handles them and
+  updates state; the active view renders from that state. `gui/scan.rs` and
+  `gui/workers/` own background jobs. Search for the `AppMsg` variant first
+  when a status is stuck or a row never updates.
+- **Add a package manager or Installed source:** implement `PackageManager` in
+  `managers/`, register the module in `managers/mod.rs`, then add the source
+  name to `inventory::SOURCES` when it needs Installed-tab support.
+  `scan_source` routes manager sources through `list_installed_details`; add a
+  branch only for a new non-manager source. Add dedupe rules in
+  `sources/inventory.rs` when the new source can match registry or Store rows.
+  For a cache-only entry with no manager backend, add its name to
+  `CACHE_ONLY_MANAGERS`, `CACHE_MANAGERS`, and `cache_info` in
+  `managers/mod.rs`, route it in `managers::clear_cache`, and add its folders to
+  `managers/cache_size.rs` (see `managers/cargo_cache.rs`).
+- **Add a table or column:** use `gui/table/` column definitions and the
+  per-view key namespace. Build rows with `table_row` and `table_cells`, use
+  `virtual_table_body` for long tables, wrap the body with `TableScroll` and
+  `table_scroll_area` or `table_virtual_scroll_area`, and keep a filter box in
+  the toolbar. See `docs/style.md`.
+- **Add a package source icon:** add a 64x64 SVG under
+  `crates/pergo/assets/sources/`, map the source key in
+  `widgets::source_icon_sized`, and use `source_icon` in sidebars, Source
+  columns, group headers, and preview subtitles.
+- **Add a Tools page:** add a `ToolPage` variant in `gui/mod.rs`, the title in
+  `ToolPage::label`, the sidebar entry and counts, a render function in
+  `gui/tools_view/`, and a confirmation in `gui/modals.rs` for destructive
+  actions. Back up registry keys before delete and remove deleted rows from
+  `self.installed`, `self.installed_raw`, and the saved cache.
+- **Test without changing this PC:** tests use temporary folders under
+  `target/`, fake registry and file seams (`RegistryAccess`, `Scan::with_parts`,
+  `FakeRegistry`), and pure helpers (`dead_registry::classify_entry`,
+  `programs::resolve_install_location`, `resolve_uninstall_target`). Run a
+  focused test with `cargo test -p pergo <name>`. Do not run real updates,
+  uninstalls, or deletes during development unless the user asks.
+- **Keep docs current:** update this file and `docs/style.md` when structure or
+  standards change, then run `bash scripts/generate-llms-txt.sh` to refresh
+  `llms.txt` and `llms-full.txt`. `docs/todo.md` records the current work log
+  and research findings; it is not the long-term architecture reference.
+
+## Quality tooling
+
+`crates/xtask` is adapted from rust-2026-template. It runs the checks listed in
+`config/xtask.json` for a tier (`pull-request` by default) and writes telemetry
+to `.agents/ci/`. `scripts/quality-gates.sh` keeps `target/` between runs so rebuilds stay fast. `scripts/sweep-target.sh` (or `make sweep`) trims `target/` to 6 GiB with `cargo-sweep` and drops incremental caches older than 14 days; `cargo clean` is for a full reset only. See `AGENTS.md` for the commands.

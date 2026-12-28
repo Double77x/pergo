@@ -1,0 +1,643 @@
+//! Portable settings stored in `pergo.config.json` next to the executable.
+
+use crate::base::model::Package;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+
+/// Largest minimum release age accepted in settings.
+pub const MAX_RELEASE_AGE_DAYS: u32 = 365;
+
+/// Largest backup retention in days accepted in settings.
+pub const MAX_BACKUP_RETENTION_DAYS: u32 = 365;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[derive(Default)]
+pub enum AutoSelect {
+    #[default]
+    None,
+    All,
+}
+
+/// Which colour scheme the window follows: the Windows system setting, or
+/// an explicit light/dark variant. The active theme variant (light or dark)
+/// is selected to match.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorScheme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// Glass material behind the translucent cards.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BackdropMaterial {
+    /// Live blur of the windows behind (default; glassier, heavier on the GPU).
+    #[default]
+    Acrylic,
+    /// Fast, wallpaper-tinted Mica (no blur; subtle on dark wallpapers).
+    Mica,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Config {
+    pub enabled_managers: Vec<String>,
+    pub auto_select: AutoSelect,
+    pub confirm_before_update: bool,
+    pub stop_on_error: bool,
+    /// Ask Windows for administrator rights when the GUI starts.
+    #[serde(default = "default_run_as_admin")]
+    pub run_as_admin: bool,
+    /// Legacy single theme path, migrated into `theme_light`/`theme_dark`
+    /// on first load after the split. Kept so old config files still parse.
+    #[serde(default)]
+    pub theme: Option<String>,
+    /// Theme file for the light variant. `None` uses the built-in light theme.
+    #[serde(default)]
+    pub theme_light: Option<String>,
+    /// Theme file for the dark variant. `None` uses the built-in theme.
+    #[serde(default)]
+    pub theme_dark: Option<String>,
+    /// Colour scheme selection: system, light, or dark.
+    #[serde(default)]
+    pub color_scheme: ColorScheme,
+    /// Glass material behind the translucent cards: live-blur Acrylic
+    /// (default) or fast wallpaper-tinted Mica.
+    #[serde(default)]
+    pub backdrop: BackdropMaterial,
+    /// Card/frame translucency override (0.2..=1.0). `None` uses the
+    /// per-mode defaults.
+    #[serde(default)]
+    pub glass_opacity: Option<f32>,
+    /// Font family for the GUI. `None` uses the built-in default.
+    #[serde(default)]
+    pub font_family: Option<String>,
+    /// Packages hidden from the Upgrades list, kept out of updates.
+    #[serde(default)]
+    pub hidden_packages: Vec<HiddenPackage>,
+    /// Optional extra table columns that are shown, namespaced per view.
+    #[serde(default)]
+    pub extra_columns: Vec<String>,
+    /// Saved table column widths, namespaced per view (`updates.name`).
+    #[serde(default)]
+    pub column_widths: BTreeMap<String, f32>,
+    /// Saved table column order per view (`updates` -> column keys).
+    #[serde(default)]
+    pub column_order: BTreeMap<String, Vec<String>>,
+    /// Hidden table columns, namespaced per view (`updates.id`).
+    #[serde(default)]
+    pub hidden_columns: Vec<String>,
+    /// Hide and block upgrades whose release date is younger than this.
+    /// `0` turns the policy off.
+    #[serde(default)]
+    pub min_release_age_days: u32,
+    /// Check GitHub Releases for a newer Pergo version at startup.
+    #[serde(default = "default_check_updates")]
+    pub check_updates_on_start: bool,
+    /// Show the details pane beside the package and install tables.
+    #[serde(default = "default_show_preview")]
+    pub show_preview: bool,
+    /// Ask before uninstalling programs or deleting items.
+    #[serde(default = "default_run_as_admin")]
+    pub confirm_before_uninstall: bool,
+    /// Export registry keys to the backup folder before deleting them.
+    #[serde(default = "default_run_as_admin")]
+    pub backup_before_delete: bool,
+    /// Delete backup files older than this many days. `0` keeps them forever.
+    #[serde(default = "default_backup_retention_days")]
+    pub backup_retention_days: u32,
+    /// Include system components in the Installed list.
+    #[serde(default)]
+    pub show_system_components: bool,
+    /// Recent task durations in milliseconds, keyed by operation (for
+    /// example `step:Cache`, `item:Upgrade:winget`, `scan-updates:winget`).
+    /// Used to estimate progress on long tasks that report no fraction.
+    #[serde(default)]
+    pub task_durations: BTreeMap<String, u64>,
+    /// Sidebar collapsed to an icon rail.
+    #[serde(default)]
+    pub sidebar_collapsed: bool,
+}
+
+fn default_show_preview() -> bool {
+    true
+}
+
+fn default_check_updates() -> bool {
+    true
+}
+
+/// A package the user hid from the Upgrades list.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HiddenPackage {
+    pub name: String,
+    pub id: String,
+    pub source: String,
+}
+
+fn default_run_as_admin() -> bool {
+    true
+}
+
+fn default_backup_retention_days() -> u32 {
+    5
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            enabled_managers: vec![
+                "winget".to_string(),
+                "scoop".to_string(),
+                "choco".to_string(),
+                "uv".to_string(),
+                "npm".to_string(),
+                "pnpm".to_string(),
+                "pip".to_string(),
+                "programs".to_string(),
+                "ms_store".to_string(),
+            ],
+            auto_select: AutoSelect::None,
+            confirm_before_update: true,
+            stop_on_error: false,
+            run_as_admin: true,
+            theme: None,
+            theme_light: None,
+            theme_dark: None,
+            color_scheme: ColorScheme::System,
+            backdrop: BackdropMaterial::Acrylic,
+            glass_opacity: None,
+            font_family: None,
+            hidden_packages: Vec::new(),
+            extra_columns: Vec::new(),
+            column_widths: BTreeMap::new(),
+            column_order: BTreeMap::new(),
+            hidden_columns: Vec::new(),
+            min_release_age_days: 0,
+            check_updates_on_start: true,
+            show_preview: true,
+            confirm_before_uninstall: true,
+            backup_before_delete: true,
+            backup_retention_days: default_backup_retention_days(),
+            show_system_components: false,
+            task_durations: BTreeMap::new(),
+            sidebar_collapsed: false,
+        }
+    }
+}
+
+impl Config {
+    /// Folder that holds the portable config and the `themes` folder.
+    pub fn dir() -> PathBuf {
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    /// Settings file path. Pergo is portable, so the file lives in the same
+    /// folder as the executable.
+    pub fn path() -> PathBuf {
+        Self::dir().join("pergo.config.json")
+    }
+
+    /// Read settings from `pergo.config.json`, or use defaults.
+    pub fn load() -> Self {
+        let mut config = fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|text| serde_json::from_str::<Config>(&text).ok())
+            .unwrap_or_default();
+        config.normalize();
+        config
+    }
+
+    /// Clamp values and normalize manager names.
+    pub fn normalize(&mut self) {
+        self.min_release_age_days = self.min_release_age_days.min(MAX_RELEASE_AGE_DAYS);
+        self.backup_retention_days = self.backup_retention_days.min(MAX_BACKUP_RETENTION_DAYS);
+        self.enabled_managers = self
+            .enabled_managers
+            .iter()
+            .map(|m| match m.as_str() {
+                "Winget" | "winget" => "winget".to_string(),
+                "Scoop" | "scoop" => "scoop".to_string(),
+                "Chocolatey" | "choco" | "chocolatey" => "choco".to_string(),
+                other => other.to_lowercase(),
+            })
+            .collect();
+    }
+
+    pub fn save(&self) {
+        let p = Self::path();
+        if let Some(parent) = p.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let Ok((temp, file)) = crate::base::util::atomic_temp_file(&p) else {
+            return;
+        };
+        if serde_json::to_writer_pretty(file, self).is_err() {
+            let _ = fs::remove_file(&temp);
+            return;
+        }
+        let _ = crate::base::util::commit_atomic_file(&temp, &p);
+    }
+
+    pub fn is_manager_enabled(&self, name: &str) -> bool {
+        self.enabled_managers.iter().any(|m| m == name)
+    }
+
+    /// True when the optional column is enabled, with the view scope first
+    /// (`updates.publisher`) and the old unscoped key as a fallback.
+    pub fn is_extra_column(&self, key: &str) -> bool {
+        self.extra_columns.iter().any(|k| k == key)
+    }
+
+    /// True when an optional column is enabled for one view.
+    pub fn is_extra_column_in(&self, scope: &str, key: &str) -> bool {
+        self.is_extra_column(&format!("{scope}.{key}")) || self.is_extra_column(key)
+    }
+
+    /// True when a table column is hidden for one view. The scoped key is
+    /// preferred; the unscoped key is accepted for older or hand-edited files.
+    pub fn is_column_hidden(&self, scope: &str, key: &str) -> bool {
+        self.hidden_columns
+            .iter()
+            .any(|k| k == &format!("{scope}.{key}") || k == key)
+    }
+
+    /// True when a column is shown for one view. Base columns are visible
+    /// unless hidden; optional extra columns must also be enabled.
+    pub fn is_column_visible(&self, scope: &str, key: &str, extra: bool) -> bool {
+        if self.is_column_hidden(scope, key) {
+            return false;
+        }
+        !extra || self.is_extra_column_in(scope, key)
+    }
+
+    /// Show or hide any column for one view. Optional extra columns are kept
+    /// in `extra_columns` when shown, so old config files behave the same.
+    pub fn set_column_visible(&mut self, scope: &str, key: &str, visible: bool, extra: bool) {
+        let full = format!("{scope}.{key}");
+        self.hidden_columns.retain(|k| k != &full && k != key);
+        if extra {
+            self.extra_columns.retain(|k| k != &full && k != key);
+        }
+        if visible {
+            if extra {
+                self.extra_columns.push(full);
+            }
+        } else {
+            self.hidden_columns.push(full);
+        }
+    }
+
+    /// Show or hide every column of one view. Without extras, all base and
+    /// optional columns are listed.
+    pub fn toggle_all_columns(
+        &mut self,
+        scope: &str,
+        defaults: &[&str],
+        extras: &[&str],
+        visible: bool,
+    ) {
+        for key in defaults.iter().chain(extras.iter()) {
+            let full = format!("{scope}.{key}");
+            self.hidden_columns.retain(|k| k != &full && k != *key);
+            if extras.contains(key) {
+                self.extra_columns.retain(|k| k != &full && k != *key);
+            }
+            if visible {
+                if extras.contains(key) {
+                    self.extra_columns.push(full);
+                }
+            } else {
+                self.hidden_columns.push(full);
+            }
+        }
+    }
+
+    /// Full column order for one view, including hidden columns. Saved order
+    /// is kept for known keys; new keys are appended in their default order.
+    pub fn column_order_for(&self, scope: &str, defaults: &[&str], extras: &[&str]) -> Vec<String> {
+        let mut order = Vec::new();
+        let mut add = |key: &str| {
+            if (defaults.contains(&key) || extras.contains(&key)) && !order.iter().any(|k| k == key)
+            {
+                order.push(key.to_string());
+            }
+        };
+        if let Some(saved) = self.column_order.get(scope) {
+            for key in saved {
+                add(key);
+            }
+        }
+        for key in defaults.iter().chain(extras.iter()) {
+            add(key);
+        }
+        // ID always sits immediately after Name when both are present.
+        if let (Some(name_pos), Some(id_pos)) = (
+            order.iter().position(|k| k == "name"),
+            order.iter().position(|k| k == "id"),
+        ) && id_pos != name_pos + 1
+        {
+            let id = order.remove(id_pos);
+            order.insert(name_pos + 1, id);
+        }
+        order
+    }
+
+    /// Visible columns for one view, in saved order.
+    pub fn visible_columns_for(
+        &self,
+        scope: &str,
+        defaults: &[&str],
+        extras: &[&str],
+    ) -> Vec<String> {
+        self.column_order_for(scope, defaults, extras)
+            .into_iter()
+            .filter(|key| self.is_column_visible(scope, key, extras.contains(&key.as_str())))
+            .collect()
+    }
+
+    /// Move a column one place up or down in the saved order for one view.
+    /// Move `key` to just before `target` in the saved order for `scope`
+    /// (drag-and-drop reordering in the Columns popover).
+    pub fn move_column_before(
+        &mut self,
+        scope: &str,
+        defaults: &[&str],
+        extras: &[&str],
+        key: &str,
+        target: &str,
+    ) {
+        if key == target {
+            return;
+        }
+        let mut order = self.column_order_for(scope, defaults, extras);
+        let (Some(from), Some(mut to)) = (
+            order.iter().position(|k| k == key),
+            order.iter().position(|k| k == target),
+        ) else {
+            return;
+        };
+        let item = order.remove(from);
+        if from < to {
+            to -= 1;
+        }
+        order.insert(to, item);
+        self.column_order.insert(scope.to_string(), order);
+    }
+
+    /// Saved width for a table column, namespaced per view with an unscoped
+    /// fallback for configs from older versions.
+    pub fn column_width(&self, scope: &str, key: &str) -> Option<f32> {
+        self.column_widths
+            .get(&format!("{scope}.{key}"))
+            .or_else(|| self.column_widths.get(key))
+            .copied()
+    }
+
+    /// Save a column width for one view.
+    pub fn set_column_width(&mut self, scope: &str, key: &str, width: f32) {
+        self.column_widths
+            .insert(format!("{scope}.{key}"), (width * 10.0).round() / 10.0);
+    }
+
+    pub fn is_hidden(&self, source: &str, id: &str) -> bool {
+        self.hidden_packages
+            .iter()
+            .any(|p| p.source == source && p.id == id)
+    }
+
+    pub fn hide_package(&mut self, pkg: &Package) {
+        if !self.is_hidden(&pkg.source, &pkg.id) {
+            self.hidden_packages.push(HiddenPackage {
+                name: pkg.name.clone(),
+                id: pkg.id.clone(),
+                source: pkg.source.clone(),
+            });
+        }
+    }
+
+    pub fn restore_package(&mut self, source: &str, id: &str) {
+        self.hidden_packages
+            .retain(|p| !(p.source == source && p.id == id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BackdropMaterial, ColorScheme, Config};
+
+    #[test]
+    fn old_config_defaults_to_run_as_admin() {
+        let old = r#"{"enabled_managers":["winget"],"auto_select":"none","confirm_before_update":true,"stop_on_error":false}"#;
+        let parsed = serde_json::from_str::<Config>(old);
+        assert!(parsed.is_ok());
+        assert!(parsed.is_ok_and(|c| c.run_as_admin && c.min_release_age_days == 0));
+    }
+
+    #[test]
+    fn old_config_gets_new_safe_defaults() {
+        let old = r#"{"enabled_managers":["winget"],"auto_select":"none","confirm_before_update":true,"stop_on_error":false}"#;
+        let parsed = serde_json::from_str::<Config>(old).unwrap_or_default();
+        assert!(parsed.confirm_before_uninstall);
+        assert!(parsed.backup_before_delete);
+        assert_eq!(parsed.backup_retention_days, 5);
+        assert!(!parsed.show_system_components);
+        assert_eq!(parsed.column_order.len(), 0);
+        assert_eq!(parsed.hidden_columns.len(), 0);
+        assert_eq!(parsed.extra_columns.len(), 0);
+    }
+
+    #[test]
+    fn backup_retention_roundtrip() {
+        let mut config = Config::default();
+        assert_eq!(config.backup_retention_days, 5);
+        config.backup_retention_days = 30;
+        let text = serde_json::to_string(&config).unwrap_or_default();
+        let loaded: Config = serde_json::from_str(&text).unwrap_or_default();
+        assert_eq!(loaded.backup_retention_days, 30);
+        config.backup_retention_days = 0;
+        let loaded: Config =
+            serde_json::from_str(&serde_json::to_string(&config).unwrap_or_default())
+                .unwrap_or_default();
+        assert_eq!(loaded.backup_retention_days, 0);
+    }
+
+    #[test]
+    fn release_age_policy_roundtrip() {
+        let config = Config {
+            min_release_age_days: 7,
+            ..Config::default()
+        };
+        let text = serde_json::to_string(&config).unwrap_or_default();
+        let loaded: Config = serde_json::from_str(&text).unwrap_or_default();
+        assert_eq!(loaded.min_release_age_days, 7);
+    }
+
+    #[test]
+    fn hidden_packages_roundtrip() {
+        use crate::base::model::Package;
+        let mut config = Config::default();
+        let pkg = Package {
+            name: "PowerShell".to_string(),
+            id: "Microsoft.PowerShell".to_string(),
+            current: "7.6".to_string(),
+            available: "7.7".to_string(),
+            source: "winget".to_string(),
+            selected: false,
+        };
+        config.hide_package(&pkg);
+        let text = serde_json::to_string(&config).unwrap_or_default();
+        let loaded: Config = serde_json::from_str(&text).unwrap_or_default();
+        assert!(loaded.is_hidden("winget", "Microsoft.PowerShell"));
+        config.restore_package("winget", "Microsoft.PowerShell");
+        assert!(!config.is_hidden("winget", "Microsoft.PowerShell"));
+    }
+
+    #[test]
+    fn default_sources_include_programs_and_store() {
+        let config = Config::default();
+        assert!(config.is_manager_enabled("programs"));
+        assert!(config.is_manager_enabled("ms_store"));
+    }
+
+    #[test]
+    fn scoped_columns_do_not_collide() {
+        let mut config = Config::default();
+        config.set_column_width("installed", "name", 210.0);
+        config.set_column_width("updates", "name", 120.0);
+        assert_eq!(config.column_width("installed", "name"), Some(210.0));
+        assert_eq!(config.column_width("updates", "name"), Some(120.0));
+        assert_eq!(config.column_width("caches", "name"), None);
+        config.set_column_visible("installed", "scope", true, true);
+        assert!(config.is_extra_column_in("installed", "scope"));
+        assert!(!config.is_extra_column_in("autorun", "scope"));
+    }
+
+    #[test]
+    fn column_order_and_hidden_roundtrip() {
+        let mut config = Config::default();
+        config.move_column_before(
+            "updates",
+            &["name", "id", "version"],
+            &["publisher"],
+            "version",
+            "id",
+        );
+        config.set_column_visible("updates", "id", false, false);
+        config.set_column_visible("updates", "publisher", true, true);
+        let text = serde_json::to_string(&config).unwrap_or_default();
+        let loaded: Config = serde_json::from_str(&text).unwrap_or_default();
+        // ID is enforced immediately after Name even though it was saved last.
+        assert_eq!(
+            loaded.column_order_for("updates", &["name", "id", "version"], &["publisher"]),
+            vec!["name", "id", "version", "publisher"]
+        );
+        assert!(loaded.is_column_hidden("updates", "id"));
+        assert!(!loaded.is_column_visible("updates", "id", false));
+        assert!(loaded.is_column_visible("updates", "publisher", true));
+        assert_eq!(
+            loaded.visible_columns_for("updates", &["name", "id", "version"], &["publisher"]),
+            vec!["name", "version", "publisher"]
+        );
+    }
+
+    #[test]
+    fn new_columns_append_to_saved_order() {
+        let mut config = Config::default();
+        config.column_order.insert(
+            "updates".to_string(),
+            vec!["version".to_string(), "name".to_string()],
+        );
+        let order = config.column_order_for("updates", &["name", "id", "version"], &["publisher"]);
+        assert_eq!(order, vec!["version", "name", "id", "publisher"]);
+    }
+
+    #[test]
+    fn toggle_all_columns_shows_and_hides_every_column() {
+        let mut config = Config::default();
+        config.toggle_all_columns("installed", &["name", "id"], &["scope"], false);
+        assert!(!config.is_column_visible("installed", "name", false));
+        assert!(!config.is_column_visible("installed", "scope", true));
+        assert!(!config.is_extra_column_in("installed", "scope"));
+        config.toggle_all_columns("installed", &["name", "id"], &["scope"], true);
+        assert!(config.is_column_visible("installed", "name", false));
+        assert!(config.is_column_visible("installed", "scope", true));
+        assert!(config.is_extra_column_in("installed", "scope"));
+        assert!(
+            config
+                .visible_columns_for("installed", &["name", "id"], &["scope"])
+                .iter()
+                .all(|k| k != "other")
+        );
+        assert!(!config.is_column_visible("autorun", "scope", true));
+    }
+
+    #[test]
+    fn update_check_defaults_on_and_roundtrips() {
+        let old: Config = serde_json::from_str(
+            r#"{"enabled_managers":[],"auto_select":"none","confirm_before_update":true,"stop_on_error":false}"#,
+        )
+        .unwrap_or_default();
+        assert!(old.check_updates_on_start);
+        let config = Config {
+            check_updates_on_start: false,
+            ..Config::default()
+        };
+        let loaded: Config =
+            serde_json::from_str(&serde_json::to_string(&config).unwrap_or_default())
+                .unwrap_or_default();
+        assert!(!loaded.check_updates_on_start);
+    }
+
+    #[test]
+    fn sidebar_collapsed_defaults_false_and_roundtrips() {
+        let old: Config = serde_json::from_str(
+            r#"{"enabled_managers":[],"auto_select":"none","confirm_before_update":true,"stop_on_error":false}"#,
+        )
+        .unwrap_or_default();
+        assert!(!old.sidebar_collapsed);
+        let config = Config {
+            sidebar_collapsed: true,
+            ..Config::default()
+        };
+        let loaded: Config =
+            serde_json::from_str(&serde_json::to_string(&config).unwrap_or_default())
+                .unwrap_or_default();
+        assert!(loaded.sidebar_collapsed);
+    }
+
+    #[test]
+    fn appearance_fields_roundtrip_and_legacy_theme_parses() {
+        let old: Config = serde_json::from_str(
+            r#"{"theme":"C:\\themes\\x.json","enabled_managers":[],"auto_select":"none","confirm_before_update":true,"stop_on_error":false}"#,
+        )
+        .unwrap_or_default();
+        assert_eq!(old.theme.as_deref(), Some(r"C:\themes\x.json"));
+        assert_eq!(old.color_scheme, ColorScheme::System);
+        assert_eq!(old.backdrop, BackdropMaterial::Acrylic);
+        assert_eq!(old.glass_opacity, None);
+
+        let config = Config {
+            color_scheme: ColorScheme::Dark,
+            backdrop: BackdropMaterial::Mica,
+            glass_opacity: Some(0.7),
+            theme_light: Some("light.json".to_string()),
+            ..Config::default()
+        };
+        let loaded: Config =
+            serde_json::from_str(&serde_json::to_string(&config).unwrap_or_default())
+                .unwrap_or_default();
+        assert_eq!(loaded.color_scheme, ColorScheme::Dark);
+        assert_eq!(loaded.backdrop, BackdropMaterial::Mica);
+        assert_eq!(loaded.glass_opacity, Some(0.7));
+        assert_eq!(loaded.theme_light.as_deref(), Some("light.json"));
+    }
+}

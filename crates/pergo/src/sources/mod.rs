@@ -1,0 +1,10 @@
+//! Installed sources, package manager scans, caches, and catalog search.
+
+pub mod cache;
+pub mod catalog;
+pub mod inventory;
+pub mod programs;
+pub mod release;
+pub mod scan;
+pub mod store;
+pub mod update;

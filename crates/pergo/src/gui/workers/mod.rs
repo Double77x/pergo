@@ -1,0 +1,22 @@
+//! Background workers for package jobs, uninstall cleanup, junk, icons, and
+//! the cleanup tools. Every child process runs hidden.
+//!
+//! Package jobs live in `jobs`, cache clearing in `caches`, scans and icon
+//! work in `scans` and `icons`, and cleanup tool jobs in `tools`.
+
+mod caches;
+mod icons;
+mod jobs;
+mod scans;
+mod tools;
+
+pub(super) use caches::spawn_clean_gui;
+pub(super) use icons::{spawn_icons, spawn_size_fill};
+pub(super) use jobs::{spawn_job_gui, spawn_uninstall_installed};
+pub(super) use scans::{
+    spawn_autorun_scan, spawn_broken_scan, spawn_cache_stats, spawn_junk_scan,
+    spawn_leftover_delete, spawn_leftover_scan, spawn_theme_scan,
+};
+pub(super) use tools::{
+    spawn_cleaner_clean, spawn_cleaner_scan, spawn_evidence_erase, spawn_unrecoverable_delete,
+};

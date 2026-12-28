@@ -1,0 +1,103 @@
+//! Background scans and lookups: leftovers, junk, broken entries, autorun,
+//! cache stats, and themes.
+
+use crate::base::cancel;
+use crate::base::model::{CleanupTarget, LeftoverItem};
+use crate::cleanup::{junk, leftover};
+use crate::managers;
+use crate::system::{autorun, dead_registry};
+use crate::tui::app::AppMsg;
+use std::sync::mpsc::Sender;
+
+/// Scan for leftover items on a background thread.
+pub(in crate::gui) fn spawn_leftover_scan(tx: Sender<AppMsg>, targets: Vec<CleanupTarget>) {
+    std::thread::spawn(move || {
+        let items = leftover::scan_targets(&targets);
+        let _ = tx.send(AppMsg::LeftoversDone(items));
+    });
+}
+
+/// Delete leftover items on a background thread.
+pub(in crate::gui) fn spawn_leftover_delete(
+    tx: Sender<AppMsg>,
+    items: Vec<LeftoverItem>,
+    backup_enabled: bool,
+) {
+    std::thread::spawn(move || {
+        let mut ok = 0usize;
+        let mut fail = 0usize;
+        for item in &items {
+            if cancel::is_cancelled() {
+                break;
+            }
+            let _ = tx.send(AppMsg::UpdateProgress(format!("Deleting {}", item.path)));
+            let mut line = |text: String| {
+                let _ = tx.send(AppMsg::UpdateProgress(format!("    {text}")));
+            };
+            match leftover::delete_item(item, backup_enabled, &mut line) {
+                Ok(()) => {
+                    ok += 1;
+                    let _ = tx.send(AppMsg::UpdateProgress("    ok".to_string()));
+                    let _ = tx.send(AppMsg::LeftoverDeleted {
+                        path: item.path.clone(),
+                        ok: true,
+                    });
+                }
+                Err(e) => {
+                    fail += 1;
+                    let _ = tx.send(AppMsg::UpdateProgress(format!("    FAIL {e}")));
+                }
+            }
+        }
+        let _ = tx.send(AppMsg::LeftoversDeleteDone { ok, fail });
+        let _ = tx.send(AppMsg::UpdateFinished { ok, fail });
+    });
+}
+
+/// Scan junk files on a background thread.
+pub(in crate::gui) fn spawn_junk_scan(tx: Sender<AppMsg>) {
+    std::thread::spawn(move || {
+        let groups = junk::scan();
+        let _ = tx.send(AppMsg::JunkGroups(groups));
+    });
+}
+
+/// Scan for broken registry entries on a background thread.
+pub(in crate::gui) fn spawn_broken_scan(tx: Sender<AppMsg>) {
+    std::thread::spawn(move || {
+        let entries = dead_registry::scan();
+        let _ = tx.send(AppMsg::BrokenEntries(entries));
+    });
+}
+
+/// Scan autorun items on a background thread.
+pub(in crate::gui) fn spawn_autorun_scan(tx: Sender<AppMsg>) {
+    std::thread::spawn(move || {
+        let entries = autorun::scan();
+        let _ = tx.send(AppMsg::AutorunLoaded(entries));
+    });
+}
+
+/// Calculate the size and file count of each package manager cache in its own
+/// background thread, so big caches do not hold up the other rows.
+pub(in crate::gui) fn spawn_cache_stats(tx: &Sender<AppMsg>, names: &[&'static str]) {
+    for &name in names {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let (bytes, files) = managers::cache_stats(name);
+            let _ = tx.send(AppMsg::CacheStat {
+                name: name.to_string(),
+                bytes,
+                files,
+            });
+        });
+    }
+}
+
+/// List imported and VS Code themes on a background thread.
+pub(in crate::gui) fn spawn_theme_scan(tx: Sender<AppMsg>) {
+    std::thread::spawn(move || {
+        let themes = crate::ui::themes::all_themes();
+        let _ = tx.send(AppMsg::Themes(themes));
+    });
+}

@@ -1,0 +1,12 @@
+[toolchain]
+# Use current stable for development; the supported MSRV is declared in Cargo.toml.
+channel = "stable"
+components = [
+    "rustfmt",
+    "clippy",
+    "rust-src",          # for rust-analyzer
+    "llvm-tools",        # for cargo-llvm-cov
+]
+targets = [
+    "x86_64-pc-windows-msvc",
+]

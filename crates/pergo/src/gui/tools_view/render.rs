@@ -1,0 +1,452 @@
+//! Tools tab views: sidebar, Windows tools, and Broken entries.
+
+use super::super::{PergoApp, ToolPage, workers};
+use super::{card, toolbar};
+use crate::base::util;
+use crate::cleanup::cleaner::CleanKind;
+use crate::system::tools::TOOLS;
+use crate::tui::app::Mode;
+use crate::ui::theme::{self, ButtonKind};
+use crate::ui::widgets::{rail_row, toolbar_group, truncated_text};
+use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{Icon, IconName};
+#[allow(clippy::wildcard_imports)]
+use gpui_kit::prelude::*;
+#[allow(clippy::wildcard_imports)]
+use gpui_kit::*;
+
+impl PergoApp {
+    fn tool_sidebar_row(
+        &self,
+        page: ToolPage,
+        icon: AssetIconName,
+        count: String,
+        rail: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let active = self.tool_page == page;
+        if rail {
+            return rail_row(
+                SharedString::from(format!("side-{}", page.key())),
+                format!("{} · {}", page.label(), count),
+                active,
+                Icon::new(icon)
+                    .size(px(14.))
+                    .flex_none()
+                    .text_color(if active {
+                        theme::text()
+                    } else {
+                        theme::text_subtle()
+                    })
+                    .into_any_element(),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.ensure_tool_page(page);
+                cx.notify();
+            }));
+        }
+        div()
+            .id(SharedString::from(format!("side-{}", page.key())))
+            .h(px(30.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(8.))
+            .rounded(theme::R_8)
+            .cursor_pointer()
+            .when(active, |s| s.bg(theme::list_selection()))
+            .hover(move |s| {
+                s.bg(if active {
+                    theme::list_selection()
+                } else {
+                    theme::wash()
+                })
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.ensure_tool_page(page);
+                cx.notify();
+            }))
+            .child(
+                Icon::new(icon)
+                    .size(px(14.))
+                    .flex_none()
+                    .text_color(if active {
+                        theme::text()
+                    } else {
+                        theme::text_subtle()
+                    }),
+            )
+            .child(
+                truncated_text(
+                    SharedString::from(format!("tool-side-label-{}", page.key())),
+                    page.label(),
+                )
+                .flex_1()
+                .text_size(px(13.))
+                .font_weight(if active {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(if active {
+                    theme::text()
+                } else {
+                    theme::text_muted()
+                }),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(12.))
+                    .text_color(theme::text_subtle())
+                    .child(count),
+            )
+    }
+
+    pub(in crate::gui) fn render_tools_sidebar(
+        &self,
+        width: f32,
+        rail: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut list = div()
+            .id("tools-side-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .flex()
+            .flex_col()
+            .gap(theme::GAP_XS)
+            .px(px(8.))
+            .py(px(8.));
+        for page in ToolPage::ALL {
+            let count = match page {
+                ToolPage::WindowsTools => util::format_count(TOOLS.len()),
+                ToolPage::Browsers => {
+                    if self.browser_scanned {
+                        util::format_count(self.browser_items.len())
+                    } else {
+                        "-".to_string()
+                    }
+                }
+                ToolPage::Office => {
+                    if self.office_scanned {
+                        util::format_count(self.office_items.len())
+                    } else {
+                        "-".to_string()
+                    }
+                }
+                ToolPage::Windows => {
+                    if self.windows_scanned {
+                        util::format_count(self.windows_items.len())
+                    } else {
+                        "-".to_string()
+                    }
+                }
+                ToolPage::Evidence => {
+                    if self.evidence_scanned {
+                        util::format_count(self.evidence_drives.len())
+                    } else {
+                        "-".to_string()
+                    }
+                }
+                ToolPage::Unrecoverable => util::format_count(self.unrecoverable.len()),
+                ToolPage::BrokenEntries => {
+                    if self.broken_scanned {
+                        util::format_count(self.broken_entries.len())
+                    } else {
+                        "-".to_string()
+                    }
+                }
+            };
+            let icon = match page {
+                ToolPage::WindowsTools | ToolPage::BrokenEntries => AssetIconName::Wrench,
+                ToolPage::Browsers => AssetIconName::Globe,
+                ToolPage::Office => AssetIconName::FileText,
+                ToolPage::Windows => AssetIconName::Monitor,
+                ToolPage::Evidence => AssetIconName::Eraser,
+                ToolPage::Unrecoverable => AssetIconName::Trash,
+            };
+            list = list.child(self.tool_sidebar_row(page, icon, count, rail, cx));
+        }
+        div()
+            .w(px(width))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .rounded(theme::R_CARD)
+            .bg(theme::card())
+            .border_1()
+            .border_color(theme::card_border())
+            .overflow_hidden()
+            .child(Self::sidebar_header("Tools", rail, cx))
+            .child(list)
+            .child(Self::render_sidebar_footer(Vec::new(), true, rail, cx))
+    }
+
+    pub(in crate::gui) fn render_tools_card(&self, cx: &mut Context<Self>) -> Div {
+        match self.tool_page {
+            ToolPage::WindowsTools => Self::render_windows_tools(cx),
+            ToolPage::Browsers => self.render_cleaner(
+                cx,
+                CleanKind::Browsers,
+                "Browsers cleaner",
+                "Scan for history, cookies, cache, sessions, and form data.",
+            ),
+            ToolPage::Office => self.render_cleaner(
+                cx,
+                CleanKind::Office,
+                "Office cleaner",
+                "Scan for Microsoft Office recent document lists.",
+            ),
+            ToolPage::Windows => self.render_cleaner(
+                cx,
+                CleanKind::Windows,
+                "Windows cleaner",
+                "Scan for Windows history and recent lists.",
+            ),
+            ToolPage::Evidence => self.render_evidence(cx),
+            ToolPage::Unrecoverable => self.render_unrecoverable(cx),
+            ToolPage::BrokenEntries => self.render_broken_entries(cx),
+        }
+    }
+
+    fn render_windows_tools(cx: &mut Context<Self>) -> Div {
+        let toolbar = toolbar("Windows tools");
+        let mut list = div()
+            .id("tools-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .px(px(8.))
+            .py(px(8.))
+            .flex()
+            .flex_col()
+            .gap(theme::GAP_XS);
+        for (i, tool) in TOOLS.iter().enumerate() {
+            list = list.child(
+                div()
+                    .id(("tool-row", i))
+                    .min_h(theme::H_ROW)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(theme::GAP_MD)
+                    .px(theme::ROW_PAD_L)
+                    .py(theme::GAP_XS)
+                    .rounded(theme::R_8)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::wash()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.launch_tool(i);
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(theme::GAP_XS)
+                            .child(
+                                truncated_text(("tool-name", i), tool.name)
+                                    .text_size(px(13.))
+                                    .text_color(theme::text()),
+                            )
+                            .child(
+                                truncated_text(("tool-detail", i), tool.detail)
+                                    .text_size(px(12.))
+                                    .text_color(theme::text_subtle()),
+                            ),
+                    )
+                    .child(theme::button(
+                        ("tool-open", i),
+                        "Open",
+                        ButtonKind::Standard,
+                    )),
+            );
+        }
+        card(toolbar, list)
+    }
+
+    fn render_broken_entries(&self, cx: &mut Context<Self>) -> Div {
+        let busy = self.is_busy();
+        let selected = self
+            .broken_entries
+            .iter()
+            .filter(|entry| entry.selected)
+            .count();
+
+        let idxs = self.broken_entry_indices();
+        let all_selected = !idxs.is_empty()
+            && idxs.iter().all(|&i| {
+                self.broken_entries
+                    .get(i)
+                    .is_some_and(|entry| entry.selected)
+            });
+        let toolbar = toolbar("Broken entries")
+            .child(self.filter_box())
+            .child(
+                theme::button_with_icon(
+                    "broken-scan",
+                    AssetIconName::ScanSearch,
+                    "Scan",
+                    if busy {
+                        ButtonKind::Disabled
+                    } else {
+                        ButtonKind::Standard
+                    },
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if !this.is_busy() && this.mode != Mode::Updating {
+                        workers::spawn_broken_scan(this.tx.clone());
+                        cx.notify();
+                    }
+                })),
+            )
+            .child(
+                theme::button_with_icon(
+                    "broken-remove",
+                    AssetIconName::Trash,
+                    "Remove selected",
+                    if busy || selected == 0 {
+                        ButtonKind::Disabled
+                    } else {
+                        ButtonKind::Danger
+                    },
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if !this.is_busy() {
+                        this.start_broken_entry_delete(cx);
+                    }
+                })),
+            )
+            .child(toolbar_group(vec![
+                theme::button_with_icon(
+                    "broken-toggle-all",
+                    AssetIconName::SquareCheck,
+                    if all_selected {
+                        "Clear all"
+                    } else {
+                        "Select all"
+                    },
+                    if busy || idxs.is_empty() {
+                        ButtonKind::QuietDisabled
+                    } else {
+                        ButtonKind::Quiet
+                    },
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if !this.is_busy() {
+                        this.toggle_all_broken_entries();
+                        cx.notify();
+                    }
+                }))
+                .into_any_element(),
+            ]));
+        let mut list = div()
+            .id("broken-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .px(px(8.))
+            .py(px(8.))
+            .flex()
+            .flex_col()
+            .gap(theme::ROW_GAP);
+        if self.broken_scanning {
+            list = list.child(crate::ui::widgets::loading_state(
+                "Scanning broken entries",
+                "Uninstall entries are checked for missing programs and MSI products.",
+            ));
+        } else if !self.broken_scanned {
+            list = list.child(crate::ui::widgets::empty_state(
+                IconName::Search,
+                "Ready to scan",
+                "Press Scan to check uninstall entries for missing programs and MSI products.",
+            ));
+        } else if self.broken_entries.is_empty() {
+            list = list.child(crate::ui::widgets::empty_state(
+                IconName::Check,
+                "No broken entries found",
+                "Every uninstall entry points to files or an MSI product that still exists.",
+            ));
+        } else if idxs.is_empty() {
+            list = list.child(crate::ui::widgets::empty_state(
+                IconName::Search,
+                "No matching entries",
+                "Change the filter to see more broken entries.",
+            ));
+        } else {
+            for i in idxs {
+                let Some(entry) = self.broken_entries.get(i) else {
+                    continue;
+                };
+                let selected = entry.selected;
+                let meta = if entry.publisher.is_empty() && entry.version.is_empty() {
+                    entry.registry_key.clone()
+                } else if entry.publisher.is_empty() {
+                    format!("Version {} · {}", entry.version, entry.registry_key)
+                } else if entry.version.is_empty() {
+                    format!("{} · {}", entry.publisher, entry.registry_key)
+                } else {
+                    format!(
+                        "{} {} · {}",
+                        entry.publisher, entry.version, entry.registry_key
+                    )
+                };
+                list = list.child(
+                    div()
+                        .id(("broken-row", i))
+                        .min_h(px(48.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(theme::GAP_SM)
+                        .px(theme::ROW_PAD_L)
+                        .rounded(theme::R_8)
+                        .cursor_pointer()
+                        .when(selected, |s| s.bg(theme::list_selection()))
+                        .hover(move |s| {
+                            s.bg(if selected {
+                                theme::list_selection()
+                            } else {
+                                theme::wash()
+                            })
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(entry) = this.broken_entries.get_mut(i) {
+                                entry.selected = !entry.selected;
+                            }
+                            cx.notify();
+                        }))
+                        .child(theme::checkbox(("broken-cb", i), selected))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(theme::GAP_XS)
+                                .child(
+                                    truncated_text(("broken-name", i), entry.name.clone())
+                                        .text_size(px(13.))
+                                        .text_color(theme::text()),
+                                )
+                                .child(
+                                    truncated_text(
+                                        ("broken-reason", i),
+                                        format!("{} · {}", entry.reason, meta),
+                                    )
+                                    .text_size(px(12.))
+                                    .text_color(theme::text_subtle()),
+                                ),
+                        ),
+                );
+            }
+        }
+        card(toolbar, list)
+    }
+}

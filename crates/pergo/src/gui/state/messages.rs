@@ -1,0 +1,489 @@
+//! Worker message handling for `PergoApp::drain`.
+
+use super::super::{JobKind, PergoApp, ToastAction, cleaner_label, plural};
+use crate::base::cancel;
+use crate::base::config::AutoSelect;
+use crate::base::util;
+use crate::sources::{release, update};
+use crate::tui::app::{AppMsg, ItemState, Mode};
+use crate::ui::themes;
+#[allow(clippy::wildcard_imports)]
+use gpui_kit::prelude::*;
+#[allow(clippy::wildcard_imports)]
+use gpui_kit::*;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+impl PergoApp {
+    /// Handle messages from background workers. Returns true when any message
+    /// arrived.
+    pub(super) fn drain(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut any = false;
+        while let Ok(m) = self.rx.try_recv() {
+            any = true;
+            match m {
+                AppMsg::Managers(v) => self.managers_found = v,
+                AppMsg::Scanning { name, index, total } => {
+                    if self.upd_scan_started.is_none() {
+                        self.upd_scan_started = Some(Instant::now());
+                    }
+                    if let Some(started) = self.upd_step_started.take() {
+                        self.record_duration("scan-updates", started.elapsed().as_millis() as u64);
+                    }
+                    self.upd_step_started = Some(Instant::now());
+                    self.scanning_name = name;
+                    self.scan_progress = (index, total);
+                    self.status = format!(
+                        "Scanned {} ({}/{})...",
+                        self.scanning_name,
+                        util::format_count(index),
+                        util::format_count(total)
+                    );
+                }
+                AppMsg::Packages(pkgs) => {
+                    let mut lookup = Vec::new();
+                    for pkg in pkgs {
+                        if !pkg.available.trim().is_empty() {
+                            let key = release::info_key(&pkg.source, &pkg.id);
+                            if !self.package_info.contains_key(&key)
+                                && self.info_pending.insert(key)
+                            {
+                                lookup.push(pkg.clone());
+                            }
+                        }
+                        self.packages.push(pkg);
+                    }
+                    if !lookup.is_empty() {
+                        release::spawn_lookup(self.tx.clone(), lookup);
+                    }
+                }
+                AppMsg::ScanError(e) => {
+                    self.push_log(format!("ERR: {e}"));
+                }
+                AppMsg::ScanDone => {
+                    let stopped = std::mem::take(&mut self.stop_requested);
+                    if !stopped && let Some(started) = self.upd_step_started.take() {
+                        self.record_duration("scan-updates", started.elapsed().as_millis() as u64);
+                    }
+                    self.upd_scan_started = None;
+                    if stopped {
+                        cancel::reset();
+                        self.mode = Mode::Ready;
+                        self.status = "Scan stopped.".to_string();
+                        self.push_log("Scan stopped.".to_string());
+                    } else {
+                        if self.config.auto_select == AutoSelect::All {
+                            for i in 0..self.packages.len() {
+                                if self.is_upgrade_allowed(&self.packages[i]) {
+                                    self.packages[i].selected = true;
+                                }
+                            }
+                        }
+                        self.mode = Mode::Ready;
+                        let mut missing = Vec::new();
+                        for p in &self.packages {
+                            if p.available.trim().is_empty() {
+                                continue;
+                            }
+                            let key = release::info_key(&p.source, &p.id);
+                            if !self.package_info.contains_key(&key)
+                                && self.info_pending.insert(key)
+                            {
+                                missing.push(p.clone());
+                            }
+                        }
+                        if !missing.is_empty() {
+                            release::spawn_lookup(self.tx.clone(), missing);
+                        }
+                        self.refresh_upgrade_status();
+                    }
+                }
+                AppMsg::ReleaseInfo { source, id, info } => {
+                    self.on_release_info(&source, &id, info);
+                }
+                AppMsg::InstallSearchChunk {
+                    search_id,
+                    source,
+                    results,
+                    errors,
+                } => {
+                    self.on_install_search_chunk(search_id, &source, results, errors);
+                }
+                AppMsg::InstallSearchDone {
+                    search_id,
+                    timed_out,
+                } => {
+                    self.on_install_search_done(search_id, &timed_out);
+                }
+                AppMsg::InstallDetails { source, id, info } => {
+                    self.on_install_details(&source, &id, &info);
+                }
+                AppMsg::InstalledScanning { name, index, total } => {
+                    if self.inst_scan_started.is_none() {
+                        self.inst_scan_started = Some(Instant::now());
+                    }
+                    if let Some(started) = self.inst_step_started.take() {
+                        self.record_duration(
+                            "scan-installed",
+                            started.elapsed().as_millis() as u64,
+                        );
+                    }
+                    self.inst_step_started = Some(Instant::now());
+                    self.installed_scanning_name = name;
+                    self.installed_progress = (index, total);
+                }
+                AppMsg::InstalledSource { source, result } => {
+                    self.on_installed_source(&source, result);
+                }
+                AppMsg::InstalledScanDone => self.on_installed_scan_done(),
+                AppMsg::LeftoversStarted { names } => self.on_leftovers_started(&names),
+                AppMsg::LeftoversDone(items) => self.on_leftovers_done(items),
+                AppMsg::LeftoverDeleted { path, ok } => {
+                    if ok {
+                        self.leftovers.items.retain(|it| it.path != path);
+                    }
+                }
+                AppMsg::LeftoversDeleteDone { ok, fail } => {
+                    let summary = format!(
+                        "Leftover cleanup finished: {} removed, {} failed.",
+                        util::format_count(ok),
+                        util::format_count(fail)
+                    );
+                    self.status.clone_from(&summary);
+                    self.push_log(summary);
+                }
+                AppMsg::CacheStat { name, bytes, files } => {
+                    self.cache_stats.insert(name, (bytes, files));
+                    self.cache_stats_in_flight = self.cache_stats_in_flight.saturating_sub(1);
+                    if self.cache_stats_in_flight == 0 {
+                        self.cache_stats_loaded = true;
+                        if self.cache_stats_rescan {
+                            self.cache_stats_rescan = false;
+                            self.start_cache_stats_scan();
+                        }
+                    }
+                }
+                AppMsg::Themes(list) => {
+                    let mut list = list;
+                    for imported in &self.themes {
+                        if imported.detail == "Imported"
+                            && !list.iter().any(|e| e.path == imported.path)
+                        {
+                            list.push(imported.clone());
+                        }
+                    }
+                    themes::sort_theme_entries(&mut list);
+                    self.themes = list;
+                    self.themes_loading = false;
+                    self.themes_loaded = true;
+                }
+                AppMsg::JunkGroups(groups) => {
+                    self.busy = None;
+                    self.busy_started = None;
+                    let mut groups = groups;
+                    for g in &mut groups {
+                        g.selected = false;
+                    }
+                    self.junk = groups;
+                    self.junk_scanned = true;
+                    let files: usize = self.junk.iter().map(|g| g.files).sum();
+                    let bytes: u64 = self.junk.iter().map(|g| g.size).sum();
+                    let summary = format!(
+                        "Junk scan finished: {} files, {}.",
+                        util::format_count(files),
+                        util::format_bytes(bytes)
+                    );
+                    self.status.clone_from(&summary);
+                    self.push_log(summary);
+                    self.load_missing_icons();
+                }
+                AppMsg::BrokenEntries(entries) => {
+                    self.busy = None;
+                    self.busy_started = None;
+                    let count = entries.len();
+                    self.broken_entries = entries;
+                    self.broken_scanning = false;
+                    self.broken_scanned = true;
+                    let summary = format!(
+                        "{} broken {} found.",
+                        util::format_count(count),
+                        plural(count, "entry", "entries")
+                    );
+                    self.status.clone_from(&summary);
+                    self.push_log(summary);
+                }
+                AppMsg::AutorunLoaded(entries) => {
+                    let count = entries.len();
+                    self.autorun = entries;
+                    self.autorun_loaded = true;
+                    let summary = format!("{} autorun items.", util::format_count(count));
+                    self.status.clone_from(&summary);
+                    self.push_log(summary);
+                    self.load_missing_icons();
+                }
+                AppMsg::InstalledSizes(sizes) => {
+                    let by_key: HashMap<(&str, &str), u64> = sizes
+                        .iter()
+                        .map(|((source, id), size_kb)| ((source.as_str(), id.as_str()), *size_kb))
+                        .collect();
+                    for item in &mut self.installed {
+                        if let Some(size_kb) = by_key.get(&(item.source.as_str(), item.id.as_str()))
+                        {
+                            item.size_kb = *size_kb;
+                        }
+                    }
+                    for item in &mut self.installed_raw {
+                        if let Some(size_kb) = by_key.get(&(item.source.as_str(), item.id.as_str()))
+                        {
+                            item.size_kb = *size_kb;
+                        }
+                    }
+                    for (key, _) in &sizes {
+                        self.size_in_flight.remove(key);
+                    }
+                    if self.size_in_flight.is_empty() {
+                        self.save_cache();
+                    }
+                }
+                AppMsg::CleanItems { kind, items } => {
+                    self.busy = None;
+                    self.busy_started = None;
+                    let count = items.len();
+                    let label = cleaner_label(kind);
+                    match kind {
+                        crate::cleanup::cleaner::CleanKind::Browsers => {
+                            self.browser_items = items;
+                            self.browser_scanned = true;
+                        }
+                        crate::cleanup::cleaner::CleanKind::Office => {
+                            self.office_items = items;
+                            self.office_scanned = true;
+                        }
+                        crate::cleanup::cleaner::CleanKind::Windows => {
+                            self.windows_items = items;
+                            self.windows_scanned = true;
+                        }
+                    }
+                    let summary =
+                        format!("{label} cleaner found {} items.", util::format_count(count));
+                    self.status.clone_from(&summary);
+                    self.push_log(summary);
+                }
+                AppMsg::CleanDone {
+                    kind,
+                    removed,
+                    errors,
+                } => {
+                    let label = cleaner_label(kind);
+                    let summary = format!(
+                        "{label} cleaner finished: {} removed, {} errors.",
+                        util::format_count(removed),
+                        util::format_count(errors)
+                    );
+                    self.status.clone_from(&summary);
+                    self.push_log(summary);
+                }
+                AppMsg::EvidenceDone { bytes, errors } => {
+                    let summary = format!(
+                        "Evidence remover finished: {} erased, {} errors.",
+                        util::format_bytes(bytes),
+                        util::format_count(errors)
+                    );
+                    self.status.clone_from(&summary);
+                    self.push_log(summary);
+                    self.evidence_drives = crate::cleanup::evidence::drives();
+                    self.evidence_scanned = true;
+                }
+                AppMsg::UnrecoverableDone { ok, fail } => {
+                    let summary = format!(
+                        "Unrecoverable delete finished: {} removed, {} failed.",
+                        util::format_count(ok),
+                        util::format_count(fail)
+                    );
+                    self.status.clone_from(&summary);
+                    self.push_log(summary);
+                    self.unrecoverable.clear();
+                }
+                AppMsg::ProgramIcons(batch) => {
+                    for (key, bytes) in batch {
+                        let image = Image::from_bytes(ImageFormat::Png, bytes);
+                        self.icons.insert(key, Arc::new(image));
+                    }
+                }
+                AppMsg::AppUpdate(result) => {
+                    self.app_update_checking = false;
+                    match result {
+                        Ok(release) => {
+                            self.app_update_error = None;
+                            if update::is_newer(update::CURRENT_VERSION, &release.version)
+                                && self.app_notified_version.as_deref()
+                                    != Some(release.version.as_str())
+                            {
+                                self.app_notified_version = Some(release.version.clone());
+                                let text = format!("Pergo {} is available.", release.version);
+                                self.push_log(text.clone());
+                                self.show_toast(
+                                    text,
+                                    Some(ToastAction {
+                                        label: "Get update",
+                                        url: update::DOWNLOAD_URL.to_string(),
+                                    }),
+                                    Duration::from_secs(12),
+                                    cx,
+                                );
+                            }
+                            self.app_latest = Some(release);
+                        }
+                        Err(e) => {
+                            self.app_update_error = Some(e);
+                        }
+                    }
+                }
+                AppMsg::AppChangelog(result) => {
+                    self.app_releases_loading = false;
+                    self.app_releases_loaded = true;
+                    match result {
+                        Ok(list) => {
+                            self.app_releases_error = None;
+                            self.app_releases = list;
+                        }
+                        Err(e) => {
+                            self.app_releases_error = Some(e);
+                        }
+                    }
+                }
+                AppMsg::UpdateProgress(line) => {
+                    if let Some(rest) = line.strip_prefix("PROGRESS ")
+                        && let Some((a, b)) = rest.split_once('/')
+                        && let (Ok(x), Ok(y)) = (a.parse::<usize>(), b.parse::<usize>())
+                    {
+                        if (x, y) != self.progress
+                            && let Some(started) = self.step_started.take()
+                        {
+                            let key = self.step_key();
+                            self.record_duration(&key, started.elapsed().as_millis() as u64);
+                        }
+                        self.progress = (x, y);
+                        self.step_started = Some(Instant::now());
+                    }
+                    if !line.starts_with("PROGRESS ") {
+                        self.log.push(line);
+                        self.log_scroll.scroll_to_bottom();
+                    }
+                }
+                AppMsg::UpdateItem { source, id, state } => {
+                    if let Some(i) = self
+                        .job_items
+                        .iter()
+                        .position(|it| it.source == source && it.id == id)
+                    {
+                        match state {
+                            ItemState::Running(_) => {
+                                let key = (source.clone(), id.clone());
+                                if self.item_key.as_ref() != Some(&key) {
+                                    self.item_key = Some(key);
+                                    self.item_started = Some(Instant::now());
+                                }
+                            }
+                            ItemState::Done | ItemState::Failed => {
+                                if self
+                                    .item_key
+                                    .as_ref()
+                                    .is_some_and(|(s, i)| s == &source && i == &id)
+                                    && let Some(started) = self.item_started.take()
+                                {
+                                    self.item_key = None;
+                                    let key = format!("item:{:?}:{}", self.job, source);
+                                    self.record_duration(
+                                        &key,
+                                        started.elapsed().as_millis() as u64,
+                                    );
+                                }
+                            }
+                            ItemState::Pending => {}
+                        }
+                        self.job_items[i].state = state;
+                        if matches!(state, ItemState::Running(None)) {
+                            let verb = match self.job {
+                                JobKind::Upgrade => "Updating",
+                                JobKind::Uninstall => "Uninstalling",
+                                JobKind::Cache | JobKind::Cleaner => "Cleaning",
+                                JobKind::ReinstallPnpm => "Reinstalling",
+                                JobKind::Install => "Installing",
+                                JobKind::LeftoverDelete | JobKind::Unrecoverable => "Deleting",
+                                JobKind::Evidence => "Erasing",
+                            };
+                            self.status = format!(
+                                "{verb} {} ({}/{})...",
+                                self.job_items[i].name,
+                                i + 1,
+                                self.job_items.len()
+                            );
+                        }
+                    }
+                }
+                AppMsg::Updated { source, id } => {
+                    self.packages
+                        .retain(|p| !(p.source == source && p.id == id));
+                    self.installed_raw
+                        .retain(|p| !(p.source == source && p.id == id));
+                    self.installed
+                        .retain(|p| !(p.source == source && p.id == id));
+                    if matches!(
+                        self.job,
+                        JobKind::Upgrade | JobKind::ReinstallPnpm | JobKind::Install
+                    ) {
+                        self.installed_loaded = false;
+                    }
+                }
+                AppMsg::UpdateFinished { ok, fail } => {
+                    self.mode = Mode::Ready;
+                    let stopped = std::mem::take(&mut self.stop_requested);
+                    cancel::reset();
+                    let verb = match self.job {
+                        JobKind::Upgrade => "Update",
+                        JobKind::Uninstall => "Uninstall",
+                        JobKind::Cache => "Cache clear",
+                        JobKind::ReinstallPnpm => "Reinstall",
+                        JobKind::Install => "Install",
+                        JobKind::LeftoverDelete => "Leftover cleanup",
+                        JobKind::Cleaner => "Cleaner",
+                        JobKind::Evidence => "Evidence remover",
+                        JobKind::Unrecoverable => "Unrecoverable delete",
+                    };
+                    if stopped {
+                        self.status = format!("{verb} stopped.");
+                        self.push_log(format!("{verb} stopped."));
+                    } else {
+                        self.status = format!(
+                            "{verb} finished: {} ok, {} failed.",
+                            util::format_count(ok),
+                            util::format_count(fail)
+                        );
+                    }
+                    self.job_items.retain(|it| it.state == ItemState::Failed);
+                    if self.job == JobKind::Cache {
+                        self.cache_selected.clear();
+                        for g in &mut self.junk {
+                            g.selected = false;
+                        }
+                        self.junk_scanned = false;
+                        self.start_junk_scan();
+                        self.start_cache_stats_scan();
+                    }
+                    if self.job == JobKind::Cleaner
+                        && let Some(kind) = self.cleaner_job.take()
+                    {
+                        self.set_cleaner_scanned(kind, false);
+                        self.start_cleaner_scan(kind);
+                    }
+                }
+            }
+        }
+        if any {
+            self.maybe_start_next_queued(cx);
+        }
+        any
+    }
+}
