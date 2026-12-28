@@ -36,7 +36,7 @@ impl PergoApp {
 
     /// Estimated fraction for one job item identified by (source, id).
     /// Returns (`fraction`, `has_history`): with history the fraction tracks the
-    /// expected duration, without it it is the indeterminate pulse.
+    /// expected duration, without it it is the indeterminate creep.
     pub(in crate::gui) fn item_estimate(&self, source: &str, id: &str) -> (f32, bool) {
         let expected = self.expected_duration(&format!("item:{:?}:{}", self.job, source));
         let elapsed = if self

@@ -62,17 +62,13 @@ pub fn estimated_fraction(elapsed_ms: u64, expected_ms: Option<u64>) -> f32 {
     }
 }
 
-/// Activity fraction for a task with no duration history: a slow breathing
-/// pulse between 0.08 and 0.30, period 3 s. Honest about being unknown —
-/// it shows the task is alive without inventing a percentage.
+/// Activity fraction for a task with no duration history: a monotonic creep
+/// that starts at 0.08, slows down over time, and stays below 0.30. Honest
+/// about being unknown — it shows the task is alive without moving backwards
+/// or inventing a percentage.
 pub fn indeterminate_fraction(elapsed_ms: u64) -> f32 {
-    let phase = (elapsed_ms % 3000) as f32 / 3000.0;
-    let wave = if phase < 0.5 {
-        phase * 2.0
-    } else {
-        (1.0 - phase) * 2.0
-    };
-    0.08 + 0.22 * wave
+    let elapsed = elapsed_ms as f32;
+    0.08 + 0.22 * (1.0 - (-elapsed / 4000.0).exp())
 }
 
 /// Byte index of `needle` in `haystack`, ASCII-case-insensitively, without
@@ -905,11 +901,21 @@ mod tests {
     }
 
     #[test]
-    fn indeterminate_fraction_pulses() {
+    fn indeterminate_fraction_creeps_forward() {
         assert!((indeterminate_fraction(0) - 0.08).abs() < 0.001);
-        assert!((indeterminate_fraction(1500) - 0.30).abs() < 0.001);
-        assert!((indeterminate_fraction(3000) - 0.08).abs() < 0.001);
-        assert!((estimated_fraction(1500, None) - 0.30).abs() < 0.001);
+        let mut last = indeterminate_fraction(0);
+        for ms in (500..=60_000).step_by(500) {
+            let now = indeterminate_fraction(ms);
+            if ms <= 30_000 {
+                assert!(now > last, "fraction did not advance at {ms} ms");
+            } else {
+                assert!(now >= last, "fraction went backwards at {ms} ms");
+            }
+            assert!(now < 0.30);
+            last = now;
+        }
+        assert!(indeterminate_fraction(60_000) < 0.30);
+        assert!((estimated_fraction(1500, None) - indeterminate_fraction(1500)).abs() < 0.001);
     }
 
     #[test]

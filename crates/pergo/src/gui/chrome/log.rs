@@ -111,7 +111,7 @@ impl PergoApp {
                     }
                     ItemState::Running(None) => {
                         // No reported fraction: estimate from elapsed time
-                        // against this operation's recent durations, or pulse
+                        // against this operation's recent durations, or creep
                         // while there is no history yet.
                         let (f, has_history) = self
                             .current_item_estimate()

@@ -181,8 +181,7 @@ crates/pergo/assets/  icon.svg, icon.ico, icon.png, app.rc (embedded by build.rs
    per-package progress. When a manager reports no fraction (a long silent
    step with no output), the GUI estimates it from elapsed time
    against recent durations for that operation (`Config.task_durations`,
-   EMA-smoothed and persisted; see `util::estimated_fraction`), falling back
-   to an indeterminate pulse with no history. The channel poll loop also
+   EMA-smoothed and persisted; see `util::estimated_fraction`),    falling back to a monotonic indeterminate creep with no history. The channel poll loop also
    notifies at ~8 Hz while a job or scan runs so those bars keep moving.
    While a job runs, action buttons flip to queue variants ("Queue
    update", "Queue clear", ...) instead of disabling: `queue_or_run`
