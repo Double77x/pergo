@@ -29,6 +29,7 @@ pub fn handle_quality_run(
     tier: Option<&str>,
     only: Option<&str>,
     changed_from: Option<&str>,
+    exclude: Option<&str>,
     fix: bool,
 ) -> Result<(), XtaskError> {
     if fix {
@@ -49,7 +50,7 @@ pub fn handle_quality_run(
 
     // Full tier plan (for skip-reporting) vs the scoped plan actually run.
     let full_checks = quality::plan_checks(config, tier, None, None)?;
-    let planned_checks = quality::plan_checks(config, tier, only, changed_from)?;
+    let planned_checks = quality::plan_checks_excluding(config, tier, only, changed_from, exclude)?;
     println!(
         "Planned checks to execute ({} of {}):",
         planned_checks.len(),
@@ -67,7 +68,14 @@ pub fn handle_quality_run(
     for check in &full_checks {
         let name = check.name().to_string();
         if !planned_checks.contains(check) {
-            let reason = if changed_from.is_some() {
+            let excluded_by_filter = exclude.is_some_and(|raw| {
+                raw.split(',')
+                    .map(str::trim)
+                    .any(|filter| quality::check_matches_filter(*check, filter))
+            });
+            let reason = if excluded_by_filter {
+                "excluded by --exclude filter"
+            } else if changed_from.is_some() {
                 "not affected by changed paths"
             } else {
                 "excluded by --only filter"
@@ -120,7 +128,8 @@ pub fn handle_quality_run(
     }
 
     // Detailed plan result to inspect scope and fail-closed fallback status
-    let plan_result = quality::plan_checks_detailed(config, tier, only, changed_from)?;
+    let plan_result =
+        quality::plan_checks_detailed_excluding(config, tier, only, changed_from, exclude)?;
     let (scope_mode, scope_packages, scope_fallback) = changed_from.map_or_else(
         || ("all", Vec::new(), false),
         |_base| {
@@ -234,8 +243,9 @@ pub fn handle_quality_explain(
     tier: Option<&str>,
     only: Option<&str>,
     changed_from: Option<&str>,
+    exclude: Option<&str>,
 ) -> Result<(), XtaskError> {
-    let plan = quality::plan_checks_detailed(config, tier, only, changed_from)?;
+    let plan = quality::plan_checks_detailed_excluding(config, tier, only, changed_from, exclude)?;
     let canonical_tier = report_tier(config, tier);
     println!("=== Quality Check Selection Explanation ===");
     println!("Tier: {canonical_tier}");

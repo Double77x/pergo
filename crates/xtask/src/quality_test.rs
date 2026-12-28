@@ -26,6 +26,27 @@ fn test_plan_checks_only() {
 }
 
 #[test]
+fn test_plan_checks_exclude() {
+    let config = XtaskConfig::default();
+    let checks =
+        plan_checks_excluding(&config, Some("pull-request"), None, None, Some("msrv")).unwrap();
+    assert!(!checks.contains(&QualityCheck::Msrv));
+    assert!(checks.contains(&QualityCheck::Clippy));
+    assert!(checks.contains(&QualityCheck::Test));
+
+    let plan =
+        plan_checks_detailed_excluding(&config, Some("pull-request"), None, None, Some("msrv"))
+            .unwrap();
+    let msrv = plan
+        .details
+        .iter()
+        .find(|detail| detail.check == QualityCheck::Msrv)
+        .unwrap();
+    assert!(!msrv.selected);
+    assert_eq!(msrv.reason, "excluded by --exclude filter");
+}
+
+#[test]
 fn test_plan_checks_canonical_tiers() {
     let config = XtaskConfig::default();
     // pull-request is the fast correctness tier.
