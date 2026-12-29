@@ -93,6 +93,21 @@ impl PergoApp {
                 return;
             }
         }
+        // Dedupe walks the whole raw list, so during a scan it runs at most
+        // every 250 ms instead of once per source. The scan-done handler
+        // always runs a final dedupe with every row included.
+        let due = self
+            .last_dedupe
+            .is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(250));
+        if due {
+            self.last_dedupe = Some(std::time::Instant::now());
+            self.refresh_installed_deduped();
+        }
+    }
+
+    /// Rebuild the deduped installed list from the raw rows, keeping the
+    /// current selection by (source, id).
+    fn refresh_installed_deduped(&mut self) {
         let selected: HashSet<(&str, &str)> = self
             .installed
             .iter()
@@ -130,6 +145,7 @@ impl PergoApp {
             self.ensure_installed_scan();
             return;
         }
+        self.refresh_installed_deduped();
         self.installed_loaded = true;
         self.save_cache();
         self.uninstalled = cache::prune_uninstalled_for_installed(&self.installed);

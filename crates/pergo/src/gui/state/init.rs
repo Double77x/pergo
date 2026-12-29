@@ -173,6 +173,8 @@ impl PergoApp {
             log: initial_log.clone(),
             session_log: initial_log,
             auto_log_path: None,
+            auto_log_file: None,
+            last_dedupe: None,
             filter,
             filter_text: String::new(),
             managers_found: Vec::new(),
@@ -254,6 +256,7 @@ impl PergoApp {
             queue_paused: false,
             installer_type_changed: Vec::new(),
             installer_auto_paused: false,
+            durations_dirty: false,
             step_started: None,
             item_started: None,
             item_key: None,
@@ -324,31 +327,34 @@ impl PergoApp {
         // Poll the worker channel; GPUI has no cross-thread wakeup here.
         // While a job or scan runs, also notify about eight times a second
         // with no messages pending, so time-estimated progress bars advance
-        // through long silent stretches (for example a cache clear).
+        // through long silent stretches (for example a cache clear). When
+        // idle, poll slower so the loop does not wake the UI 62 times a
+        // second for nothing.
         cx.spawn(async move |this, cx| {
             let mut last_tick = Instant::now();
+            let mut sleep = Duration::from_millis(16);
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(16))
-                    .await;
-                let alive = this
-                    .update(cx, |this, cx| {
-                        let mut notify = this.drain(cx);
-                        if !notify
-                            && this.progress_active()
-                            && last_tick.elapsed() >= Duration::from_millis(120)
-                        {
-                            notify = true;
-                        }
-                        if notify {
-                            last_tick = Instant::now();
-                            cx.notify();
-                        }
-                    })
-                    .is_ok();
-                if !alive {
+                cx.background_executor().timer(sleep).await;
+                let active = this.update(cx, |this, cx| {
+                    let mut notify = this.drain(cx);
+                    let active = this.progress_active();
+                    if !notify && active && last_tick.elapsed() >= Duration::from_millis(120) {
+                        notify = true;
+                    }
+                    if notify {
+                        last_tick = Instant::now();
+                        cx.notify();
+                    }
+                    notify || active
+                });
+                let Ok(active) = active else {
                     break;
-                }
+                };
+                sleep = if active {
+                    Duration::from_millis(16)
+                } else {
+                    Duration::from_millis(100)
+                };
             }
         })
         .detach();

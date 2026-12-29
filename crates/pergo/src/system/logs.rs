@@ -6,7 +6,6 @@ use crate::base::config::Config;
 use crate::base::util;
 use std::collections::HashSet;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Folder that holds saved session logs.
@@ -31,14 +30,16 @@ pub fn start_session() -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Append one line to a session log file. Errors leave the log unchanged.
-pub fn append(path: &Path, line: &str) {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = file.write_all(format!("{line}\r\n").as_bytes());
-    }
+/// Open a session log for buffered appending. The caller holds the writer
+/// and flushes it in batches, instead of an open and close per line.
+/// Returns `None` when the file cannot be opened.
+pub fn open_append(path: &Path) -> Option<std::io::BufWriter<fs::File>> {
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .ok()?;
+    Some(std::io::BufWriter::new(file))
 }
 
 /// Delete saved logs older than `days` days. `0` keeps every log.

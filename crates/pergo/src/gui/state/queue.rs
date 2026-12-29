@@ -6,6 +6,9 @@ use crate::base::model::Package;
 use crate::tui::app::Mode;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
+use std::io::Write as _;
+
+/// Visible log lines kept in memory for the log card.
 const VISIBLE_LOG_LIMIT: usize = 600;
 /// Session log lines kept for Copy log, Save log, and auto-save.
 const SESSION_LOG_LIMIT: usize = 20_000;
@@ -79,39 +82,60 @@ impl PergoApp {
             return;
         }
         if let Some(path) = &self.auto_log_path {
-            crate::system::logs::append(path, &entry.export_text());
+        if let Some(file) = &mut self.auto_log_file {
+            let _ = write!(file, "{}\r\n", entry.export_text());
         }
         self.session_log.push(entry.clone());
+        // Drain past the cap in chunks: trimming on every line past the cap
+        // would shift the whole buffer each time.
         if self.session_log.len() > SESSION_LOG_LIMIT {
             let excess = self.session_log.len() - SESSION_LOG_LIMIT;
+            let excess = self.session_log.len() - SESSION_LOG_LIMIT + 100;
             self.session_log.drain(..excess);
         }
         self.log.push(entry);
         if self.log.len() > VISIBLE_LOG_LIMIT {
             let excess = self.log.len() - VISIBLE_LOG_LIMIT;
+            let excess = self.log.len() - VISIBLE_LOG_LIMIT + 60;
             self.log.drain(..excess);
         }
     }
 
+    /// Flush buffered session log lines to disk. `drain` calls this after
+    /// each batch, so a verbose job costs one write per batch, not per line.
+    pub(super) fn flush_auto_log(&mut self) {
+        if let Some(file) = &mut self.auto_log_file {
+            let _ = file.flush();
+        }
+    }
+
+    /// Start (or restart) the auto-saved session log in the current data
+    /// folder, writing every log line collected so far.
     pub(in crate::gui) fn start_auto_log(&mut self) {
         if let Some(moved) = self.auto_log_path.take().and_then(|old| {
             old.file_name()
                 .map(|name| crate::system::logs::logs_dir().join(name))
                 .filter(|path| path.is_file())
         }) {
+            self.auto_log_file = crate::system::logs::open_append(&moved);
             self.auto_log_path = Some(moved);
             return;
         }
         match crate::system::logs::start_session() {
             Ok(path) => {
                 for line in &self.session_log {
-                    crate::system::logs::append(&path, &line.export_text());
+                let mut writer = crate::system::logs::open_append(&path);
+                if let Some(file) = &mut writer {
+                        let _ = write!(file, "{}\r\n", line.export_text());
+                    }
                 }
                 self.auto_log_path = Some(path.clone());
+                self.auto_log_file = writer;
                 self.push_log(format!("Saving logs to {}.", path.display()));
             }
             Err(e) => {
                 self.auto_log_path = None;
+                self.auto_log_file = None;
                 self.push_log(format!("Failed to start the log file: {e}"));
             }
         }
@@ -253,3 +277,6 @@ impl PergoApp {
 /// of a session are not lost with the buffer.
 impl Drop for PergoApp {
     fn drop(&mut self) {
+        self.flush_auto_log();
+    }
+}

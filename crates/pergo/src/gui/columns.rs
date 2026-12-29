@@ -3,7 +3,7 @@
 
 use super::PergoApp;
 use super::column_menu::{self, ColumnMenuEntry};
-use super::table::{MAX_WIDTH, fit_widths};
+use super::table::{MAX_WIDTH, compare_text, fit_widths};
 use crate::base::model::Package;
 use crate::sources::release::{days_old, info_key};
 use crate::tui::app::ItemState;
@@ -268,12 +268,9 @@ impl PergoApp {
     }
 
     fn compare_packages(&self, a: &Package, b: &Package, col: Column) -> std::cmp::Ordering {
-        let text = |x: &str, y: &str| match (x.trim().is_empty(), y.trim().is_empty()) {
-            (true, true) => std::cmp::Ordering::Equal,
-            (true, false) => std::cmp::Ordering::Greater,
-            (false, true) => std::cmp::Ordering::Less,
-            (false, false) => x.to_lowercase().cmp(&y.to_lowercase()),
-        };
+        // Shared case-insensitive text order (empty values last). It avoids
+        // two lowercase allocations per comparison in this sort.
+        let text = compare_text;
         let field = |p: &Package| -> &str {
             let Some(info) = self.package_info.get(&info_key(&p.source, &p.id)) else {
                 return "";

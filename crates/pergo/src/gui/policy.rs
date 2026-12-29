@@ -20,8 +20,11 @@ impl PergoApp {
     }
 
     /// True when the available version is younger than the policy allows.
+    /// With the policy off this returns false without parsing release dates,
+    /// which callers check for every package on every refresh.
     pub(super) fn age_policy_blocked(&self, p: &Package) -> bool {
-        release::is_too_new(self.release_age_days(p), self.config.min_release_age_days)
+        self.config.min_release_age_days > 0
+            && release::is_too_new(self.release_age_days(p), self.config.min_release_age_days)
     }
 
     /// True when a package is visible in Updates and not held by the age policy.
@@ -60,7 +63,9 @@ impl PergoApp {
         };
     }
 
-    /// Apply release metadata and unselect the row if the policy now blocks it.
+    /// Apply release metadata and unselect the row if the policy now blocks
+    /// it. The status line refreshes once per drained batch in `drain`, not
+    /// per result: a scan delivers many of these in one batch.
     pub(super) fn on_release_info(&mut self, source: &str, id: &str, info: ReleaseInfo) {
         let key = info_key(source, id);
         self.info_pending.remove(&key);
@@ -75,7 +80,6 @@ impl PergoApp {
         {
             self.packages[idx].selected = false;
         }
-        self.refresh_upgrade_status();
     }
 
     fn adjust_release_age_policy(&mut self, delta: i32, cx: &mut Context<Self>) {

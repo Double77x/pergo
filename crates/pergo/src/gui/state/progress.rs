@@ -12,7 +12,8 @@ impl PergoApp {
     }
 
     /// Record a completed step/item/scan duration sample (EMA-smoothed)
-    /// under `key` and persist it with the config.
+    /// under `key`. The config write is deferred: `drain` saves once when
+    /// the app goes idle, instead of writing the whole config per sample.
     pub(super) fn record_duration(&mut self, key: &str, millis: u64) {
         if millis == 0 {
             return;
@@ -23,7 +24,15 @@ impl PergoApp {
             .entry(key.to_string())
             .or_insert(millis);
         *entry = (*entry as f32 * 0.6 + millis as f32 * 0.4).round() as u64;
-        self.config.save();
+        self.durations_dirty = true;
+    }
+
+    /// Write duration samples recorded since the last save, if any.
+    pub(super) fn save_durations(&mut self) {
+        if self.durations_dirty {
+            self.durations_dirty = false;
+            self.config.save();
+        }
     }
 
     fn expected_duration(&self, key: &str) -> Option<u64> {

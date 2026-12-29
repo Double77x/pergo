@@ -496,8 +496,16 @@ fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
 }
 
 fn today_days() -> Option<i64> {
-    let seconds = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-    i64::try_from(seconds / 86_400).ok()
+    // Cached for the process: release ages are whole days and this runs per
+    // package on every refresh. A run crossing midnight can be off by one
+    // day until restart.
+    static TODAY: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    let day = *TODAY.get_or_init(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(-1, |d| i64::try_from(d.as_secs() / 86_400).unwrap_or(-1))
+    });
+    (day >= 0).then_some(day)
 }
 
 /// True when a known release age is younger than the policy minimum.

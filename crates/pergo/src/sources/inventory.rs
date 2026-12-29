@@ -51,7 +51,7 @@ fn scan_manager(source: &str) -> Result<Vec<InstalledItem>, String> {
     else {
         return Err(format!("unknown source: {source}"));
     };
-    if !manager.is_available() {
+    if !managers::manager_available(manager.as_ref()) {
         return Ok(Vec::new());
     }
     manager.list_installed_details()

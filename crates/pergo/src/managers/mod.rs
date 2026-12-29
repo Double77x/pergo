@@ -41,6 +41,31 @@ pub trait PackageManager: Send + Sync {
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String>;
 }
 
+/// Manager availability, probed once per session by `manager_available`.
+///
+/// The update scan, installed scan, and Install search each probe every
+/// manager with a `--version` spawn, so the answer is cached after the
+/// first probe. A manager installed mid-session is picked up next launch.
+static AVAILABILITY: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, bool>>,
+> = std::sync::OnceLock::new();
+
+/// Cached `is_available` probe for one manager, keyed by manager name.
+pub fn manager_available(mgr: &dyn PackageManager) -> bool {
+    let cache =
+        AVAILABILITY.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    if let Ok(map) = cache.lock()
+        && let Some(&found) = map.get(mgr.name())
+    {
+        return found;
+    }
+    let found = mgr.is_available();
+    if let Ok(mut map) = cache.lock() {
+        map.insert(mgr.name().to_string(), found);
+    }
+    found
+}
+
 /// Package caches shown on the Caches tab: managers with a cache-clearing
 /// command, plus cache-only entries (`cargo`) that pergo clears itself.
 pub const CACHE_MANAGERS: &[&str] = &["scoop", "choco", "npm", "pnpm", "pip", "uv", "cargo"];

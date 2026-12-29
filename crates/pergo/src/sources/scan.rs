@@ -20,7 +20,7 @@ fn available_managers(enabled: &[String]) -> Vec<Box<dyn PackageManager>> {
             .into_iter()
             .map(|m| {
                 scope.spawn(move || {
-                    if cancel::is_cancelled() || !m.is_available() {
+                    if cancel::is_cancelled() || !managers::manager_available(m.as_ref()) {
                         return None;
                     }
                     Some(m)

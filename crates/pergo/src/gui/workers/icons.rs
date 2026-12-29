@@ -137,7 +137,7 @@ pub(in crate::gui) fn spawn_size_fill(
                             util::find_across_drives(path, drives, |p| p.is_dir() || p.is_file());
                         let path = resolved.as_ref().unwrap_or(path);
                         let size_kb = if path.is_dir() {
-                            util::dir_stats(path).0 / 1024
+                            util::dir_stats_serial(path).0 / 1024
                         } else {
                             std::fs::metadata(path).map_or(0, |meta| meta.len() / 1024)
                         };

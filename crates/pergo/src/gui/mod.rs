@@ -392,6 +392,10 @@ pub struct PergoApp {
     session_log: Vec<LogLine>,
     /// Session log file path while auto-save is on.
     auto_log_path: Option<std::path::PathBuf>,
+    /// Buffered writer for the session log file while auto-save is on.
+    auto_log_file: Option<std::io::BufWriter<std::fs::File>>,
+    /// Last installed-list dedupe during a scan, debouncing per-source runs.
+    last_dedupe: Option<Instant>,
     filter: Entity<InputState>,
     filter_text: String,
     managers_found: Vec<String>,
@@ -492,6 +496,7 @@ pub struct PergoApp {
     /// resolving the last prompt may resume it.
     installer_auto_paused: bool,
     /// True when duration samples changed since the config was last saved.
+    durations_dirty: bool,
     /// Start of the current job step (last `PROGRESS x/y` change).
     step_started: Option<Instant>,
     /// Start of the currently running job item and its (source, id) key.

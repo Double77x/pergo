@@ -20,6 +20,7 @@ impl PergoApp {
     /// arrived.
     pub(super) fn drain(&mut self, cx: &mut Context<Self>) -> bool {
         let mut any = false;
+        let mut release_info_seen = false;
         while let Ok(m) = self.rx.try_recv() {
             any = true;
             match m {
@@ -100,6 +101,7 @@ impl PergoApp {
                     }
                 }
                 AppMsg::ReleaseInfo { source, id, info } => {
+                    release_info_seen = true;
                     self.on_release_info(&source, &id, info);
                 }
                 AppMsg::InstallSearchChunk {
@@ -519,6 +521,16 @@ impl PergoApp {
                 }
             }
         }
+        // The poll loop calls drain on every tick, so a prompt deferred
+        // behind another modal or a running job appears as soon as the
+        // way is clear, even with no new messages.
+        if self.durations_dirty && !self.progress_active() {
+            self.save_durations();
+        }
+        if release_info_seen {
+            self.refresh_upgrade_status();
+        }
+        self.flush_auto_log();
         self.show_next_installer_prompt();
         if any {
             self.maybe_start_next_queued(cx);

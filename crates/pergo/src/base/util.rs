@@ -426,16 +426,23 @@ pub fn expand_env(input: &str) -> String {
 }
 
 /// Byte and file count of a directory tree, ignoring links and unreadable
-/// entries.
+/// entries. Top-level child folders are walked in parallel.
 pub fn dir_stats(root: &Path) -> (u64, usize) {
-    dir_stats_inner(root, false)
+    dir_stats_inner(root, false, true)
+}
+
+/// Like `dir_stats`, but walked on the calling thread only. For callers that
+/// already run a thread pool over many folders, where nesting a second
+/// fan-out per folder would multiply the thread count.
+pub fn dir_stats_serial(root: &Path) -> (u64, usize) {
+    dir_stats_inner(root, false, false)
 }
 
 /// Byte and file count of a directory tree, also counting empty folders.
 /// Links and unreadable entries are ignored; the root folder itself is not
 /// counted.
 pub fn dir_stats_with_empty(root: &Path) -> (u64, usize) {
-    dir_stats_inner(root, true)
+    dir_stats_inner(root, true, true)
 }
 
 /// Walk one subtree whose root counts as a non-root folder for empty-folder
@@ -475,7 +482,7 @@ fn walk_subtree(root: &Path, count_empty: bool) -> (u64, usize) {
     (bytes, files + empty_dirs)
 }
 
-fn dir_stats_inner(root: &Path, count_empty: bool) -> (u64, usize) {
+fn dir_stats_inner(root: &Path, count_empty: bool, parallel: bool) -> (u64, usize) {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     // Read the root once: count its files here and collect child folders.
@@ -502,7 +509,7 @@ fn dir_stats_inner(root: &Path, count_empty: bool) -> (u64, usize) {
         }
     }
 
-    if child_dirs.len() < 2 {
+    if !parallel || child_dirs.len() < 2 {
         for dir in &child_dirs {
             let (sub_bytes, sub_files) = walk_subtree(dir, count_empty);
             bytes += sub_bytes;
