@@ -669,7 +669,6 @@ impl Render for PergoApp {
                             .child(toast.text.clone()),
                     );
                 if let Some(action) = toast.action.clone() {
-                    let url = action.url.clone();
                     content = content.child(
                         theme::button_with_icon(
                             SharedString::from(format!("toast-action-{toast_id}")),

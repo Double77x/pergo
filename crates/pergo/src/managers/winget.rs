@@ -211,7 +211,7 @@ fn is_installer_type_changed(line: &str) -> bool {
         && (line.contains("different") || line.contains("differ"))
 }
 
-/// Output state for one winget upgrade try. It holds back the "no installed
+/// Output state for one winget try. It holds back the "no installed
 /// package" line so a retry can replace it, and drops the installer-type line
 /// so the error can show one clear message instead.
 #[derive(Default)]
