@@ -26,7 +26,10 @@ use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::*;
+use log_format::LogLine;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Instant;
@@ -44,6 +47,7 @@ mod install;
 mod installed;
 mod installed_columns;
 mod leftovers;
+mod log_format;
 mod modals;
 mod motion;
 mod package_view;
@@ -356,7 +360,12 @@ pub struct PergoApp {
     installed_scanning_name: String,
     status: String,
     mode: Mode,
-    log: Vec<String>,
+    /// Visible log lines, capped for rendering.
+    log: Vec<LogLine>,
+    /// Every log line of this session, for Copy log, Save log, and auto-save.
+    session_log: Vec<LogLine>,
+    /// Session log file path while auto-save is on.
+    auto_log_path: Option<std::path::PathBuf>,
     filter: Entity<InputState>,
     filter_text: String,
     managers_found: Vec<String>,

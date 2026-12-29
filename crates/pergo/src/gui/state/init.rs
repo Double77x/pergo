@@ -1,5 +1,6 @@
 //! App startup: initial config, channels, inputs, and the worker poll loop.
 
+use super::super::log_format::LogLine;
 use super::super::{
     AutorunFilter, CacheView, HunterState, JobKind, LeftoverState, PergoApp, Tab, ToolPage,
     install, plural, scan, settings, table::TableScroll,
@@ -41,6 +42,7 @@ impl PergoApp {
         }
         let pruned_backups =
             crate::system::backup::prune_older_than_days(config.backup_retention_days);
+        let pruned_logs = crate::system::logs::prune_older_than_days(config.log_retention_days);
         let enabled = config.enabled_managers.clone();
         let mut app_update_checking = false;
         if config.check_updates_on_start {
@@ -141,12 +143,12 @@ impl PergoApp {
             },
         );
         let theme_name = themes::effective_palette(&config).1;
-        let mut initial_log = Vec::new();
+        let mut initial_log: Vec<LogLine> = Vec::new();
         if config.run_as_admin && !elevate::is_elevated() {
-            initial_log.push(
+            initial_log.push(LogLine::parse(
                 "Running without administrator rights. Some updates may fail or ask for permission."
                     .to_string(),
-            );
+            ));
         }
         let mut app = Self {
             packages: Vec::new(),
@@ -161,7 +163,9 @@ impl PergoApp {
             installed_scanning_name: String::new(),
             status: "Detecting package managers and scanning for updates...".to_string(),
             mode: Mode::Scanning,
-            log: initial_log,
+            log: initial_log.clone(),
+            session_log: initial_log,
+            auto_log_path: None,
             filter,
             filter_text: String::new(),
             managers_found: Vec::new(),
@@ -282,11 +286,21 @@ impl PergoApp {
                 uninstalled_sub,
             ],
         };
+        if app.config.auto_save_logs {
+            app.start_auto_log();
+        }
         if pruned_backups > 0 {
             app.push_log(format!(
                 "Removed {} expired {}.",
                 util::format_count(pruned_backups),
                 plural(pruned_backups, "backup", "backups")
+            ));
+        }
+        if pruned_logs > 0 {
+            app.push_log(format!(
+                "Removed {} old {}.",
+                util::format_count(pruned_logs),
+                plural(pruned_logs, "log file", "log files")
             ));
         }
         // Prefetch the Installed tab list while the updates scan runs.

@@ -6,7 +6,7 @@ use crate::base::config::AutoSelect;
 use crate::base::util;
 use crate::sources::{release, update};
 use crate::tui::app::{AppMsg, ItemState, Mode};
-use crate::ui::themes;
+use crate::ui::{icons, themes};
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
@@ -57,6 +57,7 @@ impl PergoApp {
                     if !lookup.is_empty() {
                         release::spawn_lookup(self.tx.clone(), lookup);
                     }
+                    self.load_missing_icons();
                 }
                 AppMsg::ScanError(e) => {
                     self.push_log(format!("ERR: {e}"));
@@ -70,8 +71,7 @@ impl PergoApp {
                     if stopped {
                         cancel::reset();
                         self.mode = Mode::Ready;
-                        self.status = "Scan stopped.".to_string();
-                        self.push_log("Scan stopped.".to_string());
+                        self.set_status_and_log("Scan stopped.".to_string());
                     } else {
                         if self.config.auto_select == AutoSelect::All {
                             for i in 0..self.packages.len() {
@@ -150,8 +150,7 @@ impl PergoApp {
                         util::format_count(ok),
                         util::format_count(fail)
                     );
-                    self.status.clone_from(&summary);
-                    self.push_log(summary);
+                    self.set_status_and_log(summary);
                 }
                 AppMsg::CacheStat { name, bytes, files } => {
                     self.cache_stats.insert(name, (bytes, files));
@@ -194,8 +193,7 @@ impl PergoApp {
                         util::format_count(files),
                         util::format_bytes(bytes)
                     );
-                    self.status.clone_from(&summary);
-                    self.push_log(summary);
+                    self.set_status_and_log(summary);
                     self.load_missing_icons();
                 }
                 AppMsg::BrokenEntries(entries) => {
@@ -210,16 +208,14 @@ impl PergoApp {
                         util::format_count(count),
                         plural(count, "entry", "entries")
                     );
-                    self.status.clone_from(&summary);
-                    self.push_log(summary);
+                    self.set_status_and_log(summary);
                 }
                 AppMsg::AutorunLoaded(entries) => {
                     let count = entries.len();
                     self.autorun = entries;
                     self.autorun_loaded = true;
                     let summary = format!("{} autorun items.", util::format_count(count));
-                    self.status.clone_from(&summary);
-                    self.push_log(summary);
+                    self.set_status_and_log(summary);
                     self.load_missing_icons();
                 }
                 AppMsg::InstalledSizes(sizes) => {
@@ -267,8 +263,7 @@ impl PergoApp {
                     }
                     let summary =
                         format!("{label} cleaner found {} items.", util::format_count(count));
-                    self.status.clone_from(&summary);
-                    self.push_log(summary);
+                    self.set_status_and_log(summary);
                 }
                 AppMsg::CleanDone {
                     kind,
@@ -276,13 +271,19 @@ impl PergoApp {
                     errors,
                 } => {
                     let label = cleaner_label(kind);
-                    let summary = format!(
-                        "{label} cleaner finished: {} removed, {} errors.",
-                        util::format_count(removed),
-                        util::format_count(errors)
-                    );
-                    self.status.clone_from(&summary);
-                    self.push_log(summary);
+                    let summary = if errors == 0 {
+                        format!(
+                            "Cleaned {label}: {} items removed.",
+                            util::format_count(removed)
+                        )
+                    } else {
+                        format!(
+                            "Cleaned {label}: {} items removed, {} errors.",
+                            util::format_count(removed),
+                            util::format_count(errors)
+                        )
+                    };
+                    self.set_status_and_log(summary);
                 }
                 AppMsg::EvidenceDone { bytes, errors } => {
                     let summary = format!(
@@ -296,18 +297,31 @@ impl PergoApp {
                     self.evidence_scanned = true;
                 }
                 AppMsg::UnrecoverableDone { ok, fail } => {
-                    let summary = format!(
-                        "Unrecoverable delete finished: {} removed, {} failed.",
-                        util::format_count(ok),
-                        util::format_count(fail)
-                    );
-                    self.status.clone_from(&summary);
-                    self.push_log(summary);
+                    let summary = if fail == 0 {
+                        format!(
+                            "Deleted {} {} permanently.",
+                            util::format_count(ok),
+                            plural(ok, "item", "items")
+                        )
+                    } else {
+                        format!(
+                            "Deleted {} {} permanently, {} failed.",
+                            util::format_count(ok),
+                            plural(ok, "item", "items"),
+                            util::format_count(fail)
+                        )
+                    };
+                    self.set_status_and_log(summary);
                     self.unrecoverable.clear();
                 }
                 AppMsg::ProgramIcons(batch) => {
                     for (key, bytes) in batch {
-                        let image = Image::from_bytes(ImageFormat::Png, bytes);
+                        let format = if icons::is_svg(&bytes) {
+                            ImageFormat::Svg
+                        } else {
+                            ImageFormat::Png
+                        };
+                        let image = Image::from_bytes(format, bytes);
                         self.icons.insert(key, Arc::new(image));
                     }
                 }
@@ -355,8 +369,7 @@ impl PergoApp {
                         self.step_started = Some(Instant::now());
                     }
                     if !line.starts_with("PROGRESS ") {
-                        self.log.push(line);
-                        self.log_scroll.scroll_to_bottom();
+                        self.push_log(line);
                     }
                 }
                 AppMsg::UpdateItem { source, id, state } => {
@@ -440,14 +453,24 @@ impl PergoApp {
                         JobKind::Unrecoverable => "Unrecoverable delete",
                     };
                     if stopped {
-                        self.status = format!("{verb} stopped.");
-                        self.push_log(format!("{verb} stopped."));
+                        self.set_status_and_log(format!("{verb} stopped."));
                     } else {
-                        self.status = format!(
-                            "{verb} finished: {} ok, {} failed.",
+                        let summary = format!(
+                            "{verb} finished: {} succeeded, {} failed.",
                             util::format_count(ok),
                             util::format_count(fail)
                         );
+                        if matches!(
+                            self.job,
+                            JobKind::Upgrade
+                                | JobKind::Uninstall
+                                | JobKind::Install
+                                | JobKind::ReinstallPnpm
+                        ) {
+                            self.set_status_and_log(summary);
+                        } else {
+                            self.status = summary;
+                        }
                     }
                     self.job_items.retain(|it| it.state == ItemState::Failed);
                     if self.job == JobKind::Cache {
