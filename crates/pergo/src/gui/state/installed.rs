@@ -3,7 +3,7 @@
 use super::super::table::Column;
 use super::super::{LeftoverState, PergoApp, Tab, scan, workers};
 use crate::base::cancel;
-use crate::base::model::{InstalledItem, LeftoverItem};
+use crate::base::model::{InstalledItem, LeftoverItem, Package};
 use crate::base::util;
 use crate::sources::{cache, inventory};
 use crate::ui::icons;
@@ -27,6 +27,37 @@ fn size_is_candidate(item: &InstalledItem) -> bool {
         && item.source != "ms_store"
         && !item.install_location.trim().is_empty()
         && !has_windowsapps_path(&item.install_location)
+}
+
+/// Pick the best Installed row to pair with an Updates package, for opening
+/// its folder or reusing its icon. A row with an install folder wins over one
+/// without; inside each group, prefer the same source and id, then the same
+/// id, then the same name (ignoring case).
+fn resolve_installed_target<'a>(
+    pkg: &Package,
+    installed: &'a [InstalledItem],
+    raw: &'a [InstalledItem],
+) -> Option<&'a InstalledItem> {
+    let mut best: Option<((u8, u8), &InstalledItem)> = None;
+    for item in installed.iter().chain(raw.iter()) {
+        let rank = if item.source == pkg.source && item.id == pkg.id {
+            0
+        } else if item.id == pkg.id {
+            1
+        } else if !pkg.name.trim().is_empty()
+            && item.name.trim().eq_ignore_ascii_case(pkg.name.trim())
+        {
+            2
+        } else {
+            continue;
+        };
+        let lacks_folder = u8::from(item.install_location.trim().is_empty());
+        let score = (lacks_folder, rank);
+        if best.is_none_or(|(best_score, _)| score < best_score) {
+            best = Some((score, item));
+        }
+    }
+    best.map(|(_, item)| item)
 }
 
 impl PergoApp {
@@ -80,8 +111,7 @@ impl PergoApp {
         if std::mem::take(&mut self.stop_requested) {
             cancel::reset();
             self.installed_scanning = false;
-            self.status = "Installed scan stopped.".to_string();
-            self.push_log("Installed scan stopped.".to_string());
+            self.set_status_and_log("Installed scan stopped.".to_string());
             return;
         }
         if let Some(started) = self.inst_step_started.take() {
@@ -103,6 +133,16 @@ impl PergoApp {
         self.installed_loaded = true;
         self.save_cache();
         self.uninstalled = cache::prune_uninstalled_for_installed(&self.installed);
+        // A package icon requested before Installed rows arrived may have been
+        // marked missing. Retry rows that now have a matching Installed item.
+        for pkg in &self.packages {
+            let key = icons::package_key(pkg);
+            if !self.icons.contains_key(&key)
+                && resolve_installed_target(pkg, &self.installed, &self.installed_raw).is_some()
+            {
+                self.icons_requested.remove(&key);
+            }
+        }
         self.load_missing_icons();
     }
 
@@ -118,7 +158,7 @@ impl PergoApp {
         };
         self.view_sort = None;
         self.status = "Scanning for leftover items...".to_string();
-        self.push_log(format!("Scanning leftovers for: {}", names.join(", ")));
+        self.push_log_run(format!("Scanning leftovers for: {}", names.join(", ")));
         self.refresh_installed();
     }
 
@@ -134,8 +174,47 @@ impl PergoApp {
         } else {
             format!("{} leftover items found.", util::format_count(count))
         };
-        self.status.clone_from(&summary);
-        self.push_log(summary);
+        self.set_status_and_log(summary);
+    }
+
+    /// Website URL for an Updates row: release metadata first, then a
+    /// matching Installed row when it has one.
+    pub(in crate::gui) fn package_website(&self, pkg: &Package) -> Option<String> {
+        let from_info = self
+            .package_info
+            .get(&crate::sources::release::info_key(&pkg.source, &pkg.id))
+            .and_then(|info| info.homepage.as_deref())
+            .map(str::trim)
+            .filter(|url| !url.is_empty());
+        if let Some(url) = from_info {
+            return Some(url.to_string());
+        }
+        self.installed
+            .iter()
+            .find(|item| item.source == pkg.source && item.id == pkg.id)
+            .map(|item| item.website.trim())
+            .filter(|url| !url.is_empty())
+            .map(str::to_string)
+    }
+
+    /// Open the install folder of one Updates package row. Tries manager
+    /// folder conventions first, then the best matching Installed row from any
+    /// source (winget update rows for MSI/EXE apps live under `programs`).
+    pub(in crate::gui) fn open_package_location(&mut self, pkg: &Package) {
+        if let Some(dir) = icons::package_location(&pkg.source, &pkg.id) {
+            match util::open_folder(&dir) {
+                Ok(()) => self.push_log(format!("Opened the folder for {}.", pkg.name)),
+                Err(e) => self.log_error(e),
+            }
+            return;
+        }
+        if let Some(item) =
+            resolve_installed_target(pkg, &self.installed, &self.installed_raw).cloned()
+        {
+            self.open_installed_location(&item);
+            return;
+        }
+        self.log_error(format!("No install folder found for {}.", pkg.name));
     }
 
     /// Ask the GUI to load app icons that are not in the icon map yet. Keys
@@ -153,6 +232,17 @@ impl PergoApp {
             }
             self.icons_requested.insert(key);
             items.push(item.clone());
+        }
+        let mut packages = Vec::new();
+        for pkg in &self.packages {
+            let key = icons::package_key(pkg);
+            if self.icons.contains_key(&key) || self.icons_requested.contains(&key) {
+                continue;
+            }
+            self.icons_requested.insert(key);
+            let installed =
+                resolve_installed_target(pkg, &self.installed, &self.installed_raw).cloned();
+            packages.push((pkg.clone(), installed));
         }
         for record in &self.uninstalled {
             let key = icons::item_key(&record.item);
@@ -182,8 +272,8 @@ impl PergoApp {
                 requests.push(request);
             }
         }
-        if !requests.is_empty() || !items.is_empty() {
-            workers::spawn_icons(self.tx.clone(), requests, items);
+        if !requests.is_empty() || !items.is_empty() || !packages.is_empty() {
+            workers::spawn_icons(self.tx.clone(), requests, items, packages);
         }
     }
 
@@ -245,5 +335,83 @@ impl PergoApp {
     /// Save the installed list for the next start.
     pub(in crate::gui) fn save_cache(&self) {
         cache::save(&self.installed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_installed_target;
+    use crate::base::model::{InstalledItem, Package};
+
+    fn pkg(source: &str, id: &str, name: &str) -> Package {
+        Package {
+            name: name.to_string(),
+            id: id.to_string(),
+            current: String::new(),
+            available: String::new(),
+            source: source.to_string(),
+            selected: false,
+        }
+    }
+
+    fn item(source: &str, id: &str, name: &str, location: &str) -> InstalledItem {
+        InstalledItem {
+            source: source.to_string(),
+            id: id.to_string(),
+            name: name.to_string(),
+            install_location: location.to_string(),
+            ..InstalledItem::default()
+        }
+    }
+
+    #[test]
+    fn location_target_matches_across_sources_and_prefers_folder() {
+        let p = pkg("winget", "ArtCraft.PhotoCraft", "PhotoCraft");
+        let empty = item("programs", r"HKLM\Uninstall\PhotoCraft", "PhotoCraft", "");
+        let located = item(
+            "programs",
+            r"HKLM\Uninstall\PhotoCraftOther",
+            "PhotoCraft",
+            r"C:\Program Files\ArtCraft\PhotoCraft",
+        );
+        let installed = [empty];
+        let raw = [located];
+        let Some(found) = resolve_installed_target(&p, &installed, &raw) else {
+            panic!("cross-source name match");
+        };
+        assert_eq!(
+            found.install_location,
+            r"C:\Program Files\ArtCraft\PhotoCraft"
+        );
+    }
+
+    #[test]
+    fn location_target_prefers_same_source_and_id() {
+        let p = pkg("winget", "Example.App", "Example App");
+        let other = item(
+            "programs",
+            r"HKLM\Uninstall\Example",
+            "Example App",
+            r"C:\Program Files\Example",
+        );
+        let same_source = item("winget", "Example.App", "Other Name", r"C:\Winget");
+        let installed = [other];
+        let raw = [same_source];
+        let Some(found) = resolve_installed_target(&p, &installed, &raw) else {
+            panic!("same source row");
+        };
+        assert_eq!(found.install_location, r"C:\Winget");
+    }
+
+    #[test]
+    fn location_target_returns_none_without_match() {
+        let p = pkg("winget", "Missing.App", "Missing App");
+        let other = item(
+            "programs",
+            r"HKLM\Uninstall\Other",
+            "Other App",
+            r"C:\Other",
+        );
+        assert!(resolve_installed_target(&p, &[other], &[]).is_none());
     }
 }

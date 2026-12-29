@@ -3,8 +3,9 @@
 //!
 //! `scan_registry` reads the 64-bit and `WOW6432Node` ARP roots for HKLM and
 //! HKCU. `resolve_install_location` fills a missing install folder from an
-//! existing `DisplayIcon`, uninstaller, or `App Paths` target and rejects
-//! system and installer folders.
+//! existing `DisplayIcon`, uninstaller, `App Paths` target, or PowerShell 7
+//! registry entry and rejects system and installer folders. Opening a folder
+//! without a recorded location also checks executables on `PATH`.
 
 use crate::base::model::InstalledProgram;
 use crate::base::util;
@@ -53,9 +54,14 @@ pub fn scan_registry() -> Vec<InstalledProgram> {
                 .unwrap_or_default()
                 .trim()
                 .to_string();
+            let version = registry::get_string(&child, "DisplayVersion")
+                .unwrap_or_default()
+                .trim()
+                .to_string();
             let install_location = resolve_install_location(
                 &name,
                 &raw_location,
+                &version,
                 &display_icon,
                 &uninstall_string,
                 &quiet_uninstall_string,
@@ -72,10 +78,7 @@ pub fn scan_registry() -> Vec<InstalledProgram> {
                     .unwrap_or_default()
                     .trim()
                     .to_string(),
-                version: registry::get_string(&child, "DisplayVersion")
-                    .unwrap_or_default()
-                    .trim()
-                    .to_string(),
+                version,
                 install_date: registry::get_string(&child, "InstallDate")
                     .map_or_default(|date| util::date_label(&date)),
                 size_kb: registry::get_dword(&child, "EstimatedSize").map_or(0, u64::from),
@@ -118,13 +121,15 @@ pub fn scan_registry() -> Vec<InstalledProgram> {
 /// Best install folder for a program.
 ///
 /// Order: ARP `InstallLocation`, an existing executable from `DisplayIcon`
-/// (with `,N` icon indexes removed), the existing uninstaller folder, then a
-/// matching `App Paths` entry. `safe_install_dir` keeps relative paths, UNC
-/// paths, system folders, installer folders, temp folders, Common Files, and
-/// `WindowsApps` out of the result.
+/// (with `,N` icon indexes removed), the existing uninstaller folder, a
+/// matching `App Paths` entry, then PowerShell 7's `InstalledVersions` folder.
+/// `safe_install_dir` keeps relative paths, UNC paths, system folders,
+/// installer folders, temp folders, Common Files, and `WindowsApps` out of
+/// the result.
 fn resolve_install_location(
     name: &str,
     raw_location: &str,
+    version: &str,
     display_icon: &str,
     uninstall: &str,
     quiet_uninstall: &str,
@@ -133,15 +138,42 @@ fn resolve_install_location(
     if !raw.is_empty() {
         return raw;
     }
+    fallback_install_location(name, version, display_icon, uninstall, quiet_uninstall)
+        .map_or_default(|dir| dir.to_string_lossy().into_owned())
+}
+
+fn fallback_install_location(
+    name: &str,
+    version: &str,
+    display_icon: &str,
+    uninstall: &str,
+    quiet_uninstall: &str,
+) -> Option<PathBuf> {
     if let Some(dir) = location_from_display_icon(display_icon) {
-        return dir.to_string_lossy().into_owned();
+        return Some(dir);
     }
     for command in [uninstall, quiet_uninstall] {
         if let Some(dir) = location_from_command(command) {
-            return dir.to_string_lossy().into_owned();
+            return Some(dir);
         }
     }
-    location_from_app_paths(name).map_or_default(|dir| dir.to_string_lossy().into_owned())
+    if let Some(dir) = location_from_app_paths(name) {
+        return Some(dir);
+    }
+    location_from_powershell_core(name, version)
+}
+
+/// Fallback install folder for a program whose uninstall entry has no folder.
+/// Checks the registry hints and matching executables on `PATH`.
+pub fn fallback_program_location(program: &InstalledProgram) -> Option<PathBuf> {
+    fallback_install_location(
+        &program.name,
+        &program.version,
+        &program.display_icon,
+        &program.uninstall_string,
+        &program.quiet_uninstall_string,
+    )
+    .or_else(|| location_from_path(&program.name))
 }
 
 fn safe_install_dir(path: &Path) -> bool {
@@ -230,6 +262,87 @@ fn compact_key(text: &str) -> String {
         .filter(char::is_ascii_alphanumeric)
         .flat_map(char::to_lowercase)
         .collect()
+}
+
+fn location_from_powershell_core(name: &str, version: &str) -> Option<PathBuf> {
+    if !name.trim().to_ascii_lowercase().starts_with("powershell ") {
+        return None;
+    }
+    let wanted = trim_version_zeros(version);
+    if wanted.is_empty() {
+        return None;
+    }
+    let base = "SOFTWARE\\Microsoft\\PowerShellCore\\InstalledVersions";
+    let key = registry::open(Root::Hklm, base, View::Bit64)?;
+    for sub in registry::subkeys(&key) {
+        let Some(entry) = registry::open(Root::Hklm, &format!("{base}\\{sub}"), View::Bit64) else {
+            continue;
+        };
+        let semantic = registry::get_string(&entry, "SemanticVersion").unwrap_or_default();
+        if !trim_version_zeros(&semantic).eq_ignore_ascii_case(wanted) {
+            continue;
+        }
+        let raw = registry::get_string(&entry, "InstallLocation")
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| registry::get_string(&entry, "InstallDir"))
+            .unwrap_or_default();
+        let text = util::expand_env(raw.trim().trim_matches('"'));
+        if text.is_empty() {
+            continue;
+        }
+        if let Some(dir) = folder_of_existing_file(Path::new(&text)) {
+            return Some(dir);
+        }
+    }
+    None
+}
+
+fn trim_version_zeros(version: &str) -> &str {
+    let mut trimmed = version.trim();
+    while let Some(rest) = trimmed.strip_suffix(".0") {
+        trimmed = rest;
+    }
+    trimmed
+}
+
+fn location_from_path(name: &str) -> Option<PathBuf> {
+    let dirs: Vec<PathBuf> =
+        std::env::var_os("PATH").map_or_default(|value| std::env::split_paths(&value).collect());
+    location_from_path_dirs(name, &dirs)
+}
+
+fn location_from_path_dirs(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    let wanted = compact_key(name);
+    if wanted.len() < 4 {
+        return None;
+    }
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file()
+                || !path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+            {
+                continue;
+            }
+            let stem = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("");
+            if compact_key(stem) != wanted {
+                continue;
+            }
+            if let Some(dir) = folder_of_existing_file(&path) {
+                return Some(dir);
+            }
+        }
+    }
+    None
 }
 
 fn location_from_app_paths(name: &str) -> Option<PathBuf> {
@@ -355,19 +468,22 @@ pub fn uninstall_program(
     }
 }
 
-/// Open the install folder of a program in Explorer.
+/// Open the install folder of a program in Explorer. If the recorded folder
+/// is gone from its drive, check the same path on the other mounted drives
+/// before reporting an error.
 pub fn open_install_location(program: &InstalledProgram) -> Result<(), String> {
-    let loc = util::expand_env(program.install_location.trim().trim_matches('"'));
+    let mut loc = util::expand_env(program.install_location.trim().trim_matches('"'));
+    if loc.is_empty() {
+        loc = fallback_program_location(program)
+            .map_or_default(|dir| dir.to_string_lossy().into_owned());
+    }
     if loc.is_empty() {
         return Err("No install location is set for this program.".to_string());
     }
-    util::open_folder(Path::new(&loc)).map_err(|e| {
-        if loc.is_empty() {
-            e
-        } else {
-            format!("{e} ({loc})")
-        }
-    })
+    let path = Path::new(&loc);
+    let target = util::find_across_drives(path, &util::drive_letters(), Path::is_dir)
+        .unwrap_or_else(|| path.to_path_buf());
+    util::open_folder(&target).map_err(|e| format!("{e} ({loc})"))
 }
 
 #[cfg(test)]
@@ -427,11 +543,11 @@ mod tests {
         let command = format!("\"{}\" /S", uninst.display());
         assert_eq!(location_from_command(&command), Some(dir.clone()));
         assert_eq!(
-            resolve_install_location("Example", "", "", &command, ""),
+            resolve_install_location("Example", "", "", "", &command, ""),
             dir.to_string_lossy()
         );
         assert_eq!(
-            resolve_install_location("Example", "D:\\Custom\\Dir", "", &command, ""),
+            resolve_install_location("Example", "D:\\Custom\\Dir", "", "", &command, ""),
             "D:\\Custom\\Dir"
         );
         assert!(location_from_command("MsiExec.exe /X{1234}").is_none());
@@ -474,6 +590,30 @@ mod tests {
         let mut p = sample("App", "", false, "SOFTWARE\\Uninstall\\App");
         p.quiet_uninstall_string = "\"C:\\App\\uninst.exe\" /S".to_string();
         assert_eq!(effective_command(&p), "\"C:\\App\\uninst.exe\" /S");
+    }
+
+    #[test]
+    fn resolves_location_from_path_executable() {
+        let dir = temp_install_dir("path");
+        let app = dir.join("oh-my-posh.exe");
+        assert!(std::fs::write(&app, b"").is_ok(), "write app");
+        assert_eq!(
+            location_from_path_dirs(
+                "Oh My Posh",
+                &[PathBuf::from(r"C:\pergo-missing-path"), dir.clone()]
+            ),
+            Some(dir.clone())
+        );
+        assert!(location_from_path_dirs("Unrelated Tool", std::slice::from_ref(&dir)).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trims_trailing_zero_versions() {
+        assert_eq!(trim_version_zeros("7.6.11.0"), "7.6.11");
+        assert_eq!(trim_version_zeros("7.7.1"), "7.7.1");
+        assert_eq!(trim_version_zeros(" 7.6.0.0 "), "7.6");
+        assert_eq!(trim_version_zeros(""), "");
     }
 
     #[test]

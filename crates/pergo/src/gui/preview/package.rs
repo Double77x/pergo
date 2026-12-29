@@ -1,10 +1,11 @@
 //! Updates package preview pane.
 
 use super::super::PergoApp;
-use super::{InfoRow, non_empty, raw_info_row, source_tile, text_block};
+use super::{InfoRow, icon_tile, non_empty, raw_info_row, text_block};
 use crate::base::model::Package;
 use crate::sources::release::info_key;
 use crate::tui::app::Mode;
+use crate::ui::icons;
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{icon_button, source_color, source_icon, toolbar_group, truncated_text};
 use gpui_kit::component::IconName;
@@ -104,11 +105,12 @@ impl PergoApp {
                     .text_size(theme::FS_12)
                     .text_color(theme::text_subtle()),
             );
+        let icon = self.icons.get(&icons::package_key(pkg));
         let header = div()
             .flex()
             .items_start()
             .gap(theme::GAP_MD)
-            .child(source_tile(&pkg.source))
+            .child(icon_tile(icon, &pkg.source))
             .child(
                 div()
                     .flex_1()
