@@ -106,22 +106,44 @@ impl PackageManager for Winget {
         Ok(false)
     }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        let mut cmd = command("winget");
-        cmd.args([
-            "upgrade",
-            "--id",
-            &pkg.id,
-            "--silent",
-            "--accept-package-agreements",
-            "--accept-source-agreements",
-            "--disable-interactivity",
-        ]);
-        let status = run_streaming(&mut cmd, out)?;
+        let mut missing = false;
+        let mut held = Vec::new();
+        let status = {
+            let mut log = |line: String| {
+                if is_no_installed_package(&line) {
+                    missing = true;
+                    held.push(line);
+                } else {
+                    out(line);
+                }
+            };
+            let mut cmd = upgrade_command(pkg, false);
+            run_streaming(&mut cmd, &mut log)?
+        };
         if status.success() {
-            Ok(())
-        } else {
-            Err(format!("exit code {:?}", status.code()))
+            return Ok(());
         }
+        let name = pkg.name.trim();
+        let can_retry = !name.is_empty() && !name.eq_ignore_ascii_case(pkg.id.trim());
+        if (missing || status.code() == Some(NO_INSTALLED_PACKAGE)) && can_retry {
+            // winget may fail to match an MSI/ARP package installed outside
+            // winget when filtered by id. Retry with the exact listed name.
+            let mut cmd = upgrade_command(pkg, true);
+            match run_streaming(&mut cmd, out) {
+                Ok(status) if status.success() => return Ok(()),
+                Ok(status) => return Err(format!("exit code {:?}", status.code())),
+                Err(e) => {
+                    for line in held {
+                        out(line);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        for line in held {
+            out(line);
+        }
+        Err(format!("exit code {:?}", status.code()))
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         let mut cmd = command("winget");
@@ -162,6 +184,33 @@ impl PackageManager for Winget {
             Err(format!("exit code {:?}", status.code()))
         }
     }
+}
+
+/// Winget exit code when no installed package matches the input criteria.
+const NO_INSTALLED_PACKAGE: i32 = -1_978_335_212;
+
+/// True when a winget output line says no installed package matched.
+fn is_no_installed_package(line: &str) -> bool {
+    line.to_ascii_lowercase()
+        .contains("no installed package found matching input criteria")
+}
+
+/// Build the winget upgrade command, filtered by id or by exact listed name.
+fn upgrade_command(pkg: &Package, by_name: bool) -> std::process::Command {
+    let mut cmd = command("winget");
+    cmd.args(["upgrade"]);
+    if by_name {
+        cmd.args(["--name", pkg.name.trim(), "--exact"]);
+    } else {
+        cmd.args(["--id", pkg.id.trim()]);
+    }
+    cmd.args([
+        "--silent",
+        "--accept-package-agreements",
+        "--accept-source-agreements",
+        "--disable-interactivity",
+    ]);
+    cmd
 }
 
 fn find_substr(hay: &[char], needle: &str) -> Option<usize> {
@@ -463,8 +512,46 @@ fn parse_rows(text: &str, default_source: Option<&str>, managed_only: bool) -> V
 
 #[cfg(test)]
 mod tests {
-    use super::{WingetInstalled, is_winget_owned, local_identifier_ref, parse_details};
+    use super::{
+        WingetInstalled, is_no_installed_package, is_winget_owned, local_identifier_ref,
+        parse_details, upgrade_command,
+    };
+    use crate::base::model::Package;
     use crate::system::registry::{Root, View};
+
+    fn args(cmd: &std::process::Command) -> Vec<String> {
+        cmd.get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn retry_upgrade_by_exact_name_when_id_fails() {
+        let pkg = Package {
+            name: "PowerShell 7.6.11.0-x64".to_string(),
+            id: "Microsoft.PowerShell".to_string(),
+            current: "7.6.11.0".to_string(),
+            available: "7.7.1.0".to_string(),
+            source: "winget".to_string(),
+            selected: false,
+        };
+        let by_id = args(&upgrade_command(&pkg, false));
+        assert!(
+            by_id
+                .windows(2)
+                .any(|w| w == ["--id", "Microsoft.PowerShell"])
+        );
+        let by_name = args(&upgrade_command(&pkg, true));
+        assert!(
+            by_name
+                .windows(3)
+                .any(|w| w == ["--name", "PowerShell 7.6.11.0-x64", "--exact"])
+        );
+        assert!(is_no_installed_package(
+            "No installed package found matching input criteria."
+        ));
+        assert!(!is_no_installed_package("No applicable update found."));
+    }
 
     const DETAILS: &str = "(1/4) Example Tool [Example.Tool]\r\n\
 Version: 2.0\r\n\
