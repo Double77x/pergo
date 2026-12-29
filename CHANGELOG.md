@@ -4,6 +4,8 @@ All notable changes to Pergo are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-29
+
 ### Added
 
 - Windows tools now has a search box that filters tools by name, detail, or command. It also adds DISM Check Health, DISM Scan Health, DISM Restore Health, and DISM Component Cleanup.
