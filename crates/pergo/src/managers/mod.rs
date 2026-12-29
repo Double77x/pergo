@@ -194,7 +194,9 @@ fn forward<R: Read>(reader: R, tx: &mpsc::Sender<String>) {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
-        let text = String::from_utf8_lossy(&buf);
+        // Some Windows tools write UTF-16LE text. Drop NUL bytes so the
+        // ASCII text stays readable in the log.
+        let text = String::from_utf8_lossy(&buf).replace('\0', "");
         for part in text.split('\r') {
             let line = strip_ansi(part);
             let line = line.trim_end();
