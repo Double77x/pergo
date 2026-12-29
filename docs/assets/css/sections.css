@@ -1,0 +1,192 @@
+/* Command line, install, FAQ accordion, limits, and build notes. */
+
+/* Command line */
+.cmd-list { margin-top: 0; overflow: hidden; border-radius: 12px; border-color: var(--card-border); box-shadow: var(--site-shadow); background: var(--surface); }
+.cmd-head, .cmd-row { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr) 28px; gap: 12px; align-items: center; }
+.cmd-rows { list-style: none; margin: 0; padding: 0; }
+.cmd-head {
+  padding: 11px 24px; background: var(--surface-2);
+  border-bottom: 1px solid var(--site-line); font-size: 12px; font-weight: var(--weight-medium); color: var(--subtle);
+}
+.cmd-head-label { display: inline-flex; align-items: center; gap: 6px; }
+.cmd-head-label .icon { width: 13px; height: 13px; color: var(--muted); }
+.cmd-row { padding: 12px 24px; transition: background-color .14s ease; }
+.cmd-rows .cmd-row + .cmd-row { border-top: 1px solid var(--site-line); }
+.cmd-row:hover { background: var(--surface-2); }
+.cmd-code {
+  font-family: var(--mono); font-size: 12.5px; line-height: 1.6; color: var(--ink);
+  white-space: nowrap; overflow-x: auto; scrollbar-width: thin; padding: 2px 0;
+}
+.cmd-name { color: var(--ink-strong); font-weight: var(--weight-medium); }
+.cmd-flag {
+  display: inline-block; padding: 1px 5px; border: 1px solid var(--site-line); border-radius: 5px;
+  background: var(--chip-bg); color: var(--muted); line-height: 1.4; white-space: nowrap;
+}
+.cmd-desc { color: var(--muted); font-size: 14px; line-height: 1.5; }
+.cmd-row .copy { justify-self: end; }
+
+/* Install */
+.install-grid {
+  margin-top: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px; align-items: stretch;
+}
+.install-grid > *, .build-stack, .code-block, .release-card, .cmd-list, .faq-list { min-width: 0; }
+.card-pad { padding: 24px; }
+.install-main, .verify-card { border-radius: 12px; border-color: var(--card-border); background: var(--card-grad); box-shadow: var(--site-shadow); }
+.install-main { display: flex; flex-direction: column; }
+.steps { margin: 24px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 18px; }
+.step { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 12px; }
+.step:not(:last-child)::before {
+  content: ""; position: absolute; left: 11.5px; top: 24px; bottom: -18px;
+  border-left: 1px solid var(--site-line);
+}
+.step-num {
+  position: relative; z-index: 1; width: 24px; height: 24px; display: grid; place-items: center;
+  border: 1px solid var(--site-line); border-radius: 6px; background: var(--chip-bg); color: var(--ink);
+  font-size: 11.5px; font-weight: var(--weight-semibold); line-height: 1; font-variant-numeric: tabular-nums;
+}
+.step h4 { margin: 1px 0 0; color: var(--ink-strong); font-size: 14.5px; line-height: 1.45; font-weight: var(--weight-medium); letter-spacing: -.01em; }
+.step p { margin: 5px 0 0; color: var(--muted); font-size: 14px; line-height: 1.65; }
+.notice {
+  display: flex; gap: 10px; margin-top: 22px; padding: 12px 14px;
+  border: 1px solid var(--site-line); border-radius: 8px; background: var(--surface-2);
+}
+.notice .icon { width: 16px; height: 16px; margin-top: 2px; color: var(--muted); }
+.notice p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.notice strong { color: var(--ink); font-weight: var(--weight-medium); }
+.install-actions { margin-top: auto; padding-top: 22px; display: flex; align-items: center; flex-wrap: wrap; gap: 14px 18px; }
+.text-link {
+  display: inline-flex; align-items: center; gap: 4px; color: var(--muted);
+  font-size: 13px; font-weight: var(--weight-medium); text-decoration: none;
+  transition: color .15s ease;
+}
+.text-link:hover { color: var(--ink-strong); }
+.verify-copy { display: flex; flex-direction: column; gap: 14px; margin-top: 20px; }
+.body-sm { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.65; }
+.fine { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.65; }
+
+/* FAQ accordion: CSS grid-row transition on open and close */
+.faq-list { margin-top: 0; overflow: hidden; border-radius: 12px; border-color: var(--card-border); box-shadow: var(--site-shadow); background: var(--surface); }
+.faq-item + .faq-item { border-top: 1px solid var(--site-line); }
+.faq-q { margin: 0; }
+.faq-trigger {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 18px 24px; border: 0; background: transparent; text-align: left; cursor: pointer;
+  color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.45;
+  font-weight: var(--weight-medium); letter-spacing: -.005em;
+  transition: background-color .2s ease, color .2s ease;
+}
+.faq-trigger:hover { background: var(--surface-2); color: var(--ink-strong); }
+.faq-trigger:focus-visible { outline-offset: -3px; border-radius: 8px; }
+.faq-item.is-open .faq-trigger { color: var(--ink-strong); }
+.faq-icon-wrap {
+  width: 24px; height: 24px; flex: none; display: grid; place-items: center;
+  border: 0; border-radius: 6px; background: transparent; color: var(--muted);
+  transition: transform .32s cubic-bezier(.22, 1, .36, 1), background-color .2s ease, color .2s ease;
+}
+.faq-trigger:hover .faq-icon-wrap { color: var(--ink-strong); }
+.faq-icon { width: 14px; height: 14px; stroke-width: 1.8; }
+.faq-item.is-open .faq-icon-wrap { transform: rotate(45deg); background: var(--chip-bg); color: var(--ink-strong); }
+.faq-answer {
+  display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden;
+  transition: grid-template-rows .34s cubic-bezier(.22, 1, .36, 1), opacity .22s ease, visibility 0s linear .34s;
+}
+.faq-answer-inner { min-height: 0; overflow: hidden; }
+.faq-item.is-open .faq-answer {
+  grid-template-rows: 1fr; opacity: 1; visibility: visible;
+  transition: grid-template-rows .34s cubic-bezier(.22, 1, .36, 1), opacity .28s ease .04s, visibility 0s;
+}
+.faq-body { padding: 0 48px 20px 24px; color: var(--muted); font-size: 14px; line-height: 1.65; }
+.faq-body p { margin: 0; }
+.faq-body p + p { margin-top: 10px; }
+.faq-body ul { margin: 10px 0 0; padding-left: 18px; }
+.faq-body li + li { margin-top: 6px; }
+
+/* What Pergo won't do */
+.wont-grid { margin-top: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.wont-card {
+  padding: 24px; border-radius: 12px; min-width: 0;
+  display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 14px; align-items: start;
+}
+.wont-icon {
+  width: 28px; height: 28px; display: grid; place-items: center;
+  border-radius: 6px; background: var(--wont-bg); color: var(--wont-ink);
+}
+.wont-icon .icon { width: 14px; height: 14px; stroke-width: 1.8; }
+.wont-card h3 {
+  margin-top: 3px; color: var(--ink-strong); font-family: var(--font-display);
+  font-size: 15px; line-height: 1.4; font-weight: var(--weight-display); letter-spacing: -.015em;
+}
+.wont-card p { margin-top: 4px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+
+/* Build and release */
+.build-stack { display: flex; flex-direction: column; gap: 16px; }
+.build-code { border-radius: 12px; border-color: var(--card-border); box-shadow: var(--site-shadow); }
+.build-code .code-head { padding: 8px 8px 8px 14px; background: var(--code-head); }
+.build-code pre { font-size: 12px; line-height: 1.7; padding: 16px; }
+.code-foot { padding: 12px 16px 14px; border-top: 1px solid var(--site-line); background: var(--code-bg); }
+.doc-links { margin-top: 24px; display: flex; flex-wrap: wrap; gap: 6px; }
+.doc-link {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 11px;
+  border: 1px solid var(--site-line); border-radius: 999px; background: transparent;
+  color: var(--muted); font-size: 12.5px; font-weight: var(--weight-medium); text-decoration: none;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+.doc-link:hover { background: var(--chip-bg); border-color: var(--site-border-strong); color: var(--ink-strong); }
+.doc-link .icon { width: 12px; height: 12px; color: var(--subtle); }
+.release-card {
+  padding: 24px; border-radius: 12px;
+  border-color: var(--card-border); background: var(--card-grad); box-shadow: var(--site-shadow);
+}
+.card-intro { margin-top: 12px; color: var(--muted); font-size: 14px; line-height: 1.65; }
+.release-card ol {
+  margin: 18px 0 0; padding: 0; list-style: none; counter-reset: release-step;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.release-card li {
+  counter-increment: release-step; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 11px;
+  color: var(--muted); font-size: 14px; line-height: 1.65;
+}
+.release-card li > span { min-width: 0; }
+.release-card li::before {
+  content: counter(release-step); width: 24px; height: 24px; display: grid; place-items: center;
+  border: 1px solid var(--site-line); border-radius: 6px; background: var(--chip-bg); color: var(--ink);
+  font-size: 11.5px; font-weight: var(--weight-semibold); line-height: 1; font-variant-numeric: tabular-nums;
+}
+.release-note { margin-top: 16px; }
+
+/* Responsive sections */
+@media (max-width: 980px) {
+  .install-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .cmd-head { display: none; }
+  .cmd-row {
+    grid-template-columns: minmax(0, 1fr) 28px; gap: 4px 12px; align-items: start;
+    padding: 12px 16px;
+  }
+  .cmd-code { grid-column: 1; grid-row: 1; white-space: normal; overflow-wrap: anywhere; overflow-x: visible; }
+  .cmd-desc { grid-column: 1; grid-row: 2; }
+  .cmd-row .copy { grid-column: 2; grid-row: 1 / span 2; align-self: center; justify-self: end; }
+}
+@media (max-width: 640px) {
+  .wont-grid { grid-template-columns: minmax(0, 1fr); }
+  .release-card { padding: 20px; }
+  .faq-trigger { padding: 16px 20px; }
+  .faq-body { padding: 0 20px 18px; }
+}
+@media (max-width: 560px) {
+  .card-pad { padding: 20px; }
+  .install-actions { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .install-actions .btn { width: 100%; }
+  .wont-card { padding: 20px; }
+  .build-code pre { font-size: 11.5px; padding: 14px; }
+  .code-foot { padding: 12px 14px; }
+  .cmd-code { font-size: 12px; }
+  .faq-trigger { font-size: 14px; }
+}
+@media (max-width: 480px) {
+  .cmd-row { padding: 12px 14px; }
+  .faq-trigger { padding: 15px 16px; }
+  .faq-body { padding: 0 16px 18px; }
+}
