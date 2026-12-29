@@ -1,17 +1,11 @@
 use crate::base::model::{InstalledItem, Package};
-use crate::managers::{PackageManager, command, metadata, run_streaming};
+use crate::managers::{PackageManager, command, metadata, run_checked};
 
 pub struct Choco;
 
 impl PackageManager for Choco {
     fn name(&self) -> &'static str {
         "choco"
-    }
-    fn is_available(&self) -> bool {
-        command("choco")
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
     }
     fn list_upgrades(&self) -> Result<Vec<Package>, String> {
         let out = command("choco")
@@ -45,42 +39,22 @@ impl PackageManager for Choco {
     fn clear_cache(&self, out: &mut dyn FnMut(String)) -> Result<bool, String> {
         let mut cmd = command("choco");
         cmd.args(["cache", "remove", "-y"]);
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(true)
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out).map(|()| true)
     }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         let mut cmd = command("choco");
         cmd.args(["upgrade", &pkg.id, "-y"]);
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out)
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         let mut cmd = command("choco");
         cmd.args(["install", &pkg.id, "-y"]);
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         let mut cmd = command("choco");
         cmd.args(["uninstall", &pkg.id, "-y"]);
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out)
     }
 }
 

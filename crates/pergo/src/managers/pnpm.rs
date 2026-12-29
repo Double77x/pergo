@@ -1,5 +1,5 @@
 use crate::base::model::{InstalledItem, Package};
-use crate::managers::{PackageManager, command, json_slice, metadata, run_streaming};
+use crate::managers::{PackageManager, command, json_slice, metadata, run_checked};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -67,23 +67,12 @@ fn self_update(version: &str, out: &mut dyn FnMut(String)) -> Result<(), String>
     if !version.is_empty() {
         cmd.arg(version);
     }
-    let status = run_streaming(&mut cmd, out)?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("exit code {:?}", status.code()))
-    }
+    run_checked(&mut cmd, out)
 }
 
 impl PackageManager for Pnpm {
     fn name(&self) -> &'static str {
         "pnpm"
-    }
-    fn is_available(&self) -> bool {
-        command("pnpm")
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
     }
     fn list_upgrades(&self) -> Result<Vec<Package>, String> {
         let out = command("pnpm")
@@ -171,12 +160,7 @@ impl PackageManager for Pnpm {
     fn clear_cache(&self, out: &mut dyn FnMut(String)) -> Result<bool, String> {
         let mut cmd = command("pnpm");
         cmd.args(CLEAR_CACHE_ARGS);
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(true)
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out).map(|()| true)
     }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         if is_self(pkg) {
@@ -185,12 +169,7 @@ impl PackageManager for Pnpm {
         let spec = format!("{}@{}", pkg.id, pkg.available);
         let mut cmd = command("pnpm");
         cmd.args(["add", "-g", &spec]);
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out)
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         if is_self(pkg) {
@@ -203,12 +182,7 @@ impl PackageManager for Pnpm {
         };
         let mut cmd = command("pnpm");
         cmd.args(["add", "-g", &spec]);
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         if is_self(pkg) {
@@ -216,12 +190,7 @@ impl PackageManager for Pnpm {
         }
         let mut cmd = command("pnpm");
         cmd.args(["remove", "-g", &pkg.id]);
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out)
     }
 }
 

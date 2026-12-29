@@ -10,7 +10,15 @@ pub fn command(program: &str) -> Command {
 
 pub trait PackageManager: Send + Sync {
     fn name(&self) -> &'static str;
-    fn is_available(&self) -> bool;
+    /// True when the manager program runs and answers `--version`. Managers
+    /// whose program name differs from the manager name, or that need a
+    /// shell wrapper, override this.
+    fn is_available(&self) -> bool {
+        command(self.name())
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
     fn list_upgrades(&self) -> Result<Vec<Package>, String>;
     /// List the packages this manager has installed.
     fn list_installed(&self) -> Result<Vec<Package>, String>;
@@ -183,6 +191,18 @@ pub fn run_streaming(cmd: &mut Command, out: &mut dyn FnMut(String)) -> Result<E
         return Err("stopped".to_string());
     }
     waited.map_err(|e| e.to_string())
+}
+
+/// Run `cmd` streaming its output, mapping a non-zero exit to the shared
+/// `exit code {:?}` error text. Managers with custom failure handling (held
+/// retry lines, labelled steps) keep using `run_streaming` directly.
+pub fn run_checked(cmd: &mut Command, out: &mut dyn FnMut(String)) -> Result<(), String> {
+    let status = run_streaming(cmd, out)?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("exit code {:?}", status.code()))
+    }
 }
 
 fn forward<R: Read>(reader: R, tx: &mpsc::Sender<String>) {

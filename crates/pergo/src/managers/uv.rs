@@ -1,5 +1,5 @@
 use crate::base::model::{InstalledItem, Package};
-use crate::managers::{PackageManager, command, json_slice, metadata, run_streaming};
+use crate::managers::{PackageManager, command, json_slice, metadata, run_checked};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -57,12 +57,6 @@ fn self_update() -> Option<Package> {
 impl PackageManager for Uv {
     fn name(&self) -> &'static str {
         "uv"
-    }
-    fn is_available(&self) -> bool {
-        command("uv")
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
     }
     fn list_upgrades(&self) -> Result<Vec<Package>, String> {
         let out = command("uv")
@@ -134,12 +128,7 @@ impl PackageManager for Uv {
     fn clear_cache(&self, out: &mut dyn FnMut(String)) -> Result<bool, String> {
         let mut cmd = command("uv");
         cmd.args(["cache", "clean"]);
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(true)
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out).map(|()| true)
     }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         let mut cmd = command("uv");
@@ -149,12 +138,7 @@ impl PackageManager for Uv {
             let spec = format!("{}=={}", pkg.id, pkg.available);
             cmd.args(["pip", "install", "--upgrade", &spec]);
         }
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out)
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         let spec = if pkg.available.trim().is_empty() {
@@ -164,12 +148,7 @@ impl PackageManager for Uv {
         };
         let mut cmd = command("uv");
         cmd.args(["pip", "install", &spec]);
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         if pkg.id == SELF_ID {
@@ -177,12 +156,7 @@ impl PackageManager for Uv {
         }
         let mut cmd = command("uv");
         cmd.args(["pip", "uninstall", &pkg.id]);
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out)
     }
 }
 

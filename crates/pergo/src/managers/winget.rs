@@ -7,7 +7,7 @@
 //! and rows under `WinGet\Packages` stay as winget rows.
 
 use crate::base::model::{InstalledItem, Package, RegistryRef};
-use crate::managers::{PackageManager, command, metadata, run_streaming, strip_ansi};
+use crate::managers::{PackageManager, command, metadata, run_checked, run_streaming, strip_ansi};
 use crate::system::registry::{Root, View};
 use std::collections::HashSet;
 
@@ -32,12 +32,6 @@ pub struct Winget;
 impl PackageManager for Winget {
     fn name(&self) -> &'static str {
         "winget"
-    }
-    fn is_available(&self) -> bool {
-        command("winget")
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
     }
     fn list_upgrades(&self) -> Result<Vec<Package>, String> {
         let out = command("winget")
@@ -155,12 +149,7 @@ impl PackageManager for Winget {
         if !pkg.available.trim().is_empty() {
             cmd.args(["--version", pkg.available.trim()]);
         }
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         let mut first = UpgradeAttempt::default();

@@ -1,5 +1,5 @@
 use crate::base::model::{InstalledItem, Package};
-use crate::managers::{PackageManager, command, metadata, run_streaming, strip_ansi};
+use crate::managers::{PackageManager, command, metadata, run_checked, strip_ansi};
 
 pub struct Scoop;
 
@@ -47,42 +47,22 @@ impl PackageManager for Scoop {
     fn clear_cache(&self, out: &mut dyn FnMut(String)) -> Result<bool, String> {
         let mut cmd = command("cmd");
         cmd.args(["/c", "scoop", "cache", "rm", "*"]);
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(true)
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out).map(|()| true)
     }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         let mut cmd = command("cmd");
         cmd.args(["/c", "scoop", "update", &pkg.id]);
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out)
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         let mut cmd = command("cmd");
         cmd.args(["/c", "scoop", "install", &pkg.id]);
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         let mut cmd = command("cmd");
         cmd.args(["/c", "scoop", "uninstall", &pkg.id]);
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out)
     }
 }
 

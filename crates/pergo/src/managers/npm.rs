@@ -1,5 +1,5 @@
 use crate::base::model::{InstalledItem, Package};
-use crate::managers::{PackageManager, command, json_slice, metadata, run_streaming};
+use crate::managers::{PackageManager, command, json_slice, metadata, run_checked};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -19,12 +19,6 @@ pub struct Npm;
 impl PackageManager for Npm {
     fn name(&self) -> &'static str {
         "npm"
-    }
-    fn is_available(&self) -> bool {
-        command("npm")
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
     }
     fn list_upgrades(&self) -> Result<Vec<Package>, String> {
         let out = command("npm")
@@ -87,23 +81,13 @@ impl PackageManager for Npm {
     fn clear_cache(&self, out: &mut dyn FnMut(String)) -> Result<bool, String> {
         let mut cmd = command("npm");
         cmd.args(["cache", "clean", "--force"]);
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(true)
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out).map(|()| true)
     }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         let spec = format!("{}@{}", pkg.id, pkg.available);
         let mut cmd = command("npm");
         cmd.args(["install", "-g", &spec]);
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out)
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         let spec = if pkg.available.trim().is_empty() {
@@ -113,21 +97,11 @@ impl PackageManager for Npm {
         };
         let mut cmd = command("npm");
         cmd.args(["install", "-g", &spec]);
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         let mut cmd = command("npm");
         cmd.args(["uninstall", "-g", &pkg.id]);
-        let status = run_streaming(&mut cmd, out)?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("exit code {:?}", status.code()))
-        }
+        run_checked(&mut cmd, out)
     }
 }
