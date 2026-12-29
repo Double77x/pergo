@@ -323,7 +323,18 @@ impl PergoApp {
                 AppMsg::ToolDone { name, ok, error } => {
                     if !self.stop_requested {
                         if ok {
+                            self.set_status_and_log(format!("{name} finished."));
+                        } else {
+                            let detail = error.unwrap_or_else(|| "the command failed".to_string());
+                            self.log_error(format!("{name}: {detail}"));
+                            self.status = format!("{name} failed.");
+                        }
+                    }
+                }
                 AppMsg::ShellOpened { label, error } => match error {
+                    None => self.push_log(format!("Opened {label}.")),
+                    Some(error) => self.log_error(format!("{label}: {error}")),
+                },
                 AppMsg::ProgramIcons(batch) => {
                     for (key, bytes) in batch {
                         let format = if icons::is_svg(&bytes) {
@@ -481,7 +492,11 @@ impl PergoApp {
                         JobKind::Unrecoverable => "Unrecoverable delete",
                         JobKind::Tool => "Windows tool",
                     };
-                    if stopped {
+                    if self.job == JobKind::Tool {
+                        if stopped {
+                            self.set_status_and_log("Windows tool stopped.".to_string());
+                        }
+                    } else if stopped {
                         self.set_status_and_log(format!("{verb} stopped."));
                     } else {
                         let summary = format!(
