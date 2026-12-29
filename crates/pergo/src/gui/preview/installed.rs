@@ -59,21 +59,6 @@ impl PergoApp {
             }))
             .into_any_element(),
         );
-        if item.source == "programs" && item.registry_ref.is_some() {
-            let target = item.clone();
-            icon_actions.push(
-                icon_button(
-                    "preview-remove-entry",
-                    IconName::Delete,
-                    "Remove entry",
-                    true,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.open_remove_entry_confirm(target.clone(), cx);
-                }))
-                .into_any_element(),
-            );
-        }
         let copy_id = item.id.clone();
         icon_actions.push(
             icon_button("preview-copy-id", IconName::Copy, "Copy ID", true)

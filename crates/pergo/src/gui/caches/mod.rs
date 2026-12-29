@@ -11,6 +11,8 @@ use crate::managers;
 use crate::tui::app::Mode;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
+pub(in crate::gui) use rows::CacheRowKey;
+use std::path::Path;
 
 /// Busy label while the junk scan runs.
 pub(super) const JUNK_SCAN_LABEL: &str = "Scanning junk files";
@@ -24,7 +26,7 @@ impl PergoApp {
         self.busy = Some(JUNK_SCAN_LABEL.to_string());
         self.busy_started = Some(std::time::Instant::now());
         self.status = format!("{JUNK_SCAN_LABEL}...");
-        self.push_log(format!("{JUNK_SCAN_LABEL}..."));
+        self.push_log_run(JUNK_SCAN_LABEL.to_string());
         workers::spawn_junk_scan(self.tx.clone());
     }
 
@@ -44,6 +46,32 @@ impl PergoApp {
     pub(super) fn request_clear_caches(&mut self, cx: &mut Context<Self>) {
         let names = self.selected_cache_names();
         let groups = self.selected_junk();
+        self.request_clear_targets(names, groups, cx);
+    }
+
+    /// Ask to clear one cache or junk row, from its context menu or preview.
+    pub(super) fn request_clear_cache_row(&mut self, key: &CacheRowKey, cx: &mut Context<Self>) {
+        match key {
+            CacheRowKey::Manager(name) => {
+                self.request_clear_targets(vec![name.clone()], Vec::new(), cx);
+            }
+            CacheRowKey::Junk(i) => {
+                let Some(mut group) = self.junk.get(*i).cloned() else {
+                    return;
+                };
+                group.selected = true;
+                self.request_clear_targets(Vec::new(), vec![group], cx);
+            }
+        }
+    }
+
+    /// Confirm and queue a cache or junk clear for explicit targets.
+    fn request_clear_targets(
+        &mut self,
+        names: Vec<String>,
+        groups: Vec<JunkGroup>,
+        cx: &mut Context<Self>,
+    ) {
         if names.is_empty() && groups.is_empty() {
             self.push_log("Select caches or junk files first.".to_string());
             cx.notify();
@@ -54,10 +82,10 @@ impl PergoApp {
             return;
         }
         if self.config.confirm_before_uninstall {
-            self.modal = Some(Modal::ClearCaches);
+            self.modal = Some(Modal::ClearCaches { names, groups });
             cx.notify();
         } else {
-            self.do_clear_caches(cx);
+            self.queue_clear_caches(names, groups, cx);
         }
     }
 
@@ -69,6 +97,8 @@ impl PergoApp {
     ) {
         let label = if names.len() == 1 && groups.is_empty() {
             format!("Clear {} cache", names[0])
+        } else if names.is_empty() && groups.len() == 1 {
+            format!("Clear {}", groups[0].name)
         } else {
             format!(
                 "Clear {} items",
@@ -84,15 +114,31 @@ impl PergoApp {
         );
     }
 
-    /// Run cache clearing and junk cleaning in one job (queued when busy).
-    pub(super) fn do_clear_caches(&mut self, cx: &mut Context<Self>) {
-        let names = self.selected_cache_names();
-        let groups = self.selected_junk();
+    /// Run a confirmed cache and junk clear (queued when busy).
+    pub(super) fn do_clear_targets(
+        &mut self,
+        names: Vec<String>,
+        groups: Vec<JunkGroup>,
+        cx: &mut Context<Self>,
+    ) {
+        self.modal = None;
         if names.is_empty() && groups.is_empty() {
             return;
         }
-        self.modal = None;
         self.queue_clear_caches(names, groups, cx);
+    }
+
+    /// Open the first folder or file behind one junk group in Explorer.
+    pub(super) fn open_cache_location(&mut self, path: &Path) {
+        let result = if path.is_dir() {
+            util::open_folder(path)
+        } else {
+            util::reveal_file(path)
+        };
+        match result {
+            Ok(()) => self.push_log(format!("Opened {}.", path.display())),
+            Err(e) => self.log_error(e),
+        }
     }
 
     pub(super) fn start_clear_caches(
@@ -105,7 +151,6 @@ impl PergoApp {
         self.prepare_job();
         self.mode = Mode::Updating;
         self.job = JobKind::Cache;
-        self.log.clear();
         self.log_expanded = true;
         let total = names.len() + usize::from(!groups.is_empty());
         self.progress = (0, total);
@@ -118,17 +163,8 @@ impl PergoApp {
             let files: usize = groups.iter().map(|g| g.files).sum();
             detail.push(format!("{} junk files", util::format_count(files)));
         }
-        self.push_log(format!("Clearing selected items: {}.", detail.join(", ")));
+        self.push_log_run(format!("Clearing selected items: {}", detail.join(", ")));
         workers::spawn_clean_gui(self.tx.clone(), names, groups);
         cx.notify();
-    }
-
-    /// Cache rows for confirmation text: selected cache count and junk totals.
-    pub(super) fn cache_confirm_totals(&self) -> (usize, usize, u64) {
-        let names = self.selected_cache_names();
-        let groups = self.selected_junk();
-        let files: usize = groups.iter().map(|g| g.files).sum();
-        let bytes: u64 = groups.iter().map(|g| g.size).sum();
-        (names.len(), files, bytes)
     }
 }

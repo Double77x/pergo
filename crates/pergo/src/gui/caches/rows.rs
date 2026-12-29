@@ -206,11 +206,19 @@ impl PergoApp {
         rows
     }
 
-    pub(super) fn cache_row_selected(&self, key: &CacheRowKey) -> bool {
+    pub(in crate::gui) fn cache_row_selected(&self, key: &CacheRowKey) -> bool {
         match key {
             CacheRowKey::Manager(name) => self.cache_selected.contains(name),
             CacheRowKey::Junk(i) => self.junk.get(*i).is_some_and(|g| g.selected),
         }
+    }
+
+    /// Selected rows in the active view and filter, in table order.
+    pub(in crate::gui) fn selected_cache_rows(&self) -> Vec<CacheRowKey> {
+        self.cache_rows()
+            .into_iter()
+            .filter(|key| self.cache_row_selected(key))
+            .collect()
     }
 
     pub(super) fn toggle_cache_row(&mut self, key: &CacheRowKey) {

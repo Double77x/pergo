@@ -12,7 +12,7 @@ use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::*;
 
-/// The hidden table and Caches tab have no preview pane.
+/// The hidden table, leftovers view, Autorun and Tools have no preview pane.
 impl PergoApp {
     /// True when the active tab has a row that can show in the details pane.
     pub(super) fn preview_has_selection(&self) -> bool {
@@ -25,6 +25,10 @@ impl PergoApp {
                 .iter()
                 .any(|item| item.selected && self.installed_visible(item)),
             Tab::Install => self.install_preview_candidate().is_some(),
+            Tab::Caches => self
+                .cache_rows()
+                .iter()
+                .any(|key| self.cache_row_selected(key)),
             _ => false,
         }
     }
@@ -146,7 +150,7 @@ impl PergoApp {
         let supported = match self.tab {
             Tab::Updates if !self.hidden_view => true,
             Tab::Installed if !self.leftovers_open => true,
-            Tab::Install => true,
+            Tab::Install | Tab::Caches => true,
             _ => false,
         };
         let open = supported && preview_open(self.viewport_width, self.details_layout_enabled());
@@ -158,7 +162,8 @@ impl PergoApp {
             Tab::Updates => self.render_package_preview(cx),
             Tab::Installed => self.render_installed_preview(cx),
             Tab::Install => self.render_install_preview(cx),
-            Tab::Caches | Tab::Autorun | Tab::Tools => return None,
+            Tab::Caches => self.render_cache_preview(cx),
+            Tab::Autorun | Tab::Tools => return None,
         };
         let progress = sample.progress.clamp(0.0, 1.0);
         let width = preview_width(self.viewport_width);

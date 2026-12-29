@@ -13,11 +13,12 @@ use crate::tui::app::Mode;
 use crate::ui::icons;
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{
-    adaptive_button, rail_row, section_label, selected_pill, source_icon, toolbar_group,
+    adaptive_button, menu_item, rail_row, section_label, selected_pill, source_icon, toolbar_group,
     truncated_text,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::Icon;
+use gpui_kit::component::menu::ContextMenuExt;
 use gpui_kit::component::scroll::ScrollableElement as _;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
@@ -356,6 +357,7 @@ impl PergoApp {
                 }))
                 .into_any_element(),
                 self.render_table_columns_button(&defaults(), &extras(), "caches", compact, cx),
+                self.render_preview_toggle(compact, cx).into_any_element(),
             ]));
         let header = self.render_columns_header(&cols, "caches", state, cx);
         let card = div()
@@ -553,11 +555,111 @@ impl PergoApp {
             }
         };
         let toggle_key = key.clone();
+        let ctx_key = key.clone();
+        let ctx_name = name.clone();
+        let ctx_manager = match key {
+            CacheRowKey::Manager(name) => Some(name.clone()),
+            CacheRowKey::Junk(_) => None,
+        };
+        let ctx_open_path = match key {
+            CacheRowKey::Junk(i) => self.junk.get(*i).and_then(|g| g.paths.first().cloned()),
+            CacheRowKey::Manager(_) => None,
+        };
+        let ctx_paths = match key {
+            CacheRowKey::Junk(i) => self.junk.get(*i).filter(|g| !g.paths.is_empty()).map(|g| {
+                g.paths
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join("\r\n")
+            }),
+            CacheRowKey::Manager(_) => None,
+        };
+        let ctx_command = ctx_manager
+            .as_deref()
+            .and_then(managers::cache_info)
+            .map(|(_, cmd)| cmd.to_string());
+        let ctx_is_manager = ctx_manager.is_some();
+        let app = cx.entity().downgrade();
         table_row(SharedString::from(row_id), selected)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.toggle_cache_row(&toggle_key);
                 cx.notify();
             }))
+            .context_menu(move |menu, _, _| {
+                let clear_app = app.clone();
+                let clear_key = ctx_key.clone();
+                let mut menu = menu.item(
+                    menu_item(
+                        AssetIconName::Trash,
+                        if ctx_is_manager {
+                            "Clear cache"
+                        } else {
+                            "Clear"
+                        },
+                    )
+                    .danger()
+                    .on_click(move |_, _, cx| {
+                        let key = clear_key.clone();
+                        let _ = clear_app.update(cx, |this, cx| {
+                            this.request_clear_cache_row(&key, cx);
+                            cx.notify();
+                        });
+                    }),
+                );
+                if let Some(path) = ctx_open_path.clone() {
+                    let open_app = app.clone();
+                    menu = menu.item(
+                        menu_item(AssetIconName::FolderOpen, "Open location").on_click(
+                            move |_, _, cx| {
+                                let path = path.clone();
+                                let _ = open_app.update(cx, |this, cx| {
+                                    this.open_cache_location(&path);
+                                    cx.notify();
+                                });
+                            },
+                        ),
+                    );
+                }
+                let name_app = app.clone();
+                let name_text = ctx_name.clone();
+                menu = menu
+                    .separator()
+                    .item(
+                        menu_item(AssetIconName::Copy, "Copy name").on_click(move |_, _, cx| {
+                            let text = name_text.clone();
+                            let _ = name_app.update(cx, |this, cx| {
+                                this.copy_to_clipboard(text, "Name", cx);
+                            });
+                        }),
+                    );
+                if let Some(command) = ctx_command.clone() {
+                    let command_app = app.clone();
+                    menu = menu.item(menu_item(AssetIconName::Copy, "Copy command").on_click(
+                        move |_, _, cx| {
+                            let text = command.clone();
+                            let _ = command_app.update(cx, |this, cx| {
+                                this.copy_to_clipboard(text, "Command", cx);
+                            });
+                        },
+                    ));
+                }
+                if let Some(paths) = ctx_paths.clone() {
+                    let path_app = app.clone();
+                    menu = menu.item(menu_item(AssetIconName::Copy, "Copy path").on_click(
+                        move |_, _, cx| {
+                            let text = paths.clone();
+                            let _ = path_app.update(cx, |this, cx| {
+                                this.copy_to_clipboard(text, "Path", cx);
+                            });
+                        },
+                    ));
+                }
+                menu.separator().item(
+                    menu_item(AssetIconName::FolderOpen, "Open data folder")
+                        .on_click(|_, _, _| crate::ui::widgets::open_config_folder()),
+                )
+            })
             .child(table_cells(
                 ("cache-cb", pos),
                 selected,

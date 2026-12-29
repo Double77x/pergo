@@ -1,8 +1,9 @@
 //! Modal overlay dispatch and confirmation dialogs.
 
 use super::{Modal, PergoApp};
-use crate::base::model::{AutorunEntry, InstalledItem, Package};
+use crate::base::model::{AutorunEntry, FreeSpaceMethod, InstalledItem, Package};
 use crate::base::util;
+use crate::cleanup::free_space;
 use crate::ui::theme::{self, ButtonKind};
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
@@ -35,6 +36,26 @@ pub(super) fn modal_text(text: impl Into<SharedString>) -> Div {
 }
 
 impl PergoApp {
+    /// Close the open dialog with the Esc key, like its Cancel or Back button.
+    pub(super) fn dismiss_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.modal.clone() {
+            None => {}
+            Some(Modal::Fonts) => {
+                self.open_settings_page(super::settings::SettingsPage::Appearance, window, cx);
+            }
+            Some(Modal::ClearAppCache) => {
+                self.open_settings_page(super::settings::SettingsPage::General, window, cx);
+            }
+            Some(Modal::ClearUninstalls) => {
+                self.open_settings_page(super::settings::SettingsPage::Uninstalled, window, cx);
+            }
+            Some(_) => {
+                self.modal = None;
+                cx.notify();
+            }
+        }
+    }
+
     pub(super) fn render_modal(
         &self,
         modal: Modal,
@@ -48,16 +69,15 @@ impl PergoApp {
             Modal::ClearAppCache => Self::render_clear_app_cache_confirm(cx),
             Modal::ClearUninstalls => Self::render_clear_uninstalls_confirm(cx),
             Modal::Uninstall(pkg) => Self::render_uninstall_confirm(&pkg, cx),
-            Modal::ClearCaches => self.render_cache_confirm(cx),
+            Modal::ClearCaches { names, groups } => Self::render_cache_confirm(&names, &groups, cx),
             Modal::Install(candidate) => Self::render_install_confirm(&candidate, cx),
             Modal::UninstallInstalled(list) => Self::render_uninstall_installed_confirm(&list, cx),
-            Modal::RemoveEntry(item) => Self::render_remove_entry_confirm(&item, cx),
             Modal::LeftoverDelete => self.render_leftover_confirm(cx),
             Modal::AutorunRemove(list) => Self::render_autorun_remove_confirm(&list, cx),
             Modal::Backups => self.render_backups(cx),
             Modal::Hunter => self.render_hunter(cx),
             Modal::CleanerConfirm(kind) => self.render_cleaner_confirm(kind, cx),
-            Modal::EvidenceConfirm => self.render_evidence_confirm(cx),
+            Modal::FreeSpaceConfirm => self.render_free_space_confirm(cx),
             Modal::UnrecoverableConfirm => self.render_unrecoverable_confirm(cx),
             Modal::BrokenEntriesDelete => self.render_broken_entries_confirm(cx),
         };
@@ -283,45 +303,19 @@ impl PergoApp {
         )
     }
 
-    fn render_remove_entry_confirm(item: &InstalledItem, cx: &mut Context<Self>) -> Div {
-        let item = item.clone();
-        modal_panel("Remove program entry")
-            .child(modal_text(format!(
-                "Remove the registry entry for {}? The program files stay on disk.",
-                item.name
-            )))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        theme::button("remove-cancel", "Cancel", ButtonKind::Standard).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.modal = None;
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(
-                        theme::button("remove-ok", "Remove entry", ButtonKind::Danger).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.remove_entry(&item, cx);
-                                cx.notify();
-                            }),
-                        ),
-                    ),
-            )
-    }
-
-    fn render_cache_confirm(&self, cx: &mut Context<Self>) -> Div {
-        let (caches, files, bytes) = self.cache_confirm_totals();
+    fn render_cache_confirm(
+        names: &[String],
+        groups: &[crate::base::model::JunkGroup],
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let files: usize = groups.iter().map(|g| g.files).sum();
+        let bytes: u64 = groups.iter().map(|g| g.size).sum();
         let mut parts = Vec::new();
-        if caches > 0 {
+        if !names.is_empty() {
             parts.push(format!(
                 "{} package {}",
-                util::format_count(caches),
-                if caches == 1 { "cache" } else { "caches" }
+                util::format_count(names.len()),
+                if names.len() == 1 { "cache" } else { "caches" }
             ));
         }
         if files > 0 || bytes > 0 {
@@ -331,10 +325,29 @@ impl PergoApp {
                 util::format_bytes(bytes)
             ));
         }
-        let body = format!(
-            "Clear selected items ({})? Locked files are skipped.",
-            parts.join(" and ")
-        );
+        let (body, action) = match (names, groups) {
+            ([name], []) => (
+                format!("Clear the {name} cache? Locked files are skipped."),
+                "Clear cache",
+            ),
+            ([], [group]) => (
+                format!(
+                    "Clear {} ({})? Locked files are skipped.",
+                    group.name,
+                    parts.join(" and ")
+                ),
+                "Clear",
+            ),
+            _ => (
+                format!(
+                    "Clear selected items ({})? Locked files are skipped.",
+                    parts.join(" and ")
+                ),
+                "Clear selected",
+            ),
+        };
+        let target_names = names.to_vec();
+        let target_groups = groups.to_vec();
         modal_panel("Clear caches").child(modal_text(body)).child(
             div()
                 .flex()
@@ -349,12 +362,12 @@ impl PergoApp {
                     ),
                 )
                 .child(
-                    theme::button("cache-ok", "Clear selected", ButtonKind::Danger).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.do_clear_caches(cx);
+                    theme::button("cache-ok", action, ButtonKind::Danger).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.do_clear_targets(target_names.clone(), target_groups.clone(), cx);
                             cx.notify();
-                        }),
-                    ),
+                        },
+                    )),
                 ),
         )
     }
@@ -481,39 +494,80 @@ impl PergoApp {
         )
     }
 
-    fn render_evidence_confirm(&self, cx: &mut Context<Self>) -> Div {
-        let roots: Vec<String> = self
-            .evidence_drives
+    fn render_free_space_confirm(&self, cx: &mut Context<Self>) -> Div {
+        let targets = self.selected_free_space_targets();
+        let has_zero = targets
             .iter()
-            .filter(|d| d.selected)
-            .map(|d| d.root.clone())
+            .any(|target| matches!(target.method, FreeSpaceMethod::ZeroWrite { .. }));
+        let has_trim = targets
+            .iter()
+            .any(|target| matches!(target.method, FreeSpaceMethod::Trim));
+        let zero_roots: Vec<String> = targets
+            .iter()
+            .filter(|target| matches!(target.method, FreeSpaceMethod::ZeroWrite { .. }))
+            .map(|target| target.root.clone())
             .collect();
-        let body = format!(
-            "Erase free space on {}? Free space is overwritten with zeros. This cannot be undone.",
-            roots.join(", ")
-        );
-        modal_panel("Erase free space")
-            .child(modal_text(body))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        theme::button("evidence-cancel", "Cancel", ButtonKind::Standard).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.modal = None;
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(
-                        theme::button("evidence-ok", "Erase free space", ButtonKind::Danger)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.do_evidence_erase(cx);
-                            })),
+        let trim_roots: Vec<String> = targets
+            .iter()
+            .filter(|target| matches!(target.method, FreeSpaceMethod::Trim))
+            .map(|target| target.root.clone())
+            .collect();
+        let title = match (has_zero, has_trim) {
+            (true, true) => "Start Zero Write and Trim",
+            (true, false) => "Start zero write",
+            (false, true) => "Start Trim",
+            (false, false) => "Start",
+        };
+        let action = match (has_zero, has_trim) {
+            (true, true) => "Start selected",
+            (true, false) => "Zero write",
+            (false, true) => "Trim",
+            (false, false) => "Start",
+        };
+        let mut panel = modal_panel(title);
+        if has_zero {
+            let seconds = self.selected_free_space_zero_seconds();
+            panel = panel.child(modal_text(format!(
+                "Zero write free space on {} with {}? Free space is overwritten with zeros. This cannot be undone. Estimated time: {}.",
+                zero_roots.join(", "),
+                free_space::passes_label(self.free_space_passes),
+                free_space::format_duration(seconds)
+            )));
+        }
+        if has_trim {
+            panel = panel.child(modal_text(format!(
+                "Trim free space on {}? Windows sends Trim hints for unused space. Existing files do not change. Trim is not a secure erase.",
+                trim_roots.join(", ")
+            )));
+        }
+        panel.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    theme::button("free-space-cancel", "Cancel", ButtonKind::Standard).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.modal = None;
+                            cx.notify();
+                        }),
                     ),
-            )
+                )
+                .child(
+                    theme::button(
+                        "free-space-ok",
+                        action,
+                        if has_zero {
+                            ButtonKind::Danger
+                        } else {
+                            ButtonKind::Primary
+                        },
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.do_free_space(cx);
+                    })),
+                ),
+        )
     }
 
     fn render_broken_entries_confirm(&self, cx: &mut Context<Self>) -> Div {

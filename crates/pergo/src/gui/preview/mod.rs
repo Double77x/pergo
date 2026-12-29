@@ -3,8 +3,9 @@
 //!
 //! Shared preview types and drawing helpers live here. The pane shell, toggle,
 //! and pager are in `panel`; each tab's preview body is in `package`,
-//! `installed`, and `install`.
+//! `installed`, `install`, and `caches`.
 
+mod caches;
 mod install;
 mod installed;
 mod package;
