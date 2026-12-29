@@ -81,7 +81,6 @@ impl PergoApp {
         {
             return;
         }
-        if let Some(path) = &self.auto_log_path {
         if let Some(file) = &mut self.auto_log_file {
             let _ = write!(file, "{}\r\n", entry.export_text());
         }
@@ -89,13 +88,11 @@ impl PergoApp {
         // Drain past the cap in chunks: trimming on every line past the cap
         // would shift the whole buffer each time.
         if self.session_log.len() > SESSION_LOG_LIMIT {
-            let excess = self.session_log.len() - SESSION_LOG_LIMIT;
             let excess = self.session_log.len() - SESSION_LOG_LIMIT + 100;
             self.session_log.drain(..excess);
         }
         self.log.push(entry);
         if self.log.len() > VISIBLE_LOG_LIMIT {
-            let excess = self.log.len() - VISIBLE_LOG_LIMIT;
             let excess = self.log.len() - VISIBLE_LOG_LIMIT + 60;
             self.log.drain(..excess);
         }
@@ -123,9 +120,9 @@ impl PergoApp {
         }
         match crate::system::logs::start_session() {
             Ok(path) => {
-                for line in &self.session_log {
                 let mut writer = crate::system::logs::open_append(&path);
                 if let Some(file) = &mut writer {
+                    for line in &self.session_log {
                         let _ = write!(file, "{}\r\n", line.export_text());
                     }
                 }
