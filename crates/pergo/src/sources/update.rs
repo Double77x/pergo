@@ -6,7 +6,7 @@ use crate::tui::app::AppMsg;
 use serde_json::Value;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write as _};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -17,7 +17,9 @@ use windows::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MoveFileExW
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, WaitForSingleObject,
 };
-use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+use windows::Win32::UI::WindowsAndMessaging::{
+    MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW,
+};
 use windows::core::PCWSTR;
 
 /// Installed version of this build.
@@ -301,32 +303,70 @@ fn parse_certutil_sha256(text: &str) -> Option<String> {
         .map(str::to_ascii_lowercase)
 }
 
+/// File name of the helper step log next to the target exe.
+const UPDATE_LOG_FILE: &str = "pergo-update.log";
+
+/// Append one timestamped line to the helper step log next to `target`.
+/// The helper runs after the app quits and has no other voice, so each step
+/// leaves a line here for diagnosis. Failures to write are ignored.
+fn update_log(target: &Path, line: &str) {
+    let Some(dir) = target.parent() else {
+        return;
+    };
+    let path = dir.join(UPDATE_LOG_FILE);
+    let stamp = crate::base::util::timestamp_label(crate::base::util::now_secs());
+    if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(file, "{stamp} {line}");
+    }
+}
+
 /// Entry point for the hidden helper (`pergo.update.exe --apply-update <pid>
 /// <target>`). Waits for the old app to exit, replaces it with this exe, and
-/// starts it again. Returns the process exit code.
+/// starts it again. Returns the process exit code. Every outcome is written
+/// to `pergo-update.log` next to the target and failures also show an error
+/// box, so a failed update never ends in silence.
 pub fn run_apply_helper(pid: u32, target: &str) -> i32 {
     let target = PathBuf::from(target);
     if target.as_os_str().is_empty() {
         return 2;
     }
+    update_log(
+        &target,
+        &format!(
+            "helper started, waiting for pid {pid}, target {}",
+            target.display()
+        ),
+    );
     if pid != 0 && !wait_for_exit(pid) {
-        // The old app is still open; leave it alone.
+        update_log(
+            &target,
+            "old app still running after the wait; starting it again",
+        );
+        show_error(
+            "Pergo is still running, so the update was not installed. Close Pergo, then run the update again.",
+        );
+        let _ = start_exe(&target);
         return 1;
     }
     let Ok(current) = std::env::current_exe() else {
+        update_log(&target, "could not find the downloaded update file");
         show_error("Pergo could not find the downloaded update file.");
         let _ = start_exe(&target);
         return 1;
     };
     if let Err(e) = replace_exe(&current, &target) {
+        update_log(&target, &format!("replace failed: {e}"));
         show_error(&format!("Pergo could not install the update: {e}"));
         let _ = start_exe(&target);
         return 1;
     }
+    update_log(&target, "exe replaced, starting the updated app");
     if let Err(e) = start_exe(&target) {
+        update_log(&target, &format!("restart failed: {e}"));
         show_error(&format!("Pergo updated, but could not restart: {e}"));
         return 1;
     }
+    update_log(&target, "updated app started");
     0
 }
 
@@ -358,20 +398,30 @@ fn wait_for_exit(pid: u32) -> bool {
     wait == WAIT_OBJECT_0
 }
 
-/// Move `source` over `target`, retrying while Windows or a scanner holds the
-/// old file. Falls back to a copy when the move of the running helper fails.
+/// Move `source` over `target`, retrying while Windows or a scanner holds
+/// either file. The direct move is tried first; once a few seconds pass,
+/// each retry also tries the copy-and-move path, because moving the running
+/// helper image itself can be the part Windows refuses.
 fn replace_exe(source: &Path, target: &Path) -> Result<(), String> {
-    let deadline = Instant::now() + REPLACE_WAIT;
+    let started = Instant::now();
+    let deadline = started + REPLACE_WAIT;
+    let mut attempt = move_file_replace(source, target);
     loop {
-        match move_file_replace(source, target) {
+        match attempt {
             Ok(()) => return Ok(()),
             Err(e) => {
                 if Instant::now() >= deadline {
-                    return copy_replace(source, target).map_err(|_| e);
+                    return Err(e);
                 }
-                thread::sleep(Duration::from_millis(150));
+                if started.elapsed() > Duration::from_secs(5)
+                    && copy_replace(source, target).is_ok()
+                {
+                    return Ok(());
+                }
             }
         }
+        thread::sleep(Duration::from_millis(250));
+        attempt = move_file_replace(source, target);
     }
 }
 
@@ -416,7 +466,9 @@ fn start_exe(target: &Path) -> Result<(), String> {
         .map_err(|e| format!("could not start {}: {e}", target.display()))
 }
 
-/// Show a native error box from the hidden update helper.
+/// Show a native error box from the hidden update helper. Topmost and
+/// foreground flags keep it from hiding behind other windows: the main app
+/// has already closed by the time the helper reports anything.
 fn show_error(text: &str) {
     let body = wide(text);
     let caption = wide("Pergo");
@@ -426,7 +478,7 @@ fn show_error(text: &str) {
             None,
             PCWSTR(body.as_ptr()),
             PCWSTR(caption.as_ptr()),
-            MB_OK | MB_ICONERROR,
+            MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST,
         );
     }
 }

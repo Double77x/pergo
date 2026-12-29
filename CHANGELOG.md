@@ -4,6 +4,10 @@ All notable changes to Pergo are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+- The in-app update can no longer end in silence. The update helper writes each step to `pergo-update.log` next to the exe, retries the copy-and-move swap while a scanner holds the files, restarts the old app with a topmost error box when the old app is still running or the swap fails, instead of just closing Pergo.
+
 ## [0.3.0] - 2026-12-29
 
 ### Added
