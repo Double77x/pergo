@@ -3,11 +3,13 @@
 use super::super::columns::Column;
 use super::super::table::table_row;
 use super::super::{JobKind, Modal, PergoApp};
+use crate::base::util;
 use crate::tui::app::{ItemState, Mode};
 use crate::ui::theme;
-use crate::ui::widgets::open_config_folder;
-use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
-use gpui_kit::component::{Icon, IconName};
+use crate::ui::widgets::menu_item;
+use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::component::Icon;
+use gpui_kit::component::menu::ContextMenuExt;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
@@ -30,6 +32,7 @@ impl PergoApp {
         let idle = self.mode == Mode::Ready;
         let group: SharedString = format!("pkg-row-{i}").into();
         let pkg = p.clone();
+        let website = self.package_website(&pkg);
         let is_npm = pkg.source == "npm";
         let app = cx.entity().downgrade();
         let update_app = app.clone();
@@ -41,6 +44,9 @@ impl PergoApp {
         let copy_app_name = app.clone();
         let copy_app_id = app.clone();
         let copy_app_line = app.clone();
+        let open_app = app.clone();
+        let open_pkg = pkg.clone();
+        let website_app = app.clone();
         let uninstall_app = app;
         let uninstall_pkg = pkg.clone();
         let copy_name = pkg.name.clone();
@@ -73,21 +79,26 @@ impl PergoApp {
                 let copy_app_line = copy_app_line.clone();
                 let reinstall_app = reinstall_app.clone();
                 let reinstall_pkg = reinstall_pkg.clone();
+                let open_app = open_app.clone();
+                let open_pkg = open_pkg.clone();
+                let website_app = website_app.clone();
+                let website = website.clone();
                 let mut menu = menu
                     .item(
-                        PopupMenuItem::new(if idle { "Update" } else { "Queue update" })
-                            .icon(Icon::new(IconName::ArrowUp))
-                            .on_click(move |_, _, cx| {
-                                let pkg = update_pkg.clone();
-                                let _ = update_app.update(cx, |this, cx| {
-                                    this.update_one(pkg, cx);
-                                    cx.notify();
-                                });
-                            }),
+                        menu_item(
+                            AssetIconName::ArrowUp,
+                            if idle { "Update" } else { "Queue update" },
+                        )
+                        .on_click(move |_, _, cx| {
+                            let pkg = update_pkg.clone();
+                            let _ = update_app.update(cx, |this, cx| {
+                                this.update_one(pkg, cx);
+                                cx.notify();
+                            });
+                        }),
                     )
                     .item(
-                        PopupMenuItem::new("Hide from updates")
-                            .icon(Icon::new(IconName::EyeOff))
+                        menu_item(AssetIconName::EyeOff, "Hide from updates")
                             .disabled(!idle)
                             .on_click(move |_, _, cx| {
                                 let pkg = hide_pkg.clone();
@@ -99,8 +110,7 @@ impl PergoApp {
                     );
                 if is_npm {
                     menu = menu.item(
-                        PopupMenuItem::new("Reinstall with pnpm")
-                            .icon(Icon::new(IconName::RefreshCw))
+                        menu_item(AssetIconName::RefreshCw, "Reinstall with pnpm")
                             .disabled(!idle)
                             .on_click(move |_, _, cx| {
                                 let pkg = reinstall_pkg.clone();
@@ -111,56 +121,70 @@ impl PergoApp {
                             }),
                     );
                 }
-                menu.item(
-                    PopupMenuItem::new("Uninstall")
-                        .icon(Icon::new(IconName::Delete))
-                        .danger()
-                        .disabled(!idle)
-                        .on_click(move |_, _, cx| {
-                            let pkg = uninstall_pkg.clone();
-                            let _ = uninstall_app.update(cx, |this, cx| {
-                                this.modal = Some(Modal::Uninstall(pkg));
-                                cx.notify();
-                            });
-                        }),
-                )
-                .separator()
-                .item(
-                    PopupMenuItem::new("Copy name")
-                        .icon(Icon::new(IconName::Copy))
-                        .on_click(move |_, _, cx| {
+                menu = menu
+                    .item(
+                        menu_item(AssetIconName::Trash, "Uninstall")
+                            .danger()
+                            .disabled(!idle)
+                            .on_click(move |_, _, cx| {
+                                let pkg = uninstall_pkg.clone();
+                                let _ = uninstall_app.update(cx, |this, cx| {
+                                    this.modal = Some(Modal::Uninstall(pkg));
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .separator()
+                    .item(
+                        menu_item(AssetIconName::Copy, "Copy name").on_click(move |_, _, cx| {
                             let text = copy_name.clone();
                             let _ = copy_app_name.update(cx, |this, cx| {
                                 this.copy_to_clipboard(text, "Name", cx);
                             });
                         }),
-                )
-                .item(
-                    PopupMenuItem::new("Copy ID")
-                        .icon(Icon::new(IconName::Copy))
-                        .on_click(move |_, _, cx| {
+                    )
+                    .item(
+                        menu_item(AssetIconName::Copy, "Copy ID").on_click(move |_, _, cx| {
                             let text = copy_id.clone();
                             let _ = copy_app_id.update(cx, |this, cx| {
                                 this.copy_to_clipboard(text, "ID", cx);
                             });
                         }),
-                )
-                .item(
-                    PopupMenuItem::new("Copy version line")
-                        .icon(Icon::new(IconName::Copy))
-                        .on_click(move |_, _, cx| {
-                            let text = copy_line.clone();
-                            let _ = copy_app_line.update(cx, |this, cx| {
-                                this.copy_to_clipboard(text, "Version", cx);
+                    )
+                    .item(
+                        menu_item(AssetIconName::Copy, "Copy version line").on_click(
+                            move |_, _, cx| {
+                                let text = copy_line.clone();
+                                let _ = copy_app_line.update(cx, |this, cx| {
+                                    this.copy_to_clipboard(text, "Version", cx);
+                                });
+                            },
+                        ),
+                    )
+                    .separator()
+                    .item(
+                        menu_item(AssetIconName::FolderOpen, "Open location").on_click(
+                            move |_, _, cx| {
+                                let pkg = open_pkg.clone();
+                                let _ = open_app.update(cx, |this, cx| {
+                                    this.open_package_location(&pkg);
+                                    cx.notify();
+                                });
+                            },
+                        ),
+                    );
+                if let Some(url) = website {
+                    menu = menu.item(menu_item(AssetIconName::Globe, "Open website").on_click(
+                        move |_, _, cx| {
+                            let url = url.clone();
+                            let _ = website_app.update(cx, |this, cx| {
+                                this.open_website(&url, cx);
+                                cx.notify();
                             });
-                        }),
-                )
-                .separator()
-                .item(
-                    PopupMenuItem::new("Open data folder")
-                        .icon(Icon::new(IconName::FolderOpen))
-                        .on_click(|_, _, _| open_config_folder()),
-                )
+                        },
+                    ));
+                }
+                menu
             })
             .child({
                 let mut cells = div()
@@ -202,7 +226,7 @@ impl PergoApp {
                         .flex_none()
                         .text_size(px(12.))
                         .text_color(theme::text_muted())
-                        .child(format!("{:.0}%", (frac * 100.0).clamp(0.0, 100.0))),
+                        .child(util::format_percent(frac)),
                 )
             }
             ItemState::Running(None) => {
@@ -223,7 +247,7 @@ impl PergoApp {
             }
             ItemState::Done => cell
                 .child(
-                    Icon::new(IconName::Check)
+                    Icon::new(AssetIconName::Check)
                         .size(px(13.))
                         .text_color(theme::synced()),
                 )

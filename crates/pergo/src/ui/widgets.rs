@@ -5,6 +5,7 @@ use crate::managers;
 use crate::ui::theme::{self, ButtonKind};
 use gpui::{Image, ImageFormat, Rgba};
 use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, IconName, IconNamed, Sizable};
@@ -42,6 +43,12 @@ pub fn icon_button(
     } else {
         el
     }
+}
+
+/// A context menu row with the shared icon style: a 14 px icon moved down
+/// 1 px to sit on the text's optical centre instead of the top of its line box.
+pub fn menu_item(icon: impl Into<Icon>, label: impl Into<SharedString>) -> PopupMenuItem {
+    PopupMenuItem::new(label).icon(Icon::new(icon).size(px(14.)).relative().top(px(1.)))
 }
 
 /// A toolbar button that keeps its label when there is room and collapses to
