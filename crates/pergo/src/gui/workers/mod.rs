@@ -10,6 +10,14 @@ mod jobs;
 mod scans;
 mod tools;
 
+use crate::tui::app::AppMsg;
+use std::sync::mpsc::Sender;
+
+/// Forward one command output line to the GUI log, indented under its action.
+pub(super) fn send_output(tx: &Sender<AppMsg>, line: &str) {
+    let _ = tx.send(AppMsg::UpdateProgress(format!("    {line}")));
+}
+
 pub(super) use caches::spawn_clean_gui;
 pub(super) use icons::{spawn_icons, spawn_size_fill};
 pub(super) use jobs::{spawn_job_gui, spawn_uninstall_installed};
@@ -18,5 +26,6 @@ pub(super) use scans::{
     spawn_leftover_delete, spawn_leftover_scan, spawn_leftover_scan_items, spawn_theme_scan,
 };
 pub(super) use tools::{
-    spawn_cleaner_clean, spawn_cleaner_scan, spawn_evidence_erase, spawn_unrecoverable_delete,
+    spawn_cleaner_clean, spawn_cleaner_scan, spawn_evidence_erase, spawn_launch_tool,
+    spawn_shell_open, spawn_system_tool, spawn_unrecoverable_delete,
 };

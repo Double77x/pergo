@@ -194,7 +194,9 @@ fn parse_multiselect(file: &[u16]) -> Vec<PathBuf> {
 #[cfg(windows)]
 pub fn open_folder_dialog(hwnd: isize) -> Option<PathBuf> {
     use windows::Win32::Foundation::{HWND, LPARAM};
-    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
+    use windows::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+    };
     use windows::Win32::UI::Shell::{
         BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW,
         SHGetPathFromIDListW,
@@ -202,49 +204,56 @@ pub fn open_folder_dialog(hwnd: isize) -> Option<PathBuf> {
     use windows::core::{PCWSTR, PWSTR};
 
     #[allow(unsafe_code)]
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-    }
-    let hwnd = HWND(hwnd as *mut core::ffi::c_void);
-    let mut display = [0u16; 260];
-    let title: Vec<u16> = "Select folder\0".encode_utf16().collect();
-    let bi = BROWSEINFOW {
-        hwndOwner: hwnd,
-        pszDisplayName: PWSTR(display.as_mut_ptr()),
-        lpszTitle: PCWSTR(title.as_ptr()),
-        ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE,
-        lParam: LPARAM(0),
-        ..Default::default()
-    };
-    let pidl = {
+    let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let result = (|| {
+        let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+        let mut display = [0u16; 260];
+        let title: Vec<u16> = "Select folder\0".encode_utf16().collect();
+        let bi = BROWSEINFOW {
+            hwndOwner: hwnd,
+            pszDisplayName: PWSTR(display.as_mut_ptr()),
+            lpszTitle: PCWSTR(title.as_ptr()),
+            ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE,
+            lParam: LPARAM(0),
+            ..Default::default()
+        };
+        let pidl = {
+            #[allow(unsafe_code)]
+            unsafe {
+                SHBrowseForFolderW(&raw const bi)
+            }
+        };
+        if pidl.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 260];
+        let ok = {
+            #[allow(unsafe_code)]
+            unsafe {
+                SHGetPathFromIDListW(pidl, &mut buf).as_bool()
+            }
+        };
         #[allow(unsafe_code)]
         unsafe {
-            SHBrowseForFolderW(&raw const bi)
+            CoTaskMemFree(Some(pidl.cast()));
         }
-    };
-    if pidl.is_null() {
-        return None;
-    }
-    let mut buf = [0u16; 260];
-    let ok = {
+        if !ok {
+            return None;
+        }
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        if len == 0 {
+            None
+        } else {
+            Some(PathBuf::from(String::from_utf16_lossy(&buf[..len])))
+        }
+    })();
+    if init.is_ok() {
         #[allow(unsafe_code)]
         unsafe {
-            SHGetPathFromIDListW(pidl, &mut buf).as_bool()
+            CoUninitialize();
         }
-    };
-    #[allow(unsafe_code)]
-    unsafe {
-        CoTaskMemFree(Some(pidl.cast()));
     }
-    if !ok {
-        return None;
-    }
-    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    if len == 0 {
-        None
-    } else {
-        Some(PathBuf::from(String::from_utf16_lossy(&buf[..len])))
-    }
+    result
 }
 
 #[cfg(not(windows))]

@@ -45,6 +45,11 @@ pub fn format_count(value: usize) -> String {
     format_thousands(value as u64)
 }
 
+/// Format a 0.0..=1.0 fraction as a whole percent, such as `42%`.
+pub fn format_percent(fraction: f32) -> String {
+    format!("{:.0}%", (fraction * 100.0).clamp(0.0, 100.0))
+}
+
 /// Estimated completion fraction (0.0..0.99) for a step or item that has
 /// been running for `elapsed_ms`, given its expected duration from history.
 /// Without history this falls back to [`indeterminate_fraction`]. The result
@@ -327,6 +332,66 @@ pub fn file_version_string(path: &str, field: &str) -> Option<String> {
         let _ = (path, field);
         None
     }
+}
+
+/// Drive letters of the mounted Windows drives, for example `['A', 'C']`.
+pub fn drive_letters() -> Vec<char> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Storage::FileSystem::GetLogicalDrives;
+        let mask = {
+            #[allow(unsafe_code)]
+            unsafe {
+                GetLogicalDrives()
+            }
+        };
+        (0..26u8)
+            .filter(|bit| mask & (1u32 << u32::from(*bit)) != 0)
+            .map(|bit| char::from(b'A' + bit))
+            .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+/// Return `path` with its Windows drive letter replaced by `drive`, keeping
+/// the rest of the path. Returns `None` when `path` has no drive prefix such
+/// as `D:\`.
+pub fn with_drive(path: &Path, drive: char) -> Option<PathBuf> {
+    let text = path.to_string_lossy();
+    let bytes = text.as_bytes();
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
+    {
+        let mut out = String::with_capacity(text.len());
+        out.push(drive.to_ascii_uppercase());
+        out.push(':');
+        out.push_str(&text[2..]);
+        Some(PathBuf::from(out))
+    } else {
+        None
+    }
+}
+
+/// Find the first usable copy of `path`: the recorded path first, then the
+/// same path with each drive letter in `drives`. Use this when the recorded
+/// install path may name a drive whose letter changed after installation.
+pub fn find_across_drives(
+    path: &Path,
+    drives: &[char],
+    exists: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    if exists(path) {
+        return Some(path.to_path_buf());
+    }
+    drives.iter().find_map(|&drive| {
+        let candidate = with_drive(path, drive)?;
+        exists(&candidate).then_some(candidate)
+    })
 }
 
 /// Expand `%NAME%` environment variables inside a path.
@@ -687,6 +752,10 @@ pub fn reveal_file(path: &Path) -> Result<(), String> {
 }
 
 /// Open a file or URI with the default Windows handler.
+///
+/// Call this only from a background thread. `ShellExecuteW` can pump Windows
+/// messages and re-enter the window handler, which aborts GPUI in debug
+/// builds.
 pub fn shell_open(target: &str, params: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -720,6 +789,16 @@ pub fn shell_open(target: &str, params: &str) -> Result<(), String> {
         let _ = (target, params);
         Err("Shell open is only supported on Windows".to_string())
     }
+}
+
+/// Open a file or URI with the default Windows handler on a background thread
+/// so the UI thread never runs the shell call.
+pub fn shell_open_async(target: &str, params: &str) {
+    let target = target.to_string();
+    let params = params.to_string();
+    std::thread::spawn(move || {
+        let _ = shell_open(&target, &params);
+    });
 }
 
 /// Move a file or folder to the Recycle Bin. Falls back to permanent delete
@@ -883,6 +962,34 @@ pub fn commit_atomic_file(temp: &Path, dest: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Write `value` as JSON to `dest` through a temporary file, creating the
+/// parent folder. Returns `false` and keeps the old file when the write fails.
+pub fn write_json_atomic<T: serde::Serialize>(dest: &Path, value: &T) -> bool {
+    write_json_file(dest, |writer| serde_json::to_writer(writer, value).is_ok())
+}
+
+/// Write `value` as pretty JSON to `dest` through a temporary file. See
+/// [`write_json_atomic`].
+pub fn write_json_atomic_pretty<T: serde::Serialize>(dest: &Path, value: &T) -> bool {
+    write_json_file(dest, |writer| {
+        serde_json::to_writer_pretty(writer, value).is_ok()
+    })
+}
+
+fn write_json_file(dest: &Path, write: impl FnOnce(std::fs::File) -> bool) -> bool {
+    if let Some(dir) = dest.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let Ok((temp, writer)) = atomic_temp_file(dest) else {
+        return false;
+    };
+    if !write(writer) {
+        let _ = std::fs::remove_file(&temp);
+        return false;
+    }
+    commit_atomic_file(&temp, dest).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -998,6 +1105,72 @@ mod tests {
         // 3 + 4 + 5 + 6 bytes in four files, plus one empty folder.
         assert_eq!(stats, (18, 4));
         assert_eq!(with_empty, (18, 5));
+    }
+
+    #[test]
+    fn drive_letters_include_the_temp_drive() {
+        let temp = std::env::temp_dir();
+        let text = temp.to_string_lossy();
+        let letter = text.chars().next().unwrap_or('C').to_ascii_uppercase();
+        assert!(drive_letters().contains(&letter));
+    }
+
+    #[test]
+    fn with_drive_replaces_only_a_drive_prefix() {
+        assert_eq!(
+            with_drive(Path::new(r"D:\Games\App"), 'A'),
+            Some(PathBuf::from(r"A:\Games\App"))
+        );
+        assert_eq!(
+            with_drive(Path::new("d:/Games/App"), 'A'),
+            Some(PathBuf::from("A:/Games/App"))
+        );
+        assert_eq!(with_drive(Path::new(r"Games\App"), 'A'), None);
+        assert_eq!(with_drive(Path::new(r"\\server\share\App"), 'A'), None);
+        assert_eq!(with_drive(Path::new("D:relative"), 'A'), None);
+    }
+
+    #[test]
+    fn find_across_drives_falls_back_to_another_drive() {
+        let base =
+            std::env::temp_dir().join(format!("pergo-drive-fallback-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("Games [OFFLINE]").join("Cyberpunk 2077");
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        let file = dir.join("goggame-1423049311.ico");
+        assert!(std::fs::write(&file, b"ico").is_ok());
+        let actual = file.to_string_lossy().into_owned();
+        let real_drive = actual.chars().next().unwrap_or('C');
+        let fake_drive = if real_drive.eq_ignore_ascii_case(&'Z') {
+            'Y'
+        } else {
+            'Z'
+        };
+        let missing = format!("{fake_drive}{}", &actual[1..]);
+        let drives = [real_drive, fake_drive];
+
+        assert_eq!(
+            find_across_drives(Path::new(&missing), &drives, Path::is_file),
+            Some(PathBuf::from(&actual))
+        );
+        assert_eq!(
+            find_across_drives(Path::new(&actual), &drives, Path::is_file),
+            Some(PathBuf::from(&actual))
+        );
+        let missing_dir = format!("{fake_drive}{}", &dir.to_string_lossy()[1..]);
+        assert_eq!(
+            find_across_drives(Path::new(&missing_dir), &drives, Path::is_dir),
+            Some(dir.clone())
+        );
+        assert_eq!(
+            find_across_drives(Path::new(r"Z:\missing\file.txt"), &drives, Path::is_file),
+            None
+        );
+        assert_eq!(
+            find_across_drives(Path::new(r"relative\path"), &drives, Path::is_file),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

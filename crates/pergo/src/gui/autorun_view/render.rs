@@ -1,10 +1,10 @@
 //! Autorun tab toolbar, table card, and row rendering.
 
-use super::super::PergoApp;
 use super::super::table::{
     Column, GroupedRow, source_group_header, table_cells, table_head_scroll_area, table_row,
     table_virtual_scroll_area, virtual_grouped_body, virtual_table_body,
 };
+use super::super::{PergoApp, workers};
 use super::non_empty;
 use crate::base::model::{AutorunEntry, AutorunKind};
 use crate::base::util;
@@ -78,10 +78,12 @@ impl PergoApp {
                         !compact,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
-                        match util::shell_open("services.msc", "") {
-                            Ok(()) => this.push_log("Opened Windows Services.".to_string()),
-                            Err(e) => this.push_log(format!("    FAIL {e}")),
-                        }
+                        workers::spawn_shell_open(
+                            this.tx.clone(),
+                            "Windows Services".to_string(),
+                            "services.msc".to_string(),
+                            String::new(),
+                        );
                         cx.notify();
                     })),
                 )

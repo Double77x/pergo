@@ -440,7 +440,8 @@ pub fn run_entry(entry: &AutorunEntry, out: &mut dyn FnMut(String)) -> Result<()
         }
         AutorunKind::StartupFile => {
             out(format!("Opening: {}", entry.command));
-            util::shell_open(&entry.command, "")
+            util::shell_open_async(&entry.command, "");
+            Ok(())
         }
         AutorunKind::Service => {
             let name = entry.service_name.as_str();

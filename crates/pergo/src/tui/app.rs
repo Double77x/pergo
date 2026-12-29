@@ -131,6 +131,17 @@ pub enum AppMsg {
         ok: usize,
         fail: usize,
     },
+    /// In-app Windows tool finished.
+    ToolDone {
+        name: String,
+        ok: bool,
+        error: Option<String>,
+    },
+    /// A shell launch finished on a background thread.
+    ShellOpened {
+        label: String,
+        error: Option<String>,
+    },
     /// A batch of extracted icons as `(key, PNG bytes)`.
     ProgramIcons(Vec<(String, Vec<u8>)>),
     UpdateProgress(String),
@@ -151,6 +162,8 @@ pub enum AppMsg {
     },
     /// Result of checking GitHub Releases for a newer Pergo version.
     AppUpdate(Result<crate::sources::update::AppRelease, String>),
+    /// Result of downloading and starting the Pergo self-update.
+    AppUpdateInstalled(Result<(), String>),
 }
 
 #[allow(clippy::struct_excessive_bools)]
@@ -263,8 +276,11 @@ impl App {
             | AppMsg::CleanDone { .. }
             | AppMsg::EvidenceDone { .. }
             | AppMsg::UnrecoverableDone { .. }
+            | AppMsg::ToolDone { .. }
+            | AppMsg::ShellOpened { .. }
             | AppMsg::ProgramIcons(_)
-            | AppMsg::AppUpdate(_) => {}
+            | AppMsg::AppUpdate(_)
+            | AppMsg::AppUpdateInstalled(_) => {}
             AppMsg::UpdateFinished { ok, fail } => {
                 self.mode = Mode::Done;
                 self.status = format!(
