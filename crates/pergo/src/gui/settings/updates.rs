@@ -75,11 +75,26 @@ impl PergoApp {
         cx.notify();
     }
 
-    /// Open a web link in the default browser and log a failure.
-    fn open_url(&mut self, url: &str) {
-        if let Err(e) = crate::base::util::shell_open(url, "") {
-            self.push_log(format!("    FAIL {e}"));
+    /// Download the newest release and restart into it.
+    pub(in crate::gui) fn start_app_update(&mut self, cx: &mut Context<Self>) {
+        if self.app_update_installing {
+            return;
         }
+        let Some(release) = self
+            .app_latest
+            .as_ref()
+            .filter(|release| update::is_newer(update::CURRENT_VERSION, &release.version))
+            .cloned()
+        else {
+            return;
+        };
+        self.app_update_installing = true;
+        self.push_log(format!(
+            "Downloading Pergo {} for the update. The app restarts when it finishes.",
+            release.version
+        ));
+        update::spawn_install(self.tx.clone(), release.sha256.clone());
+        cx.notify();
     }
 
     /// Detail line for a newer release, with its date when known.
@@ -216,7 +231,22 @@ impl PergoApp {
         );
         if let Some(release) = newer {
             let release_url = release.url.clone();
-            let download_url = update::DOWNLOAD_URL.to_string();
+            let detail = if self.app_update_installing {
+                "Pergo restarts when the download finishes.".to_string()
+            } else {
+                "Pergo downloads pergo.exe, replaces this file, and restarts.".to_string()
+            };
+            let update_button = if self.app_update_installing {
+                theme::button("update-now", "Downloading...", ButtonKind::Disabled)
+            } else {
+                theme::button_with_icon(
+                    "update-now",
+                    AssetIconName::ArrowDownToLine,
+                    "Update now",
+                    ButtonKind::Primary,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.start_app_update(cx)))
+            };
             rows.push(
                 div()
                     .h(theme::H_ROW_TALL)
@@ -242,30 +272,17 @@ impl PergoApp {
                                 div()
                                     .text_size(px(12.))
                                     .text_color(theme::text_muted())
-                                    .child(
-                                        "Download pergo.exe and replace the file in its folder.",
-                                    ),
+                                    .child(detail),
                             ),
                     )
                     .child(
                         theme::button("update-release", "Open release", ButtonKind::Standard)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_url(&release_url);
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.open_url(&release_url);
                                 cx.notify();
                             })),
                     )
-                    .child(
-                        theme::button_with_icon(
-                            "update-download",
-                            AssetIconName::ArrowDownToLine,
-                            "Download update",
-                            ButtonKind::Primary,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_url(&download_url);
-                            cx.notify();
-                        })),
-                    )
+                    .child(update_button)
                     .into_any_element(),
             );
         }
@@ -285,10 +302,7 @@ impl PergoApp {
             SharedString::from(recent_changelog(update::CHANGELOG_MD)),
         )
         .w_full()
-        .text_size(theme::FS_13)
-        .on_link_click(|url, _event, _window, _cx| {
-            let _ = crate::base::util::shell_open(url.as_ref(), "");
-        });
+        .text_size(theme::FS_13);
         div()
             .flex()
             .flex_col()
@@ -306,8 +320,8 @@ impl PergoApp {
                             "Open changelog",
                             ButtonKind::Standard,
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_url(&open_url);
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.open_url(&open_url);
                             cx.notify();
                         })),
                     ),

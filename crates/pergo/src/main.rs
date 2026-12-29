@@ -17,7 +17,7 @@ use crossterm::terminal::{
 };
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
-use sources::{inventory, scan};
+use sources::{inventory, scan, update};
 use std::io;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -32,6 +32,15 @@ fn main() -> anyhow::Result<()> {
             .get(pos + 1)
             .map_or(2, |path| elevate::run_helper(path));
         std::process::exit(code);
+    }
+    // Hidden mode: the downloaded update replaces the old exe and restarts it.
+    if let Some(pos) = args.iter().position(|a| a == update::APPLY_UPDATE_FLAG) {
+        let pid = args
+            .get(pos + 1)
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(0);
+        let target = args.get(pos + 2).map_or("", String::as_str);
+        std::process::exit(update::run_apply_helper(pid, target));
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         console::attach_parent();
@@ -61,6 +70,10 @@ fn main() -> anyhow::Result<()> {
     // more UAC prompts. Stay unelevated when the user says no.
     if elevate::relaunch_elevated() {
         return Ok(());
+    }
+    // Remove a leftover update download from an earlier update attempt.
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::fs::remove_file(update::update_path(&exe));
     }
     gui::run();
     Ok(())

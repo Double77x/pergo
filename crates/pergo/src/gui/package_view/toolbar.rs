@@ -26,7 +26,7 @@ impl PergoApp {
             self.scan_frac()
         };
         let frac_text = if updating {
-            format!("{:.0}%", (frac * 100.0).clamp(0.0, 100.0))
+            util::format_percent(frac)
         } else {
             format!("{}/{}", util::format_count(cur), util::format_count(tot))
         };

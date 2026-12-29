@@ -7,8 +7,9 @@ use super::table::{MAX_WIDTH, fit_widths};
 use crate::base::model::Package;
 use crate::sources::release::{days_old, info_key};
 use crate::tui::app::ItemState;
+use crate::ui::icons;
 use crate::ui::theme;
-use crate::ui::widgets::{column_label, source_color, source_icon, truncated_text};
+use crate::ui::widgets::{app_icon, column_label, source_color, source_icon, truncated_text};
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
@@ -33,29 +34,32 @@ pub(super) enum Column {
 pub(super) enum ExtraColumn {
     Publisher,
     Homepage,
-    Description,
 }
 
 impl ExtraColumn {
-    pub(super) const ALL: [Self; 3] = [Self::Publisher, Self::Homepage, Self::Description];
+    pub(super) const ALL: [Self; 2] = [Self::Publisher, Self::Homepage];
 
     fn key(self) -> &'static str {
         match self {
             Self::Publisher => "publisher",
             Self::Homepage => "homepage",
-            Self::Description => "description",
         }
     }
 }
 
 impl Column {
-    const BASE: [Self; 6] = [
+    /// All Updates columns in default popover order. Optional columns listed
+    /// here still need opt-in through `ExtraColumn`.
+    const DEFAULT_ORDER: [Self; 9] = [
         Self::Name,
         Self::Id,
+        Self::Description,
+        Self::Publisher,
         Self::Version,
         Self::Available,
         Self::Released,
         Self::Source,
+        Self::Homepage,
     ];
 
     fn from_key(key: &str) -> Option<Self> {
@@ -96,7 +100,7 @@ impl Column {
             Self::Released => "Released",
             Self::Source => "Source",
             Self::Publisher => "Publisher",
-            Self::Homepage => "Homepage",
+            Self::Homepage => "Website",
             Self::Description => "Description",
         }
     }
@@ -149,7 +153,8 @@ impl Render for ColumnDrag {
 impl PergoApp {
     /// Visible table columns for the Updates table, in saved order.
     pub(super) fn visible_columns(&self) -> Vec<Column> {
-        let defaults: Vec<&'static str> = Column::BASE.iter().map(|col| col.key()).collect();
+        let defaults: Vec<&'static str> =
+            Column::DEFAULT_ORDER.iter().map(|col| col.key()).collect();
         let extras: Vec<&'static str> = ExtraColumn::ALL.iter().map(|col| col.key()).collect();
         self.config
             .visible_columns_for("updates", &defaults, &extras)
@@ -468,10 +473,23 @@ impl PergoApp {
             .zip(widths.iter().copied())
             .map(|(col, width)| {
                 let inner: AnyElement = match col {
-                    Column::Name => truncated_text(("pkg-name", i), p.name.clone())
-                        .text_size(theme::FS_14)
-                        .text_color(theme::text())
-                        .into_any_element(),
+                    Column::Name => {
+                        let icon = self.icons.get(&icons::package_key(p));
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .w_full()
+                            .min_w_0()
+                            .child(app_icon(icon))
+                            .child(
+                                truncated_text(("pkg-name", i), p.name.clone())
+                                    .flex_1()
+                                    .text_size(theme::FS_14)
+                                    .text_color(theme::text()),
+                            )
+                            .into_any_element()
+                    }
                     Column::Id => truncated_text(("pkg-id", i), p.id.clone())
                         .text_size(px(13.))
                         .text_color(theme::text_muted())
@@ -583,7 +601,8 @@ impl PergoApp {
         compact: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let defaults: Vec<&'static str> = Column::BASE.iter().map(|col| col.key()).collect();
+        let defaults: Vec<&'static str> =
+            Column::DEFAULT_ORDER.iter().map(|col| col.key()).collect();
         let extras: Vec<&'static str> = ExtraColumn::ALL.iter().map(|col| col.key()).collect();
         let entries: Vec<ColumnMenuEntry> = self
             .config
@@ -617,5 +636,57 @@ impl PergoApp {
             !compact,
             cx.entity().downgrade(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Column, ExtraColumn};
+    use crate::base::config::Config;
+
+    #[test]
+    fn default_columns_match_requested_layout() {
+        let order: Vec<&str> = Column::DEFAULT_ORDER.iter().map(|col| col.key()).collect();
+        assert_eq!(
+            order,
+            vec![
+                "name",
+                "id",
+                "description",
+                "publisher",
+                "version",
+                "available",
+                "released",
+                "source",
+                "homepage"
+            ]
+        );
+        let extras: Vec<&str> = ExtraColumn::ALL.iter().map(|col| col.key()).collect();
+        let mut config = Config::default();
+        assert_eq!(
+            config.visible_columns_for("updates", &order, &extras),
+            vec![
+                "name",
+                "id",
+                "description",
+                "version",
+                "available",
+                "released",
+                "source"
+            ]
+        );
+        config.toggle_all_columns("updates", &order, &extras, true);
+        assert_eq!(
+            config.visible_columns_for("updates", &order, &extras).len(),
+            9
+        );
+        assert_eq!(
+            config
+                .extra_columns
+                .iter()
+                .filter(|key| key.as_str() == "updates.publisher")
+                .count(),
+            1
+        );
     }
 }

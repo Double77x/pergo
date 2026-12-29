@@ -1,10 +1,24 @@
-//! Pergo self-update check from GitHub Releases and the bundled changelog.
+//! Pergo self-update from GitHub Releases and the bundled changelog.
 
+use crate::base::util::wide;
 use crate::managers::command;
 use crate::tui::app::AppMsg;
 use serde_json::Value;
+use std::ffi::OsStr;
+use std::fs;
+use std::io::Read;
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::thread;
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+use windows::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MoveFileExW};
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+};
+use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+use windows::core::PCWSTR;
 
 /// Installed version of this build.
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -13,6 +27,16 @@ pub const RELEASES_URL: &str = "https://github.com/Double77x/pergo/releases";
 /// Direct download of the latest portable exe.
 pub const DOWNLOAD_URL: &str =
     "https://github.com/Double77x/pergo/releases/latest/download/pergo.exe";
+/// Command-line flag for the hidden helper that swaps in a downloaded update.
+pub const APPLY_UPDATE_FLAG: &str = "--apply-update";
+/// File name of the downloaded update next to the running app.
+pub const UPDATE_FILE: &str = "pergo.update.exe";
+/// Smallest plausible size of a release exe, to reject error pages.
+const MIN_UPDATE_BYTES: u64 = 1_000_000;
+/// How long the helper waits for the old app process to exit.
+const WAIT_EXIT_MS: u32 = 30_000;
+/// How long the helper retries the file move over the old exe.
+const REPLACE_WAIT: Duration = Duration::from_secs(15);
 /// Latest stable release from the GitHub API.
 const LATEST_URL: &str = "https://api.github.com/repos/Double77x/pergo/releases/latest";
 /// Public changelog page in the repository root.
@@ -35,6 +59,8 @@ pub struct AppRelease {
     pub date: String,
     /// Release notes in Markdown.
     pub notes: String,
+    /// SHA-256 of the release `pergo.exe`, when GitHub publishes a digest.
+    pub sha256: Option<String>,
 }
 
 /// Parse the numeric part of a version tag such as `v1.2.3` or `1.2`.
@@ -102,7 +128,22 @@ fn parse_release(value: &Value) -> Option<AppRelease> {
         url,
         date,
         notes,
+        sha256: release_asset_sha256(value),
     })
+}
+
+/// SHA-256 digest of the `pergo.exe` release asset, when GitHub publishes it.
+fn release_asset_sha256(value: &Value) -> Option<String> {
+    value
+        .get("assets")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|asset| asset.get("name").and_then(Value::as_str) == Some("pergo.exe"))?
+        .get("digest")
+        .and_then(Value::as_str)?
+        .strip_prefix("sha256:")
+        .map(str::to_ascii_lowercase)
+        .filter(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Parse the response of the latest-release endpoint.
@@ -151,9 +192,255 @@ pub fn spawn_check(tx: Sender<AppMsg>) {
     });
 }
 
+/// Download the newest release and start the update helper on a background
+/// thread.
+pub fn spawn_install(tx: Sender<AppMsg>, sha256: Option<String>) {
+    thread::spawn(move || {
+        let result = install_latest(sha256.as_deref());
+        let _ = tx.send(AppMsg::AppUpdateInstalled(result));
+    });
+}
+
+/// Path of the downloaded update next to the running exe.
+pub fn update_path(exe: &Path) -> PathBuf {
+    exe.with_file_name(UPDATE_FILE)
+}
+
+/// Download the latest portable exe next to this one and start the helper that
+/// swaps it in after this process exits. Returns `Ok(())` when the helper is
+/// running; the caller must then quit so the helper can replace the exe.
+pub fn install_latest(sha256: Option<&str>) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("could not find the Pergo exe: {e}"))?;
+    if exe.parent().is_none() {
+        return Err("could not find the Pergo folder.".to_string());
+    }
+    let download = update_path(&exe);
+    download_exe(&download)?;
+    if let Some(expected) = sha256 {
+        let actual = file_sha256(&download);
+        if !actual.is_some_and(|hex| hex.eq_ignore_ascii_case(expected)) {
+            let _ = fs::remove_file(&download);
+            return Err("The update download did not match the release hash.".to_string());
+        }
+    }
+    let target = exe.to_string_lossy().into_owned();
+    let started = command(download.to_string_lossy().as_ref())
+        .arg(APPLY_UPDATE_FLAG)
+        .arg(std::process::id().to_string())
+        .arg(&target)
+        .spawn();
+    if let Err(e) = started {
+        let _ = fs::remove_file(&download);
+        return Err(format!("could not start the update helper: {e}"));
+    }
+    Ok(())
+}
+
+/// Download `DOWNLOAD_URL` to `dest` and check that it looks like an exe.
+fn download_exe(dest: &Path) -> Result<(), String> {
+    let _ = fs::remove_file(dest);
+    let dest_text = dest.to_string_lossy().into_owned();
+    let out = command("curl.exe")
+        .args([
+            "-f",
+            "-L",
+            "--retry",
+            "1",
+            "--max-time",
+            "300",
+            "-o",
+            dest_text.as_str(),
+            DOWNLOAD_URL,
+        ])
+        .output()
+        .map_err(|e| format!("could not run curl: {e}"))?;
+    if !out.status.success() {
+        let _ = fs::remove_file(dest);
+        return Err(
+            "Could not download the update. Check the connection and folder permissions."
+                .to_string(),
+        );
+    }
+    let size = fs::metadata(dest)
+        .map_err(|e| format!("could not read the update download: {e}"))?
+        .len();
+    if size < MIN_UPDATE_BYTES {
+        let _ = fs::remove_file(dest);
+        return Err("The update download is not a valid Pergo exe.".to_string());
+    }
+    let mut file =
+        fs::File::open(dest).map_err(|e| format!("could not read the update download: {e}"))?;
+    let mut magic = [0u8; 2];
+    let mz = file.read_exact(&mut magic).is_ok() && &magic == b"MZ";
+    drop(file);
+    if !mz {
+        let _ = fs::remove_file(dest);
+        return Err("The update download is not a valid Pergo exe.".to_string());
+    }
+    Ok(())
+}
+
+/// SHA-256 of a file via Windows `certutil`. Returns `None` when unavailable.
+fn file_sha256(path: &Path) -> Option<String> {
+    let path_text = path.to_string_lossy().into_owned();
+    let out = command("certutil.exe")
+        .args(["-hashfile", path_text.as_str(), "SHA256"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    parse_certutil_sha256(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Hex SHA-256 line from `certutil -hashfile` output.
+fn parse_certutil_sha256(text: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .find(|line| line.len() == 64 && line.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase)
+}
+
+/// Entry point for the hidden helper (`pergo.update.exe --apply-update <pid>
+/// <target>`). Waits for the old app to exit, replaces it with this exe, and
+/// starts it again. Returns the process exit code.
+pub fn run_apply_helper(pid: u32, target: &str) -> i32 {
+    let target = PathBuf::from(target);
+    if target.as_os_str().is_empty() {
+        return 2;
+    }
+    if pid != 0 && !wait_for_exit(pid) {
+        // The old app is still open; leave it alone.
+        return 1;
+    }
+    let Ok(current) = std::env::current_exe() else {
+        show_error("Pergo could not find the downloaded update file.");
+        let _ = start_exe(&target);
+        return 1;
+    };
+    if let Err(e) = replace_exe(&current, &target) {
+        show_error(&format!("Pergo could not install the update: {e}"));
+        let _ = start_exe(&target);
+        return 1;
+    }
+    if let Err(e) = start_exe(&target) {
+        show_error(&format!("Pergo updated, but could not restart: {e}"));
+        return 1;
+    }
+    0
+}
+
+/// Wait up to [`WAIT_EXIT_MS`] for process `pid` to exit. True when it is gone.
+fn wait_for_exit(pid: u32) -> bool {
+    let handle = {
+        #[allow(unsafe_code)]
+        unsafe {
+            OpenProcess(
+                PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                false,
+                pid,
+            )
+        }
+    };
+    let Ok(handle) = handle else {
+        return true;
+    };
+    let wait = {
+        #[allow(unsafe_code)]
+        unsafe {
+            WaitForSingleObject(handle, WAIT_EXIT_MS)
+        }
+    };
+    #[allow(unsafe_code)]
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    wait == WAIT_OBJECT_0
+}
+
+/// Move `source` over `target`, retrying while Windows or a scanner holds the
+/// old file. Falls back to a copy when the move of the running helper fails.
+fn replace_exe(source: &Path, target: &Path) -> Result<(), String> {
+    let deadline = Instant::now() + REPLACE_WAIT;
+    loop {
+        match move_file_replace(source, target) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                if Instant::now() >= deadline {
+                    return copy_replace(source, target).map_err(|_| e);
+                }
+                thread::sleep(Duration::from_millis(150));
+            }
+        }
+    }
+}
+
+/// Move a file over another file with `MoveFileExW`.
+fn move_file_replace(source: &Path, target: &Path) -> Result<(), String> {
+    let from = wide_os(source.as_os_str());
+    let to = wide_os(target.as_os_str());
+    let result = {
+        #[allow(unsafe_code)]
+        unsafe {
+            MoveFileExW(
+                PCWSTR(from.as_ptr()),
+                PCWSTR(to.as_ptr()),
+                MOVEFILE_REPLACE_EXISTING,
+            )
+        }
+    };
+    result.map_err(|e| e.message())
+}
+
+/// Copy the downloaded exe next to the target, then move it into place.
+fn copy_replace(source: &Path, target: &Path) -> Result<(), String> {
+    let staged = PathBuf::from(format!("{}.new", target.display()));
+    fs::copy(source, &staged).map_err(|e| format!("could not copy the new exe: {e}"))?;
+    match move_file_replace(&staged, target) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = fs::remove_file(&staged);
+            Err(e)
+        }
+    }
+}
+
+/// Start the updated exe again.
+fn start_exe(target: &Path) -> Result<(), String> {
+    let mut cmd = command(target.to_string_lossy().as_ref());
+    if let Some(dir) = target.parent() {
+        cmd.current_dir(dir);
+    }
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not start {}: {e}", target.display()))
+}
+
+/// Show a native error box from the hidden update helper.
+fn show_error(text: &str) {
+    let body = wide(text);
+    let caption = wide("Pergo");
+    #[allow(unsafe_code)]
+    unsafe {
+        MessageBoxW(
+            None,
+            PCWSTR(body.as_ptr()),
+            PCWSTR(caption.as_ptr()),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
+/// UTF-16 with trailing NUL, for Windows API paths.
+fn wide_os(s: &OsStr) -> Vec<u16> {
+    s.encode_wide().chain(std::iter::once(0)).collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{CHANGELOG_MD, CHANGELOG_URL, is_newer, parse_latest, parse_version};
+    use super::{
+        CHANGELOG_MD, CHANGELOG_URL, is_newer, parse_certutil_sha256, parse_latest, parse_version,
+    };
 
     #[test]
     fn version_compare_handles_tags_and_short_versions() {
@@ -169,14 +456,43 @@ mod tests {
 
     #[test]
     fn latest_release_parses_and_reports_api_errors() {
-        let json = r###"{"tag_name":"v0.2.0","name":"Pergo v0.2.0","html_url":"https://github.com/Double77x/pergo/releases/tag/v0.2.0","published_at":"2026-12-28T10:00:00Z","body":"## Changes\n* Added updates","draft":false,"prerelease":false}"###;
+        let json = r###"{"tag_name":"v0.2.0","name":"Pergo v0.2.0","html_url":"https://github.com/Double77x/pergo/releases/tag/v0.2.0","published_at":"2026-12-28T10:00:00Z","body":"## Changes\n* Added updates","draft":false,"prerelease":false,"assets":[{"name":"pergo.exe","digest":"sha256:a2923ab007f1204707034db487fff0a5020907e4accfa7a93f6faf6b93ee4f8e"},{"name":"pergo.exe.sha256"}]}"###;
         let release = parse_latest(json).unwrap_or_default();
         assert_eq!(release.version, "0.2.0");
         assert_eq!(release.tag, "v0.2.0");
         assert_eq!(release.date, "2026-12-28");
         assert_eq!(release.notes, "## Changes\n* Added updates");
+        assert_eq!(
+            release.sha256.as_deref(),
+            Some("a2923ab007f1204707034db487fff0a5020907e4accfa7a93f6faf6b93ee4f8e")
+        );
+        assert!(parse_latest(r#"{"tag_name":"v0.3.0"}"#).is_ok_and(|r| r.sha256.is_none()));
         assert!(parse_latest(r#"{"message":"Not Found"}"#).is_err());
         assert!(parse_latest("<html>").is_err());
+    }
+
+    #[test]
+    fn reads_sha256_from_certutil_output() {
+        let text = "SHA256 hash of file C:\\x\\pergo.exe:\r\nA2923AB007F1204707034DB487FFF0A5020907E4ACCFA7A93F6FAF6B93EE4F8E\r\nCertUtil: -hashfile command completed successfully.\r\n";
+        assert_eq!(
+            parse_certutil_sha256(text).as_deref(),
+            Some("a2923ab007f1204707034db487fff0a5020907e4accfa7a93f6faf6b93ee4f8e")
+        );
+        assert!(parse_certutil_sha256("no hash here").is_none());
+    }
+
+    #[test]
+    fn replace_exe_moves_new_file_over_old() {
+        let dir = std::env::temp_dir().join(format!("pergo-update-test-{}", std::process::id()));
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        let source = dir.join(super::UPDATE_FILE);
+        let target = dir.join("pergo.exe");
+        assert!(std::fs::write(&source, b"new").is_ok());
+        assert!(std::fs::write(&target, b"old").is_ok());
+        assert!(super::replace_exe(&source, &target).is_ok());
+        assert_eq!(std::fs::read(&target).unwrap_or_default(), b"new");
+        assert!(!source.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
