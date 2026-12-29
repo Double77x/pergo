@@ -106,17 +106,9 @@ impl PackageManager for Winget {
         Ok(false)
     }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        let mut missing = false;
-        let mut held = Vec::new();
+        let mut first = UpgradeAttempt::default();
         let status = {
-            let mut log = |line: String| {
-                if is_no_installed_package(&line) {
-                    missing = true;
-                    held.push(line);
-                } else {
-                    out(line);
-                }
-            };
+            let mut log = |line: String| first.log(line, out);
             let mut cmd = upgrade_command(pkg, false);
             run_streaming(&mut cmd, &mut log)?
         };
@@ -125,25 +117,28 @@ impl PackageManager for Winget {
         }
         let name = pkg.name.trim();
         let can_retry = !name.is_empty() && !name.eq_ignore_ascii_case(pkg.id.trim());
-        if (missing || status.code() == Some(NO_INSTALLED_PACKAGE)) && can_retry {
+        if (first.missing || status.code() == Some(NO_INSTALLED_PACKAGE)) && can_retry {
             // winget may fail to match an MSI/ARP package installed outside
             // winget when filtered by id. Retry with the exact listed name.
-            let mut cmd = upgrade_command(pkg, true);
-            match run_streaming(&mut cmd, out) {
-                Ok(status) if status.success() => return Ok(()),
-                Ok(status) => return Err(format!("exit code {:?}", status.code())),
+            let mut retry = UpgradeAttempt::default();
+            let result = {
+                let mut log = |line: String| retry.log(line, out);
+                let mut cmd = upgrade_command(pkg, true);
+                run_streaming(&mut cmd, &mut log)
+            };
+            let status = match result {
+                Ok(status) => status,
                 Err(e) => {
-                    for line in held {
-                        out(line);
-                    }
+                    first.flush(out);
                     return Err(e);
                 }
+            };
+            if status.success() {
+                return Ok(());
             }
+            return Err(retry.error(status.code(), out));
         }
-        for line in held {
-            out(line);
-        }
-        Err(format!("exit code {:?}", status.code()))
+        Err(first.error(status.code(), out))
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         let mut cmd = command("winget");
@@ -189,10 +184,59 @@ impl PackageManager for Winget {
 /// Winget exit code when no installed package matches the input criteria.
 const NO_INSTALLED_PACKAGE: i32 = -1_978_335_212;
 
+/// Winget exit code when the new version uses a different install technology.
+const INSTALLER_TYPE_CHANGED: i32 = -1_978_335_090;
+
 /// True when a winget output line says no installed package matched.
 fn is_no_installed_package(line: &str) -> bool {
     line.to_ascii_lowercase()
         .contains("no installed package found matching input criteria")
+}
+
+/// True when a winget output line says the new version uses a different
+/// install technology than the installed one.
+fn is_installer_type_changed(line: &str) -> bool {
+    let line = line.to_ascii_lowercase();
+    (line.contains("install technology") || line.contains("installation technology"))
+        && (line.contains("different") || line.contains("differ"))
+}
+
+/// Output state for one winget upgrade try. It holds back the "no installed
+/// package" line so a retry can replace it, and drops the installer-type line
+/// so the error can show one clear message instead.
+#[derive(Default)]
+struct UpgradeAttempt {
+    missing: bool,
+    changed_type: bool,
+    held: Vec<String>,
+}
+
+impl UpgradeAttempt {
+    fn log(&mut self, line: String, out: &mut dyn FnMut(String)) {
+        if is_no_installed_package(&line) {
+            self.missing = true;
+            self.held.push(line);
+        } else if is_installer_type_changed(&line) {
+            self.changed_type = true;
+            self.held.push(line);
+        } else {
+            out(line);
+        }
+    }
+
+    fn flush(&mut self, out: &mut dyn FnMut(String)) {
+        for line in self.held.drain(..) {
+            out(line);
+        }
+    }
+
+    fn error(&mut self, code: Option<i32>, out: &mut dyn FnMut(String)) -> String {
+        if self.changed_type || code == Some(INSTALLER_TYPE_CHANGED) {
+            return "the new version uses a different install method. Uninstall the old version, then install the new version.".to_string();
+        }
+        self.flush(out);
+        format!("exit code {code:?}")
+    }
 }
 
 /// Build the winget upgrade command, filtered by id or by exact listed name.
@@ -513,7 +557,8 @@ fn parse_rows(text: &str, default_source: Option<&str>, managed_only: bool) -> V
 #[cfg(test)]
 mod tests {
     use super::{
-        WingetInstalled, is_no_installed_package, is_winget_owned, local_identifier_ref,
+        INSTALLER_TYPE_CHANGED, NO_INSTALLED_PACKAGE, UpgradeAttempt, WingetInstalled,
+        is_installer_type_changed, is_no_installed_package, is_winget_owned, local_identifier_ref,
         parse_details, upgrade_command,
     };
     use crate::base::model::Package;
@@ -551,6 +596,40 @@ mod tests {
             "No installed package found matching input criteria."
         ));
         assert!(!is_no_installed_package("No applicable update found."));
+    }
+
+    #[test]
+    fn reports_installer_type_change_in_plain_words() {
+        let raw = "A newer version was found, but the install technology is different from the current version installed. Please uninstall the package and install the newer version.";
+        assert!(is_installer_type_changed(raw));
+        let mut attempt = UpgradeAttempt::default();
+        let mut lines = Vec::new();
+        {
+            let mut out = |line: String| lines.push(line);
+            attempt.log(raw.to_string(), &mut out);
+            let error = attempt.error(Some(INSTALLER_TYPE_CHANGED), &mut out);
+            assert_eq!(
+                error,
+                "the new version uses a different install method. Uninstall the old version, then install the new version."
+            );
+        }
+        {
+            let mut out = |line: String| lines.push(line);
+            let mut localized = UpgradeAttempt::default();
+            let error = localized.error(Some(INSTALLER_TYPE_CHANGED), &mut out);
+            assert!(error.contains("different install method"));
+            let mut missing = UpgradeAttempt::default();
+            missing.log(
+                "No installed package found matching input criteria.".to_string(),
+                &mut out,
+            );
+            let error = missing.error(Some(NO_INSTALLED_PACKAGE), &mut out);
+            assert_eq!(error, "exit code Some(-1978335212)");
+        }
+        assert_eq!(
+            lines,
+            vec!["No installed package found matching input criteria.".to_string()]
+        );
     }
 
     const DETAILS: &str = "(1/4) Example Tool [Example.Tool]\r\n\
