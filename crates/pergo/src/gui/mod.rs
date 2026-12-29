@@ -4,7 +4,7 @@
 //! sidebar card, the main work card, and a log card with 8 px gaps. Rows are
 //! 32 px high with a rounded wash.
 
-use crate::base::config::Config;
+use crate::base::config::{Config, DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE};
 use crate::base::model::{
     AutorunEntry, BackupEntry, BrokenEntry, CleanItem, EvidenceDrive, InstalledItem, JunkCategory,
     JunkGroup, LeftoverItem, Package, UnrecoverableItem, WindowInfo,
@@ -60,6 +60,8 @@ mod state;
 mod table;
 mod tools_view;
 mod workers;
+
+actions!(pergo, [RefreshView, DismissModal]);
 
 /// Pick singular or plural text for a count.
 pub(super) fn plural(n: usize, one: &'static str, many: &'static str) -> &'static str {
@@ -498,6 +500,10 @@ pub struct PergoApp {
     busy: Option<String>,
     /// Start of the current lightweight scan (`busy`), for its progress pulse.
     busy_started: Option<Instant>,
+    /// Debounce token for saving the main window size after a resize.
+    window_size_seq: u64,
+    /// True when the saved window size changed and is not written yet.
+    window_size_dirty: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -507,7 +513,38 @@ pub fn run() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {
             gpui_kit::init(cx);
+            cx.bind_keys([
+                KeyBinding::new("ctrl-r", RefreshView, None),
+                KeyBinding::new("escape", DismissModal, None),
+            ]);
+            // Global action handlers run even when no element has focus. A root
+            // element handler is skipped when the focus path starts above it.
+            let app_slot: Rc<RefCell<Option<WeakEntity<PergoApp>>>> = Rc::new(RefCell::new(None));
+            let refresh_slot = Rc::clone(&app_slot);
+            cx.on_action(move |_: &RefreshView, cx: &mut App| {
+                let app = refresh_slot.borrow().clone();
+                if let Some(app) = app {
+                    let _ = app.update(cx, PergoApp::refresh_shortcut);
+                }
+            });
+            let dismiss_slot = Rc::clone(&app_slot);
+            cx.on_action(move |_: &DismissModal, cx: &mut App| {
+                let app = dismiss_slot.borrow().clone();
+                let Some(weak) = app else {
+                    return;
+                };
+                cx.defer(move |cx| {
+                    let Some(app) = weak.upgrade() else {
+                        return;
+                    };
+                    let _ = cx.with_window(app.entity_id(), |window, cx| {
+                        app.update(cx, |this, cx| this.dismiss_modal(window, cx));
+                    });
+                });
+            });
             let config = Config::load();
+            let [window_width, window_height] =
+                config.saved_window_size().unwrap_or(DEFAULT_WINDOW_SIZE);
             theme::apply(cx);
             theme::set_font(cx, config.font_family.as_deref());
             // Pick the window appearance for the material this PC can draw.
@@ -516,7 +553,7 @@ pub fn run() {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
-                    size(px(1180.), px(760.)),
+                    size(px(window_width), px(window_height)),
                     cx,
                 ))),
                 titlebar: Some(TitlebarOptions {
@@ -525,19 +562,21 @@ pub fn run() {
                     ..Default::default()
                 }),
                 window_decorations: Some(WindowDecorations::Client),
-                window_min_size: Some(size(px(900.), px(560.))),
+                window_min_size: Some(size(px(MIN_WINDOW_SIZE[0]), px(MIN_WINDOW_SIZE[1]))),
                 // Non-opaque appearances let GPUI clear to transparent so the
                 // backdrop shows through; `PergoApp` applies the DWM material.
                 window_background: initial_backdrop.window_background(),
                 ..Default::default()
             };
-            gpui_kit::open_window(options, cx, |window, cx| {
+            gpui_kit::open_window(options, cx, move |window, cx| {
                 // `TitlebarOptions.title` is not applied as the Win32 window
                 // text in client-decorations mode, so set it explicitly or
                 // the taskbar falls back to showing "pergo.exe".
                 window.set_window_title("Pergo");
                 window.activate_window();
-                cx.new(|cx| PergoApp::new(window, cx))
+                let app = cx.new(|cx| PergoApp::new(window, cx));
+                *app_slot.borrow_mut() = Some(app.downgrade());
+                app
             })
             .detach_and_log_err(cx);
         });

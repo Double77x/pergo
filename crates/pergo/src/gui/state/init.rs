@@ -142,6 +142,13 @@ impl PergoApp {
                 }
             },
         );
+        let window_bounds_sub = cx.observe_window_bounds(window, |this, window, cx| {
+            this.on_window_resized(window, cx);
+        });
+        let quit_sub = cx.on_app_quit(|this, _| {
+            this.flush_window_size();
+            async {}
+        });
         let theme_name = themes::effective_palette(&config).1;
         let mut initial_log: Vec<LogLine> = Vec::new();
         if config.run_as_admin && !elevate::is_elevated() {
@@ -277,6 +284,8 @@ impl PergoApp {
             stop_requested: false,
             busy: None,
             busy_started: None,
+            window_size_seq: 0,
+            window_size_dirty: false,
             _subscriptions: vec![
                 sub,
                 font_sub,
@@ -285,6 +294,8 @@ impl PergoApp {
                 help_sub,
                 glass_sub,
                 uninstalled_sub,
+                window_bounds_sub,
+                quit_sub,
             ],
         };
         if app.config.auto_save_logs {
