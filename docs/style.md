@@ -58,15 +58,15 @@ later. Read this guide before you change the GUI.
     or a real user action.
 20. **Reuse components.** Use `theme` tokens, `widgets::truncated_text`,
     `widgets::column_label`, `widgets::check_slot`, `widgets::source_icon`,
-    `theme::button`, `theme::button_with_icon`, `widgets::toolbar_group`, and
-    the shared table helpers (`table_row`, `table_cells`,
+    `theme::button`, `theme::button_with_icon`, `widgets::toolbar_group`,
+    `widgets::menu_item`, and the shared table helpers (`table_row`, `table_cells`,
     `virtual_table_body`). Do not hand-roll a new version of an existing
     component.
 21. **Write headings in sentence case.** Card headings, toolbar titles,
     table headers and section labels use sentence case ("Upgrades", "Log",
     "Package ID"). Do not use uppercase or letter spacing.
-22. **Show a preview pane.** Updates, Installed and Install show a right
-    preview card for the selected row (22% of the window, 248 to 340 px).
+22. **Show a preview pane.** Updates, Installed, Caches and Install show a
+    right preview card for the selected row (22% of the window, 248 to 340 px).
     It holds a source-colored tile, the name, the main actions, an Info
     block and a wrapped description. With many rows selected it shows the
     current item's details and a `previous / next` pager pinned to the bottom
@@ -74,7 +74,10 @@ later. Read this guide before you change the GUI.
     no row is selected and opens again when a row is selected while the
     Details toggle is on. Primary actions stay beside one bordered
     `widgets::toolbar_group` badge for the icon actions, and the row wraps
-    on narrow panes. The Details toolbar button toggles it and sits at the
+    on narrow panes. When two icon actions share one icon, show a short text
+    label beside the icon (Caches shows `Name`, `Command`, and `Path` beside
+    the Copy icon) and keep the full action name in the tooltip. The Details
+    toolbar button toggles it and sits at the
     far right of the toolbar, next to the pane it opens. It hides itself
     when the list is under 440 px.
 23. **Keep the log compact.** The log starts as a closed 38 px card with the
@@ -235,6 +238,9 @@ Every table uses this standard:
   rows and cards are separated by a 4 px gap (`ROW_GAP`, `CARD_GAP`).
 - Source columns and source sidebars use `widgets::source_icon` (the package
   manager or source logo) beside the source-colored label.
+- Rows show a 20 px app icon (`widgets::app_icon`) before the name when one is
+  available, with the shared box icon as fallback. The details pane shows the
+  app icon in `preview::icon_tile`, with the source tile as fallback.
 - Show counts and file totals with comma thousands separators
   (`util::format_count` / `util::format_thousands`): `273,279`, `1,234,567`.
   Sizes keep `util::format_bytes` (`1.5 GB`); compact download counts
