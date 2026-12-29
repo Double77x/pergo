@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::*;
 
-const HELP_SECTIONS: [(&str, &[(&str, &str)]); 6] = [
+const HELP_SECTIONS: [(&str, &[(&str, &str)]); 7] = [
     (
         "Updates",
         &[
@@ -25,6 +25,10 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 6] = [
             (
                 "Update",
                 "Press Update selected to update packages one at a time and watch the log.",
+            ),
+            (
+                "Logs",
+                "The log keeps every action in the session, so queued actions add to it. Each run starts with a coloured marker, a divider, and two blank lines. Errors show in red and finished steps in green. Turn on Auto-save logs in Settings > General to save each session in the logs folder.",
             ),
             (
                 "Search",
@@ -58,10 +62,6 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 6] = [
             (
                 "Leftovers later",
                 "Programs you uninstall with Pergo stay in Settings under Uninstalled. Scan leftovers later for one program or all of them.",
-            ),
-            (
-                "Remove entry",
-                "Registry rows can remove only their registry entry. Program files stay on disk.",
             ),
         ],
     ),
@@ -121,15 +121,15 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 6] = [
         &[
             (
                 "Windows tools",
-                "Open a Windows tool such as Task Manager, Device Manager, or Disk Management.",
+                "Search the list by tool name or command. Network commands, Check Disk, System File Checker, and DISM tools run in the Pergo log. The repair tools need administrator rights. Use Stop to end them. Other tools open in their own window.",
             ),
             (
                 "Cleaners",
                 "Browsers, Office, and Windows cleaners scan and clear history and trace items. Press Scan, then Clear selected.",
             ),
             (
-                "Evidence remover",
-                "Overwrites free space with zeros. Deleted data cannot be recovered.",
+                "Zero Write and Trim",
+                "Lists local disks and external drives and detects hard disks, SSDs, and flash drives. Hard disks get Zero write: one temporary file overwrites free space with zeros for 1 to 3 passes, keeps 32 MB free, and is deleted when done. SSDs and supported USB drives get Trim, which writes no data and adds very little wear. Flash drives without Trim support cannot be selected. Trim needs administrator rights and is not a secure erase. Existing files are not changed. 1 zero-write pass is enough, and more passes only add time. To erase a whole SSD, use Windows Sanitize or crypto erase on a data disk. Encryption from the start protects free space better.",
             ),
             (
                 "Unrecoverable delete",
@@ -145,7 +145,7 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 6] = [
             ),
             (
                 "Data folder",
-                "Settings > General shows the folder for settings, backups, themes, and cache. It is %APPDATA%\\pergo by default. Change folder moves all files to the new folder.",
+                "Settings > General shows the folder for settings, backups, logs, themes, and cache. It is %APPDATA%\\pergo by default. Change folder moves all files to the new folder.",
             ),
             (
                 "Administrator",
@@ -158,6 +158,19 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 6] = [
             (
                 "Appearance",
                 "Open Settings to change the theme from installed VS Code themes or a theme file, or to pick a font.",
+            ),
+        ],
+    ),
+    (
+        "Shortcuts",
+        &[
+            (
+                "Refresh",
+                "Press Ctrl+R to refresh the current view, like Refresh in the sidebar.",
+            ),
+            (
+                "Close a dialog",
+                "Press Esc to close Settings or the open dialog.",
             ),
         ],
     ),
@@ -312,7 +325,7 @@ mod tests {
     #[test]
     fn help_search_filters_by_title_detail_and_section() {
         let all = filtered_help_sections("");
-        assert_eq!(all.len(), 6);
+        assert_eq!(all.len(), 7);
         let junk = filtered_help_sections("crash dumps");
         assert_eq!(junk.len(), 1);
         assert_eq!(junk[0].0, "Caches");
@@ -322,6 +335,15 @@ mod tests {
         assert_eq!(section.len(), 1);
         assert_eq!(section[0].0, "Autorun");
         assert_eq!(section[0].1.len(), 3);
+        let refresh = filtered_help_sections("ctrl+r");
+        assert_eq!(refresh.len(), 1);
+        assert_eq!(refresh[0].0, "Shortcuts");
+        assert_eq!(refresh[0].1.len(), 1);
+        assert_eq!(refresh[0].1[0].0, "Refresh");
+        let close = filtered_help_sections("press esc");
+        assert_eq!(close.len(), 1);
+        assert_eq!(close[0].0, "Shortcuts");
+        assert_eq!(close[0].1[0].0, "Close a dialog");
         assert_eq!(filtered_help_sections("zzzz-no-match").len(), 0);
     }
 }

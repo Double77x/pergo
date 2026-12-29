@@ -27,7 +27,7 @@ crates/pergo/src/
     store.rs          Microsoft Store app listing and Remove-AppxPackage
     catalog.rs        Install tab search: winget/scoop/choco, npm registry, PyPI
     release.rs        release date/creation/download metadata lookups
-    update.rs         GitHub Releases update check and bundled changelog
+    update.rs         GitHub Releases update check, self-update, and bundled changelog
   cleanup/
     leftover.rs       cleanup target scans and delete (Recycle Bin, registry backups)
     leftover_scan/    leftover matcher for uninstalled programs
@@ -43,14 +43,16 @@ crates/pergo/src/
     junk_rules.rs     junk extension, exclude, and 24-hour last-access rules
                       with a bounded safe-root scanner
     cleaner.rs        browsers, Office, and Windows history cleaners
-    evidence.rs       free space erase (Evidence remover)
+    free_space.rs     Zero Write and Trim (hard disk zero write, SSD Trim)
     unrecoverable.rs  overwrite and delete files permanently
   system/
     registry.rs       registry read/write/delete helpers
     registry_paths.rs shared uninstall registry roots for program scans
     backup.rs         registry backup list, restore, delete
+    logs.rs           auto-saved session logs and retention cleanup
+    retention.rs      shared old-file cleanup for backups and logs
     autorun.rs        startup registry keys, Startup folder, and services
-    tools.rs          built-in Windows tools list and launch
+    tools.rs          built-in Windows tools list, console runs, and shell launch
     hunter.rs         visible window list, process end, program matching
     dead_registry.rs  conservative orphaned uninstall registry scanner
   ui/
@@ -59,9 +61,9 @@ crates/pergo/src/
     theme_data.rs     built-in theme palettes and VS Code default colour tables
     backdrop.rs       Mica/Acrylic/solid backdrop selection, DWM setup, fallbacks
     widgets.rs        shared small GPUI widgets (truncated text, labels, empty and loading states, check slot, app icon, cached source SVG icons)
-    dialogs.rs        native Open/Save dialogs
+    dialogs.rs        native Open/Save/folder dialogs (call off the UI thread)
     fonts.rs          system font listing
-    icons.rs          icon extraction and PNG loading for Installed and Autorun
+    icons.rs          icon extraction and PNG loading for Installed, Autorun, Caches, and Updates packages
   tui/
     app.rs            TUI state and worker messages (`AppMsg`, `ItemState`)
     ui.rs             TUI rendering (ratatui)
@@ -103,6 +105,7 @@ crates/pergo/src/
       package.rs      Updates package preview
       installed.rs    Installed item preview
       install.rs      Install result preview
+      caches.rs       Caches row preview
     hidden.rs         hidden upgrades view
     installed/        Installed tab: source checkboxes, rows, uninstall and
                       leftover actions, row menu
@@ -114,9 +117,9 @@ crates/pergo/src/
     installed_columns.rs  Installed columns and cells
     leftovers.rs      leftover view shared by every source
     caches/           Caches tab: package cache rows and junk groups
-      mod.rs          scan and clear jobs, confirmation totals
+      mod.rs          scan and clear jobs, confirmation targets
       rows.rs         row keys, sorting, filtering, selection state
-      render.rs       sidebar, table card, and rows
+      render.rs       sidebar, table card, rows, row menu
     autorun_view/     Autorun tab: startup entries and services
       mod.rs          column sets, shared labels, tests
       rows.rs         column choice, filtering, grouping, selection, refresh
@@ -126,7 +129,8 @@ crates/pergo/src/
     tools_view/       Tools tab
       mod.rs          actions, scanning, cleaning, deletion handlers
       render.rs       sidebar, Windows tools, Broken entries view
-      cleaners.rs     cleaner pages, Evidence remover, Unrecoverable delete
+      cleaners.rs     cleaner pages, Unrecoverable delete
+      free_space_page.rs  Zero Write and Trim page, pass stepper, time estimate
     install/          Install tab search, sortable table, install confirmation
       mod.rs          search state, result chunks, details, install confirmation
       columns.rs      columns, widths, sorting, resize, column menu
@@ -138,7 +142,7 @@ crates/pergo/src/
       theme.rs        colour scheme, backdrop, theme apply/import/delete
       general.rs      General/Sources pages and cache settings row
       appearance.rs   colour scheme, theme picker grid, glass, font
-      updates.rs      update check, download links, changelog panel
+      updates.rs      update check, Update now, changelog panel
       help.rs         fixed help topics and search filter
     fonts_modal.rs    font picker modal
     backups_modal.rs  backup list modal
@@ -152,7 +156,7 @@ crates/pergo/src/
       caches.rs       cache clearing and junk cleanup
       scans.rs        leftover, junk, broken-entry, autorun, cache, theme scans
       icons.rs        icon extraction and installed size fill
-      tools.rs        cleaner, evidence, and unrecoverable delete jobs
+      tools.rs        cleaner, free-space, unrecoverable delete, tool, and shell launch jobs
   managers/
     mod.rs            `PackageManager` trait, cache metadata, streaming runner, progress parser
     winget.rs scoop.rs choco.rs npm.rs pnpm.rs pip.rs uv.rs
@@ -247,7 +251,12 @@ crates/pergo/assets/  icon.svg, icon.ico, icon.png, app.rc (embedded by build.rs
    outer frame, so the thumb does not move with the table body. A vertical
    scrollbar is pinned to the card's right edge. Rows and cards use one 4 px
    gap (`ROW_GAP`, `CARD_GAP`); source sidebars and Source columns show
-   `widgets::source_icon` logos. Every sidebar can collapse to an icon rail
+   `widgets::source_icon` logos. Updates rows and the package preview show app
+   icons from the shared icon cache (`icons::package_request` probes Winget,
+   Scoop, Chocolatey, npm, and pnpm package folders and can fetch a package
+   website icon) with a generic fallback when none is found. The Updates
+   context menu Open location uses `icons::package_location`. Every sidebar
+   can collapse to an icon rail
    (`SIDEBAR_RAIL_W`): the header toggle at the sidebar's top right (expand
    at the rail's top) animates the card width through `motion::presence`,
    rows swap to icon-only `widgets::rail_row` buttons with label-and-count
@@ -259,7 +268,7 @@ crates/pergo/assets/  icon.svg, icon.ico, icon.png, app.rc (embedded by build.rs
    Clear all. Toolbars check the list card width (`toolbar_compact`): when
    space is short, gaps tighten to `GAP_SM`, the filter shrinks to 64 px, and button labels collapse to
    icon-only buttons with a shared `Tooltip` (`widgets::adaptive_button`).
-7. Updates, Installed and Install show a `preview/` details card to the
+7. Updates, Installed, Caches and Install show a `preview/` details card to
    right of the table when `Config.show_preview` is on, at least one row is
    selected, and the list keeps at least 440 px. It closes when no row is
    selected and opens again when a row is selected while the toggle is on.
@@ -310,9 +319,14 @@ crates/pergo/assets/  icon.svg, icon.ico, icon.png, app.rc (embedded by build.rs
    - `sources/programs.rs::resolve_install_location` uses ARP
      `InstallLocation` first, then an existing executable from `DisplayIcon`
      (after removing `,N` icon indexes), then the existing uninstaller
-     folder, then a matching `App Paths` entry. It rejects relative and UNC
-     paths and system or installer folders (`Windows`, `Windows\Installer`,
-     InstallShield, `Package Cache`, `Temp`, Common Files, `WindowsApps`).
+     folder, then a matching `App Paths` entry, then PowerShell 7's
+     `PowerShellCore\InstalledVersions` folder. Opening a folder with no
+     recorded location also checks matching executables on `PATH`. It rejects
+     relative and UNC paths and system or installer folders (`Windows`,
+     `Windows\Installer`, InstallShield, `Package Cache`, `Temp`, Common Files,
+     `WindowsApps`). Opening an Updates location matches the Installed row
+     across sources by source/id, id, or name, and Updates rows reuse that
+     matched row's icon when manager package folders do not provide one.
 2. Source checkboxes live in the Installed sidebar and Settings. Every source
    is scanned in parallel (`scan::spawn_installed_scan`, one thread per
    source) and rows include system components; the checkboxes and the system
@@ -390,7 +404,8 @@ disk.
   clean command, so `managers::clear_cache` deletes those two folders directly
   through `managers/cargo_cache.rs`. Rows share selection; one `Clear selected`
   confirmation runs manager cache clears and junk cleaning in one job
-  (`workers::spawn_clean_gui`), writes the shared log, and refreshes sizes. Opening the tab starts a background junk scan while cache rows show
+  (`workers::spawn_clean_gui`), writes the shared log, and refreshes sizes. Each row has a right-click menu
+  and a details pane with a Clear button and copy actions. Opening the tab starts a background junk scan while cache rows show
   at once. The Recycle bin row gets its size and item count from
   `SHQueryRecycleBinW` (`util::recycle_bin_stats`). Junk rows show real icons:
   browser executables for browser caches, Windows tool or folder icons for
@@ -413,10 +428,43 @@ disk.
   items, and services. The table switches to the services column set and
   `services.*` keys when the Services filter is active.
 - Tools hosts Windows tools (`tools::TOOLS`), Browsers/Office/Windows cleaners
-  (`cleaner.rs`), Evidence remover (`evidence.rs`), Unrecoverable delete
+  (`cleaner.rs`), Zero Write and Trim (`free_space.rs`), Unrecoverable delete
   (`unrecoverable.rs`), and Broken entries (`system/dead_registry.rs`). Hunter
   mode and Backups are shared modals opened from the Installed sidebar and
-  Help.
+  Help. The Windows tools page has a search box over names, details, targets,
+  and parameters. Network Diagnostics (`cmd.exe /C ping ... & ipconfig /all`),
+  Network Information (`ipconfig.exe /all`), TCP/IP Netstat (`netstat.exe -an`),
+  Check Disk (`chkdsk.exe {system_drive} /scan`), System File Checker
+  (`sfc.exe /scannow`), and DISM health, repair, and component cleanup commands
+  run hidden through `managers::run_streaming`; their output goes to the log and
+  Stop kills the child tree. Repair tools need administrator rights before they
+  start. GUI tools and Command Prompt open with `ShellExecuteW` on a background
+  thread (`workers::spawn_launch_tool`), so the shell call cannot pump Windows
+  messages into the GPUI window handler. Open Services uses the same path.
+- Zero Write and Trim lists fixed local disks and removable drives, including
+  USB sticks and external drives, with `GetLogicalDrives`, `GetDriveTypeW`,
+  and `GetDiskFreeSpaceExW`. Network, CD, and RAM drives are skipped. It opens
+  each volume with `CreateFileW` and queries `IOCTL_STORAGE_QUERY_PROPERTY` for
+  the seek penalty (`StorageDeviceSeekPenaltyProperty`) and Trim support
+  (`StorageDeviceTrimProperty`), and checks the file system name with
+  `GetVolumeInformationW`. Hard disks (`IncursSeekPenalty`) get Zero write with
+  1 to 3 passes (default 1). SSDs and flash drives with Trim enabled on NTFS or
+  ReFS get Trim. Flash drives without Trim support and unknown drive types
+  cannot be selected, and SSDs never get zero-written.
+- Zero write opens one temporary file per hard disk in 1 MB zero chunks until
+  32 MB of free space remains. Each pass rewinds and rewrites the same file,
+  flushes, and syncs. The file is deleted only after the final pass or on stop
+  or error. Throughput uses 80 MB/s for fixed disks and 30 MB/s for removable
+  disks, and the page shows a summed estimate of `(free - 32 MB) * passes /
+  speed`. The worker logs a measured speed and a new estimate after the first
+  256 MB. Multi-drive selections expand into one queue entry per drive.
+- Trim runs `Optimize-Volume -DriveLetter <letter> -ReTrim -ErrorAction Stop`
+  through hidden PowerShell with no console window. It needs administrator
+  rights; when Pergo is unelevated the page reports that before any job
+  starts. Trim sends Trim or UNMAP hints and writes no data. The page explains
+  that Trim is not a secure erase, that whole-drive erase uses Windows Sanitize
+  or crypto erase on a data disk, and that encryption from the start protects
+  free space better.
 
 ### Broken registry entries
 
@@ -481,7 +529,7 @@ the data folder: `%APPDATA%\pergo` by default, or the custom folder saved in
 `HKCU\Software\Pergo\DataDir`. When the custom folder is missing, Pergo falls
 back to the default folder. Settings > General > Storage shows the data folder
 with Open folder, Change folder, and Use default actions. `storage::move_to`
-moves `pergo.config.json`, `backups/`, `themes/`, `cache.json`,
+moves `pergo.config.json`, `backups/`, `logs/`, `themes/`, `cache.json`,
 `release-cache.json`, `uninstalled.json`, and `icons/`, updates the registry
 setting, and rewrites saved theme paths with `Config::relocate_theme_paths`.
 Table keys are namespaced per view (`updates.name`, `installed.name`).
@@ -499,6 +547,16 @@ deletion; Backups can restore or delete a saved file. `Config.backup_retention_d
 defaults to 5 days and accepts 1-365 days; `0` keeps backups forever.
 `backup::prune_older_than_days` removes expired backup files on start and when
 the setting changes. The stepper is in Settings and the Backups modal.
+
+Session logs: when `Config.auto_save_logs` is on, `system::logs::start_session`
+creates `<data folder>/logs/pergo-YYYY-MM-DD-HHMM.log` and `logs::append` writes
+each line as it runs. `Config.log_retention_days` defaults to 5 days and accepts
+0-365 days; `0` keeps all logs. `logs::prune_older_than_days` removes older `.log`
+files on start and when the setting changes. `gui/log_format.rs` classifies each
+line for the log card (run marker, header, success, error, output, info) and
+builds readable result messages. `PergoApp::push_log_run` starts a new section
+with two blank lines and a `LogKind::Run` divider; Copy log, Save log, and
+auto-save write it as `== label ==`.
 
 ## Extending and debugging
 

@@ -2,6 +2,43 @@
 
 All notable changes to Pergo are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [Unreleased]
+
+### Added
+
+- Windows tools now has a search box that filters tools by name, detail, or command. It also adds DISM Check Health, DISM Scan Health, DISM Restore Health, and DISM Component Cleanup.
+- Auto-save logs in Settings > General. When it is on, Pergo writes the session log to `<data folder>/logs/pergo-YYYY-MM-DD-HHMM.log` and appends each line as it runs. Log cleanup deletes saved logs older than the chosen number of days (default 5; Off keeps all logs), like backup retention. Copy log and Save log export the whole session, and moving the data folder moves the logs with it.
+- Updates rows show package icons in the Name column, and the package details pane shows the icon in its header. Pergo looks for local icon files and main executables in Winget, Scoop, Chocolatey, npm, and pnpm package folders. It also scans README and other markdown documents for logo images, skipping badges, and resolves local image files. For packages without a local icon, it fetches the package website icon or a document image. SVG icons now work, so packages like `oxlint` and `oxfmt` show their Oxc logo. It skips generic runtime icons (Bun, Node.js, Electron) and stores icons in the shared icon cache. Rows fall back to the generic package icon when none is found.
+- Caches rows have a right-click menu and a details pane, like Updates and Installed. The pane shows the row's details, copy actions, and a Clear button. The Details toggle sits in the Caches toolbar.
+- Updates and Installed context menus have Open website when the row has a website URL. It opens the link in the default browser.
+- The main window size is saved after a resize, and the next launch opens at that size.
+- Keyboard shortcuts: press Esc to close the open dialog or Settings, and press Ctrl+R to refresh the current view. Settings > Help lists both shortcuts.
+
+### Changed
+
+- Network commands (Network Diagnostics, Network Information, and TCP/IP Netstat), Check Disk, System File Checker, and DISM tools now run in the Pergo log instead of opening a console window. Output streams line by line, Stop ends the tool, and a clear message shows when administrator rights are needed.
+- Tools now has Zero Write and Trim in place of Evidence remover. Hard disks get Zero write with 1 to 3 passes (default 1) and a time estimate based on free space and pass count; the worker refreshes the estimate from measured speed after the first 256 MB. SSDs and supported USB drives get Trim through Windows, which writes no data and adds very little wear. Flash drives without Trim support cannot be selected, and SSDs never get zero-written. The page and confirmation explain that Trim needs administrator rights, is not a secure erase, and that whole-drive erase uses Windows Sanitize or crypto erase on a data disk. One pass is enough for a hard disk; more passes only add time. Selected drive rows clear as soon as the action is queued.
+- The log keeps one continuous session. Queued actions, uninstalls, installs, leftover deletes, cache clears, cleaners, and new scans add to it instead of clearing it, and each action starts after a blank separator. Copy log and Save log include the full session.
+- Each run now starts with a divider and a coloured marker, with two blank lines before it. This covers scans, jobs, cleaners, and in-app tools, so each section is easy to find in the combined log. Copy log, Save log, and auto-saved logs show the marker as `== ... ==`.
+- Log lines are easier to read: action headers are bold, confirmations show in green, errors show in red, and command output is indented under its action with the worker indent removed. Result messages read like `Updated numpy from 2.5.5 to 2.6.0`, `Failed to update numpy: …`, and `Cleared pnpm cache.` in place of `ok: numpy` and `FAIL` lines, and package jobs end with a summary line.
+- Updates default columns now show Name, ID, Description, Version, Available, Released, and Source. The column list order is Name, ID, Description, Publisher, Version, Available, Released, Source, Website. Publisher and Website start hidden. The column previously called Homepage is now called Website.
+
+### Fixed
+
+- winget updates for MSI or ARP programs installed outside winget, such as PowerShell 7, no longer fail with `No installed package found matching input criteria`. When winget cannot find the package by id, Pergo retries the update by its exact listed name.
+- winget updates that fail because the new version uses a different install method now show a clear message in place of a raw exit code. This happens with PowerShell 7.7, which uses MSIX, so winget cannot update PowerShell 7.6 MSI installs in place. In the GUI, Pergo pauses the queue and offers to uninstall the old version and install the new one with winget, or skip the package and continue the queue. The prompt warns that settings inside the install folder may be removed by the uninstaller. The winget uninstall also retries by exact package name when winget cannot find an MSI program by id, so the old version can be removed in the same flow.
+- Updates rows now reuse the matching Installed row's icon when the app is not in a manager package folder. This fixes icons for winget updates that Pergo lists as EXE installs, such as Oh My Posh, PhotoCraft, and PowerShell. Icon lookup also checks executables on `PATH` when no folder or icon path is recorded. The icon cache version is bumped so old misses are retried.
+- Open location on an Updates row now finds the matching Installed row across sources, so winget updates for MSI and EXE apps open their folder. Install folder lookup also falls back to PowerShell 7's `InstalledVersions` registry entries during scans and to executables on `PATH` when opening a folder with no recorded location.
+- Installed rows find their icon when the recorded install folder is on a drive that changed letter. When a path is missing on its drive, Pergo checks the same path on the other mounted drives. Opening the install folder and measuring its size use the same check. The icon cache refreshes so earlier missing icons load again.
+- Context menus use a trash can icon for Uninstall and Clear cache. Context menu icons are 14 px and line up with their labels across Updates, Installed, and Caches.
+- Open website in the Updates and Installed context menus no longer crashes the app. It opens the link from a background task, like other links in the app.
+- Opening a Windows tool such as Group Policy no longer crashes the app. Shell launches now run on a background thread, like Open website and other links, so Windows messages cannot re-enter the GPUI window handler. Open Services in the Autorun Manager uses the same path, and Startup folder items open without blocking the UI.
+- Change folder in Settings > General no longer crashes the app. The folder picker now runs on a background thread and returns its result to the UI, like Save log and Import theme. The Add files and Add folder pickers in Unrecoverable delete use the same path.
+- During an update with no reported progress, the log header progress bar shows the item position, such as `1/2`, in place of `…`.
+- The Updates context menu now has Open location, which opens the package install folder. Before, Open data folder opened the Pergo data folder.
+- Package icons no longer show a generic runtime logo, such as Bun, for wrapped CLIs. `@opencode/cli` now shows the OpenCode logo.
+- Update now downloads the new `pergo.exe`, replaces the running portable exe, and restarts Pergo. Before, the update button only opened a download link. The startup update toast uses the same flow.
+
 ## [0.2.0] - 2026-12-28
 
 ### Added

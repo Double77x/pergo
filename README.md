@@ -51,7 +51,7 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/autorun-dark.webp"><img src=".github/assets/autorun.webp" alt="Autorun tab with registry entries, startup files, and services"></picture><br><b>Autorun</b><br>Registry Run and RunOnce keys, Startup folder items, and services, with sidebar filters. Run an entry, remove it, open its folder, or enable and disable a service.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/tools-dark.webp"><img src=".github/assets/tools.webp" alt="Tools tab showing the Browsers cleaner list"></picture><br><b>Tools</b><br>Windows tools, browser, Office, and Windows cleaners, Evidence remover, Unrecoverable delete, and Broken entries. Hunter mode and Backups open from the Installed sidebar.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/tools-dark.webp"><img src=".github/assets/tools.webp" alt="Tools tab showing the Browsers cleaner list"></picture><br><b>Tools</b><br>Windows tools, browser, Office, and Windows cleaners, Zero Write and Trim, Unrecoverable delete, and Broken entries. Hunter mode and Backups open from the Installed sidebar.</td>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/appearance-dark.webp"><img src=".github/assets/appearance.webp" alt="Settings Appearance page with light and dark scheme cards and theme tiles"></picture><br><b>Appearance</b><br>Follow Windows or pick Light or Dark. Use a built-in theme (Nord, Catppuccin, Dracula, Gruvbox, Solarized, Tokyo Night, Rosé Pine, One Dark), add a theme file, or pick a VS Code theme already on the PC.</td>
   </tr>
 </table>
@@ -61,7 +61,7 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
 ### Across the app
 
 - **Installed.** One merged list from nine sources with app icons, duplicate removal, filters, sorting, and resizable columns. Uninstall, scan leftovers, open the install location, or remove a registry entry from the row menu.
-- **Tables and details.** Every table has sortable headers, resizable columns, a Columns menu, a filter box, and a group toggle. Updates, Installed, and Install add a details pane beside the list. Column layout is saved per view.
+- **Tables and details.** Every table has sortable headers, resizable columns, a Columns menu, a filter box, and a group toggle. Updates, Installed, Caches, and Install add a details pane beside the list. Column layout is saved per view.
 - **Queue and stop.** Start another action while a job runs and it waits in a queue. Pause, reorder, or cancel the queue from the app logo. Stop ends a running command and its child processes.
 - **One administrator prompt.** The desktop app asks for administrator rights once at startup, so updates run without more UAC prompts. Turn it off in Settings; Chocolatey updates then start one hidden elevated helper per job.
 - **Release age policy.** Set a minimum release age in Settings to hide and block upgrades that are too new.

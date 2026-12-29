@@ -44,10 +44,11 @@
     guard, `scan.rs` registry/filesystem scan rules, `tests.rs`),
     `leftover_data.rs` (stop words, unsafe folders, skip lists, and registry
     locations), `junk.rs` + `junk_targets.rs` (junk groups and fixed paths),
-    `junk_rules.rs` (extension and exclude rules), `cleaner.rs`, `evidence.rs`,
-    `unrecoverable.rs`.
+    `junk_rules.rs` (extension and exclude rules), `cleaner.rs`, `free_space.rs`
+    (Zero Write and Trim), `unrecoverable.rs`.
   - `src/system/`: `registry.rs`, `registry_paths.rs` (shared uninstall roots),
-    `backup.rs`, `autorun.rs`, `tools.rs`, `hunter.rs`.
+    `backup.rs`, `logs.rs` (auto-saved session logs), `retention.rs` (shared
+    old-file cleanup), `autorun.rs`, `tools.rs`, `hunter.rs`.
   - `src/ui/`: `theme.rs` (runtime palette tokens and `set_palette`/`refresh`),
     `themes.rs` (theme file loading, import, VS Code discovery), `theme_data.rs`
     (built-in theme palettes and VS Code default colour tables), `widgets.rs`
@@ -76,9 +77,9 @@
     confirmation totals, `rows.rs` keys/sort/selection, `render.rs`
     sidebar/table/rows), `autorun_view/` (`mod.rs` columns/labels/tests,
     `rows.rs` filters/selection/refresh, `sidebar.rs`, `render.rs`
-    toolbar/table/rows, `actions.rs`), `tools_view/` (`mod.rs` actions,
-    `render.rs` sidebar/Windows tools/Broken entries, `cleaners.rs`
-    cleaner/evidence/unrecoverable views), `install/` (`mod.rs` search and
+    toolbar/table/rows, `actions.rs`),     `tools_view/` (`mod.rs` actions, `render.rs` sidebar/Windows tools/Broken entries,
+    `cleaners.rs` cleaner/unrecoverable views, `free_space_page.rs` Zero Write
+    and Trim page), `install/` (`mod.rs` search and
     confirm, `columns.rs` columns/widths/sort/resize, `render.rs` sidebar/
     results/rows), `hidden.rs`. Modals: `modals.rs`, `settings/` (`mod.rs`
     page navigation/shared rows, `theme.rs` colour scheme/backdrop/theme
@@ -87,10 +88,10 @@
     `fonts_modal.rs`, `themes_modal.rs`, `backups_modal.rs`, `hunter_modal.rs`,
     `help.rs`. Workers and scan: `workers/` (`mod.rs` re-exports, `jobs.rs`
     package jobs, `caches.rs` cache/junk clearing, `scans.rs` scans and
-    lookups, `icons.rs` icons and size fill, `tools.rs` cleaner/evidence/
+    lookups, `icons.rs` icons and size fill, `tools.rs` cleaner/free-space/
     unrecoverable jobs), `scan.rs`, `policy.rs`. `preview/` (`mod.rs` shared
     helpers, `panel.rs` shell/toggle/Info/pager, `package.rs`, `installed.rs`,
-    `install.rs`) is the shared details pane.
+    `install.rs`, `caches.rs`) is the shared details pane.
   - `src/managers/`: package manager implementations (winget, scoop, choco,
     npm, pnpm, pip, uv).
   - `assets/`: app icon (`icon.svg`, `icon.ico`, `icon.png`, `app.rc`).
