@@ -9,7 +9,6 @@ use crate::base::model::{
     AutorunEntry, BackupEntry, BrokenEntry, CleanItem, EvidenceDrive, InstalledItem, JunkCategory,
     JunkGroup, LeftoverItem, Package, UnrecoverableItem, WindowInfo,
 };
-use crate::base::util;
 use crate::cleanup::cleaner::CleanKind;
 use crate::sources::cache::UninstallRecord;
 use crate::sources::catalog::InstallCandidate;
@@ -254,11 +253,11 @@ pub(super) struct HunterState {
     pub(super) selected: Option<usize>,
 }
 
-/// Optional action shown in a toast. Clicking it opens `url` in the browser.
+/// Optional action shown in a toast. Clicking it downloads the newest Pergo
+/// release and restarts into it.
 #[derive(Clone)]
 pub(super) struct ToastAction {
     pub(super) label: &'static str,
-    pub(super) url: String,
 }
 
 /// A short message shown in the bottom-right corner.
@@ -419,6 +418,8 @@ pub struct PergoApp {
     app_update_checking: bool,
     /// Error from the last update check.
     app_update_error: Option<String>,
+    /// True while the update downloads and restarts into the new exe.
+    app_update_installing: bool,
     /// Version already announced in an update toast this session.
     app_notified_version: Option<String>,
     job: JobKind,
@@ -601,16 +602,12 @@ impl Render for PergoApp {
                             ButtonKind::Primary,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            match util::shell_open(&url, "") {
-                                Ok(()) => {
-                                    if let Some(toast) = this.toast.as_mut()
-                                        && toast.id == toast_id
-                                    {
-                                        toast.open = false;
-                                    }
-                                }
-                                Err(e) => this.push_log(format!("    FAIL {e}")),
+                            if let Some(toast) = this.toast.as_mut()
+                                && toast.id == toast_id
+                            {
+                                toast.open = false;
                             }
+                            this.start_app_update(cx);
                             cx.notify();
                         })),
                     );

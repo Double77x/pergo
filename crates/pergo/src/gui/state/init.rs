@@ -211,6 +211,7 @@ impl PergoApp {
             app_latest: None,
             app_update_checking,
             app_update_error: None,
+            app_update_installing: false,
             app_notified_version: None,
             job: JobKind::Upgrade,
             modal: None,

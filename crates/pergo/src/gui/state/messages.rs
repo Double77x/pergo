@@ -341,7 +341,6 @@ impl PergoApp {
                                     text,
                                     Some(ToastAction {
                                         label: "Get update",
-                                        url: update::DOWNLOAD_URL.to_string(),
                                     }),
                                     Duration::from_secs(12),
                                     cx,
@@ -351,6 +350,27 @@ impl PergoApp {
                         }
                         Err(e) => {
                             self.app_update_error = Some(e);
+                        }
+                    }
+                }
+                AppMsg::AppUpdateInstalled(result) => {
+                    self.app_update_installing = false;
+                    match result {
+                        Ok(()) => {
+                            let text = match &self.app_latest {
+                                Some(release) => format!(
+                                    "Pergo {} downloaded. Restarting to finish the update.",
+                                    release.version
+                                ),
+                                None => "Update downloaded. Restarting to finish the update."
+                                    .to_string(),
+                            };
+                            self.push_log(text);
+                            cx.quit();
+                        }
+                        Err(e) => {
+                            self.log_error(&e);
+                            self.show_toast(e, None, Duration::from_secs(6), cx);
                         }
                     }
                 }
