@@ -163,21 +163,38 @@ impl PackageManager for Winget {
         }
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        let mut cmd = command("winget");
-        cmd.args([
-            "uninstall",
-            "--id",
-            &pkg.id,
-            "--silent",
-            "--accept-source-agreements",
-            "--disable-interactivity",
-        ]);
-        let status = run_streaming(&mut cmd, out)?;
+        let mut first = UpgradeAttempt::default();
+        let status = {
+            let mut log = |line: String| first.log(line, out);
+            let mut cmd = uninstall_command(pkg, false);
+            run_streaming(&mut cmd, &mut log)?
+        };
         if status.success() {
-            Ok(())
-        } else {
-            Err(format!("exit code {:?}", status.code()))
+            return Ok(());
         }
+        let name = pkg.name.trim();
+        let can_retry = !name.is_empty() && !name.eq_ignore_ascii_case(pkg.id.trim());
+        if (first.missing || status.code() == Some(NO_INSTALLED_PACKAGE)) && can_retry {
+            // Same ARP matching gap as upgrade: retry with the exact name.
+            let mut retry = UpgradeAttempt::default();
+            let result = {
+                let mut log = |line: String| retry.log(line, out);
+                let mut cmd = uninstall_command(pkg, true);
+                run_streaming(&mut cmd, &mut log)
+            };
+            let status = match result {
+                Ok(status) => status,
+                Err(e) => {
+                    first.flush(out);
+                    return Err(e);
+                }
+            };
+            if status.success() {
+                return Ok(());
+            }
+            return Err(retry.error(status.code(), out));
+        }
+        Err(first.error(status.code(), out))
     }
 }
 
@@ -186,6 +203,10 @@ const NO_INSTALLED_PACKAGE: i32 = -1_978_335_212;
 
 /// Winget exit code when the new version uses a different install technology.
 const INSTALLER_TYPE_CHANGED: i32 = -1_978_335_090;
+
+/// Error text for an installer technology change. Callers compare against
+/// this constant instead of matching the wording themselves.
+pub const INSTALLER_TYPE_CHANGED_MESSAGE: &str = "the new version uses a different install method. Uninstall the old version, then install the new version.";
 
 /// True when a winget output line says no installed package matched.
 fn is_no_installed_package(line: &str) -> bool {
@@ -232,7 +253,7 @@ impl UpgradeAttempt {
 
     fn error(&mut self, code: Option<i32>, out: &mut dyn FnMut(String)) -> String {
         if self.changed_type || code == Some(INSTALLER_TYPE_CHANGED) {
-            return "the new version uses a different install method. Uninstall the old version, then install the new version.".to_string();
+            return INSTALLER_TYPE_CHANGED_MESSAGE.to_string();
         }
         self.flush(out);
         format!("exit code {code:?}")
@@ -251,6 +272,23 @@ fn upgrade_command(pkg: &Package, by_name: bool) -> std::process::Command {
     cmd.args([
         "--silent",
         "--accept-package-agreements",
+        "--accept-source-agreements",
+        "--disable-interactivity",
+    ]);
+    cmd
+}
+
+/// Build the winget uninstall command, filtered by id or by exact listed name.
+fn uninstall_command(pkg: &Package, by_name: bool) -> std::process::Command {
+    let mut cmd = command("winget");
+    cmd.args(["uninstall"]);
+    if by_name {
+        cmd.args(["--name", pkg.name.trim(), "--exact"]);
+    } else {
+        cmd.args(["--id", pkg.id.trim()]);
+    }
+    cmd.args([
+        "--silent",
         "--accept-source-agreements",
         "--disable-interactivity",
     ]);
@@ -557,9 +595,9 @@ fn parse_rows(text: &str, default_source: Option<&str>, managed_only: bool) -> V
 #[cfg(test)]
 mod tests {
     use super::{
-        INSTALLER_TYPE_CHANGED, NO_INSTALLED_PACKAGE, UpgradeAttempt, WingetInstalled,
-        is_installer_type_changed, is_no_installed_package, is_winget_owned, local_identifier_ref,
-        parse_details, upgrade_command,
+        INSTALLER_TYPE_CHANGED, INSTALLER_TYPE_CHANGED_MESSAGE, NO_INSTALLED_PACKAGE,
+        UpgradeAttempt, WingetInstalled, is_installer_type_changed, is_no_installed_package,
+        is_winget_owned, local_identifier_ref, parse_details, uninstall_command, upgrade_command,
     };
     use crate::base::model::Package;
     use crate::system::registry::{Root, View};
@@ -596,6 +634,36 @@ mod tests {
             "No installed package found matching input criteria."
         ));
         assert!(!is_no_installed_package("No applicable update found."));
+    }
+
+    #[test]
+    fn uninstall_by_exact_name_when_id_fails() {
+        let pkg = Package {
+            name: "PowerShell 7.6.11.0-x64".to_string(),
+            id: "Microsoft.PowerShell".to_string(),
+            current: "7.6.11.0".to_string(),
+            available: "7.7.1.0".to_string(),
+            source: "winget".to_string(),
+            selected: false,
+        };
+        let by_id = args(&uninstall_command(&pkg, false));
+        assert!(
+            by_id
+                .windows(2)
+                .any(|w| w == ["--id", "Microsoft.PowerShell"])
+        );
+        let by_name = args(&uninstall_command(&pkg, true));
+        assert!(
+            by_name
+                .windows(3)
+                .any(|w| w == ["--name", "PowerShell 7.6.11.0-x64", "--exact"])
+        );
+        // The GUI compares upgrade errors against this constant to offer an
+        // uninstall and reinstall, so its wording is pinned here.
+        assert_eq!(
+            INSTALLER_TYPE_CHANGED_MESSAGE,
+            "the new version uses a different install method. Uninstall the old version, then install the new version."
+        );
     }
 
     #[test]

@@ -443,6 +443,9 @@ impl PergoApp {
                         }
                     }
                 }
+                AppMsg::InstallerTypeChanged { pkg } => {
+                    self.note_installer_type_changed(pkg);
+                }
                 AppMsg::Updated { source, id } => {
                     self.packages
                         .retain(|p| !(p.source == source && p.id == id));
@@ -452,7 +455,10 @@ impl PergoApp {
                         .retain(|p| !(p.source == source && p.id == id));
                     if matches!(
                         self.job,
-                        JobKind::Upgrade | JobKind::ReinstallPnpm | JobKind::Install
+                        JobKind::Upgrade
+                            | JobKind::ReinstallPnpm
+                            | JobKind::Reinstall
+                            | JobKind::Install
                     ) {
                         self.installed_loaded = false;
                     }
@@ -465,7 +471,7 @@ impl PergoApp {
                         JobKind::Upgrade => "Update",
                         JobKind::Uninstall => "Uninstall",
                         JobKind::Cache => "Cache clear",
-                        JobKind::ReinstallPnpm => "Reinstall",
+                        JobKind::ReinstallPnpm | JobKind::Reinstall => "Reinstall",
                         JobKind::Install => "Install",
                         JobKind::LeftoverDelete => "Leftover cleanup",
                         JobKind::Cleaner => "Cleaner",
@@ -487,6 +493,7 @@ impl PergoApp {
                                 | JobKind::Uninstall
                                 | JobKind::Install
                                 | JobKind::ReinstallPnpm
+                                | JobKind::Reinstall
                         ) {
                             self.set_status_and_log(summary);
                         } else {
@@ -512,6 +519,7 @@ impl PergoApp {
                 }
             }
         }
+        self.show_next_installer_prompt();
         if any {
             self.maybe_start_next_queued(cx);
         }

@@ -162,13 +162,18 @@ pub(in crate::gui) fn item_header(
 pub(in crate::gui) fn done_message(kind: JobKind, pkg: &Package) -> String {
     let label = display_name(&pkg.name, &pkg.id);
     match kind {
-        JobKind::Upgrade => {
+        JobKind::Upgrade | JobKind::Reinstall => {
+            let past = if kind == JobKind::Upgrade {
+                "Updated"
+            } else {
+                "Reinstalled"
+            };
             let current = pkg.current.trim();
             let next = pkg.available.trim();
             match (current.is_empty(), next.is_empty()) {
-                (false, false) => format!("Updated {label} from {current} to {next}"),
-                (_, false) => format!("Updated {label} to {next}"),
-                _ => format!("Updated {label}"),
+                (false, false) => format!("{past} {label} from {current} to {next}"),
+                (_, false) => format!("{past} {label} to {next}"),
+                _ => format!("{past} {label}"),
             }
         }
         JobKind::Uninstall => format!("Uninstalled {label}"),
@@ -196,7 +201,7 @@ pub(in crate::gui) fn action_verb(kind: JobKind) -> &'static str {
         JobKind::Upgrade => "update",
         JobKind::Uninstall => "uninstall",
         JobKind::Install => "install",
-        JobKind::ReinstallPnpm => "reinstall",
+        JobKind::ReinstallPnpm | JobKind::Reinstall => "reinstall",
         _ => "finish",
     }
 }
@@ -286,6 +291,11 @@ mod tests {
             done_message(JobKind::Uninstall, &upgrade),
             "Uninstalled numpy"
         );
+        assert_eq!(
+            done_message(JobKind::Reinstall, &upgrade),
+            "Reinstalled numpy from 2.5.5 to 2.6.0"
+        );
+        assert_eq!(action_verb(JobKind::Reinstall), "reinstall");
         assert_eq!(
             fail_message("update", "numpy", "numpy", "boom"),
             "Failed to update numpy: boom"

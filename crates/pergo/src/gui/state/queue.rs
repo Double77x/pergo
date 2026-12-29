@@ -1,7 +1,8 @@
 //! Action queue and shared busy/log helpers.
 
-use super::super::{PergoApp, QueuedAction, QueuedKind};
 use super::super::log_format::{LogKind, LogLine};
+use super::super::{Modal, PergoApp, QueuedAction, QueuedKind};
+use crate::base::model::Package;
 use crate::tui::app::Mode;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
@@ -136,6 +137,76 @@ impl PergoApp {
         for queued in actions {
             self.push_log(format!("Queued: {}", queued.label));
             self.queue.push(queued);
+        }
+        cx.notify();
+    }
+
+    /// Record a package whose new version uses a different install method
+    /// and pause the queue until the user answers the prompt for it.
+    pub(super) fn note_installer_type_changed(&mut self, pkg: Package) {
+        if !self
+            .installer_type_changed
+            .iter()
+            .any(|p| p.source == pkg.source && p.id == pkg.id)
+        {
+            self.installer_type_changed.push(pkg);
+        }
+        if !self.queue_paused {
+            self.installer_auto_paused = true;
+            self.queue_paused = true;
+        }
+    }
+
+    /// Open the prompt for the first waiting package when nothing else is
+    /// open or running. A prompt never replaces another modal.
+    pub(in crate::gui) fn show_next_installer_prompt(&mut self) {
+        if self.modal.is_some() || self.queue_busy() {
+            return;
+        }
+        let Some(pkg) = self.installer_type_changed.first().cloned() else {
+            return;
+        };
+        if !self.queue_paused {
+            self.installer_auto_paused = true;
+            self.queue_paused = true;
+        }
+        self.modal = Some(Modal::InstallerTypeChanged(pkg));
+    }
+
+    /// Answer the open install method prompt. Reinstalling runs straight
+    /// away, ahead of the paused queue. Skipping resumes the queue at once
+    /// when no prompts remain. When prompts remain after a reinstall, the
+    /// next prompt waits for that job to finish (see `drain`).
+    pub(in crate::gui) fn resolve_installer_type_changed(
+        &mut self,
+        reinstall: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pkg) = self.installer_type_changed.first().cloned() else {
+            self.modal = None;
+            cx.notify();
+            return;
+        };
+        self.installer_type_changed.remove(0);
+        self.modal = None;
+        if reinstall {
+            self.start_reinstall_package(pkg);
+        } else {
+            let label = if pkg.name.trim().is_empty() {
+                pkg.id.clone()
+            } else {
+                pkg.name.clone()
+            };
+            self.push_log(format!("Skipped {label}. The old version stays installed."));
+        }
+        if self.installer_type_changed.is_empty() {
+            if self.installer_auto_paused {
+                self.queue_paused = false;
+                self.installer_auto_paused = false;
+            }
+            self.maybe_start_next_queued(cx);
+        } else if !reinstall {
+            self.show_next_installer_prompt();
         }
         cx.notify();
     }

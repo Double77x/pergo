@@ -252,6 +252,8 @@ impl PergoApp {
             size_attempted: HashSet::new(),
             queue: Vec::new(),
             queue_paused: false,
+            installer_type_changed: Vec::new(),
+            installer_auto_paused: false,
             step_started: None,
             item_started: None,
             item_key: None,

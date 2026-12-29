@@ -45,6 +45,26 @@ fn fail_detail<'a>(rest: &'a str, id: &str) -> &'a str {
         .unwrap_or(rest)
 }
 
+/// Uninstall the old version, then install the new version (the package
+/// `available` version when set). The install error says plainly that the
+/// old version is already gone, so the log never hides that state.
+fn reinstall_package(
+    mgr: &dyn managers::PackageManager,
+    pkg: &Package,
+    out: &mut dyn FnMut(String),
+) -> Result<(), String> {
+    mgr.uninstall(pkg, out)
+        .map_err(|e| format!("uninstall failed: {e}"))?;
+    out("Installing the new version.".to_string());
+    mgr.install(pkg, out).map_err(|e| {
+        format!(
+            "install failed after the old version was uninstalled: {e}. Install {} again to finish the update.",
+            pkg.id
+        )
+    })?;
+    Ok(())
+}
+
 /// Convert an Installed row to the package shape the workers use.
 fn installed_to_package(item: &InstalledItem) -> Package {
     Package {
@@ -268,6 +288,7 @@ pub(in crate::gui) fn spawn_job_gui(
                         JobKind::Upgrade => m.upgrade(pkg, &mut log),
                         JobKind::Uninstall => m.uninstall(pkg, &mut log),
                         JobKind::Install => m.install(pkg, &mut log),
+                        JobKind::Reinstall => reinstall_package(m, pkg, &mut log),
                         _ => Err("this job kind does not take packages".to_string()),
                     }
                 }
@@ -307,6 +328,11 @@ pub(in crate::gui) fn spawn_job_gui(
                         &pkg.id,
                         &e,
                     )));
+                    if kind == JobKind::Upgrade
+                        && e == managers::winget::INSTALLER_TYPE_CHANGED_MESSAGE
+                    {
+                        let _ = tx.send(AppMsg::InstallerTypeChanged { pkg: pkg.clone() });
+                    }
                     if stop_on_error {
                         break;
                     }

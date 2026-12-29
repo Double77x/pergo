@@ -26,7 +26,9 @@ impl PergoApp {
         let p = &self.active()[i];
         let selected = p.selected;
         let job_state = match self.job {
-            JobKind::Upgrade | JobKind::ReinstallPnpm => self.job_item_state(&p.source, &p.id),
+            JobKind::Upgrade | JobKind::ReinstallPnpm | JobKind::Reinstall => {
+                self.job_item_state(&p.source, &p.id)
+            }
             _ => None,
         };
         let idle = self.mode == Mode::Ready;
@@ -232,7 +234,7 @@ impl PergoApp {
             ItemState::Running(None) => {
                 let label = match self.job {
                     JobKind::Uninstall => "Removing…",
-                    JobKind::ReinstallPnpm => "Reinstalling…",
+                    JobKind::ReinstallPnpm | JobKind::Reinstall => "Reinstalling…",
                     JobKind::Install => "Installing…",
                     _ => "Updating…",
                 };

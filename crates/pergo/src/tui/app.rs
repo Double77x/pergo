@@ -156,6 +156,11 @@ pub enum AppMsg {
         source: String,
         id: String,
     },
+    /// A winget upgrade failed because the new version uses a different
+    /// install method. The GUI offers to uninstall and reinstall instead.
+    InstallerTypeChanged {
+        pkg: Package,
+    },
     UpdateFinished {
         ok: usize,
         fail: usize,
@@ -254,6 +259,7 @@ impl App {
                 self.log.push(line);
             }
             AppMsg::Updated { .. }
+            | AppMsg::InstallerTypeChanged { .. }
             | AppMsg::UpdateItem { .. }
             | AppMsg::ReleaseInfo { .. }
             | AppMsg::InstalledScanning { .. }

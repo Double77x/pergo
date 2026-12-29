@@ -212,6 +212,18 @@ impl PergoApp {
         );
     }
 
+    /// Uninstall the old version, then install the new version, as one job.
+    /// Used when the new version uses a different install method.
+    pub(super) fn start_reinstall_package(&mut self, pkg: Package) {
+        self.mode = Mode::Updating;
+        self.job = JobKind::Reinstall;
+        self.progress = (0, 1);
+        self.status = format!("Reinstalling {}...", pkg.name);
+        let pkgs = self.begin_job(vec![pkg]);
+        self.push_log_run(format!("Reinstalling {}", pkgs[0].name));
+        workers::spawn_job_gui(pkgs, JobKind::Reinstall, self.tx.clone(), false, None);
+    }
+
     pub(super) fn start_uninstall_package(&mut self, pkg: Package) {
         self.mode = Mode::Updating;
         self.job = JobKind::Uninstall;

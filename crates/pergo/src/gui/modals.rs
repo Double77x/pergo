@@ -49,10 +49,26 @@ impl PergoApp {
             Some(Modal::ClearUninstalls) => {
                 self.open_settings_page(super::settings::SettingsPage::Uninstalled, window, cx);
             }
+            Some(Modal::InstallerTypeChanged(_)) => {
+                self.resolve_installer_type_changed(false, cx);
+            }
             Some(_) => {
                 self.modal = None;
+                self.show_next_installer_prompt();
                 cx.notify();
             }
+        }
+    }
+
+    /// Clicking the veil outside an install method prompt just closes the
+    /// modal. On that prompt it means Skip, so the paused queue resumes.
+    fn backdrop_dismiss(&mut self, cx: &mut Context<Self>) {
+        if let Some(Modal::InstallerTypeChanged(_)) = self.modal.clone() {
+            self.resolve_installer_type_changed(false, cx);
+        } else {
+            self.modal = None;
+            self.show_next_installer_prompt();
+            cx.notify();
         }
     }
 
@@ -80,6 +96,9 @@ impl PergoApp {
             Modal::FreeSpaceConfirm => self.render_free_space_confirm(cx),
             Modal::UnrecoverableConfirm => self.render_unrecoverable_confirm(cx),
             Modal::BrokenEntriesDelete => self.render_broken_entries_confirm(cx),
+            Modal::InstallerTypeChanged(pkg) => {
+                self.render_installer_type_changed_confirm(&pkg, cx)
+            }
         };
         div()
             .absolute()
@@ -94,8 +113,7 @@ impl PergoApp {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    this.modal = None;
-                    cx.notify();
+                    this.backdrop_dismiss(cx);
                 }),
             )
             .child(panel.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
@@ -253,6 +271,68 @@ impl PergoApp {
                                 cx.notify();
                             }),
                         ),
+                    ),
+            )
+    }
+
+    /// Offer an uninstall and reinstall when winget cannot update in place
+    /// because the new version uses a different install method. The queue
+    /// stays paused while this is open. Skip keeps the old version.
+    fn render_installer_type_changed_confirm(&self, pkg: &Package, cx: &mut Context<Self>) -> Div {
+        let label = if pkg.name.trim().is_empty() {
+            pkg.id.clone()
+        } else {
+            pkg.name.clone()
+        };
+        let current = pkg.current.trim();
+        let available = pkg.available.trim();
+        let body = match (current.is_empty(), available.is_empty()) {
+            (false, false) => format!(
+                "{label} {current} cannot be updated in place to {available}. The new version uses a different install method."
+            ),
+            (false, true) => format!(
+                "{label} {current} cannot be updated in place. The new version uses a different install method."
+            ),
+            _ => format!(
+                "{label} cannot be updated in place. The new version uses a different install method."
+            ),
+        };
+        let queued = self.queue.len();
+        let queue_line = if queued == 0 {
+            "The queue is paused.".to_string()
+        } else {
+            format!(
+                "The queue is paused with {} {} waiting.",
+                util::format_count(queued),
+                super::plural(queued, "action", "actions")
+            )
+        };
+        modal_panel("Install method changed")
+            .child(modal_text(body))
+            .child(modal_text(
+                "Uninstall and reinstall runs through winget, first the old version and then the new one. Files and settings outside the install folder are usually kept. Settings inside the install folder may be removed by the uninstaller.",
+            ))
+            .child(modal_text(queue_line))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        theme::button("installer-type-skip", "Skip", ButtonKind::Standard)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.resolve_installer_type_changed(false, cx);
+                            })),
+                    )
+                    .child(
+                        theme::button(
+                            "installer-type-reinstall",
+                            "Uninstall and reinstall",
+                            ButtonKind::Danger,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.resolve_installer_type_changed(true, cx);
+                        })),
                     ),
             )
     }

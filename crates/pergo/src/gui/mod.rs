@@ -100,6 +100,7 @@ pub(super) enum Modal {
     FreeSpaceConfirm,
     UnrecoverableConfirm,
     BrokenEntriesDelete,
+    InstallerTypeChanged(Package),
 }
 
 /// One action waiting for the current job to finish. Payloads are captured
@@ -217,6 +218,7 @@ pub(super) enum JobKind {
     Uninstall,
     Cache,
     ReinstallPnpm,
+    Reinstall,
     Install,
     LeftoverDelete,
     Cleaner,
@@ -233,6 +235,9 @@ impl JobKind {
             Self::Upgrade => "Updating",
             Self::Uninstall => "Uninstalling",
             Self::Cache | Self::Cleaner => "Cleaning",
+            Self::ReinstallPnpm | Self::Reinstall => "Reinstalling",
+            Self::Install => "Installing",
+            Self::LeftoverDelete | Self::Unrecoverable => "Deleting",
             Self::FreeSpace | Self::Tool => "Running",
         }
     }
@@ -481,6 +486,12 @@ pub struct PergoApp {
     queue: Vec<QueuedAction>,
     /// When true, queued actions do not start automatically.
     queue_paused: bool,
+    /// Packages waiting for an install method prompt, in failure order.
+    installer_type_changed: Vec<Package>,
+    /// True when an install method prompt paused the queue itself, so
+    /// resolving the last prompt may resume it.
+    installer_auto_paused: bool,
+    /// True when duration samples changed since the config was last saved.
     /// Start of the current job step (last `PROGRESS x/y` change).
     step_started: Option<Instant>,
     /// Start of the currently running job item and its (source, id) key.
