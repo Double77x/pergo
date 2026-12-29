@@ -1,5 +1,6 @@
 //! Shared log card: header summary, progress, actions, and log lines.
 
+use super::super::log_format::LogKind;
 use super::super::{PergoApp, motion};
 use crate::base::util;
 use crate::tui::app::{ItemState, Mode};
@@ -14,6 +15,23 @@ use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::*;
 
+/// Text beside a job item's progress bar: a percent when the worker reports
+/// one or there is duration history to estimate from, else the item's `x/y`
+/// position in the job.
+fn item_progress_label(has_history: bool, fraction: f32, cur: usize, tot: usize) -> String {
+    if has_history {
+        util::format_percent(fraction)
+    } else if tot > 0 {
+        format!(
+            "{}/{}",
+            util::format_count(cur.saturating_add(1).min(tot)),
+            util::format_count(tot)
+        )
+    } else {
+        "…".to_string()
+    }
+}
+
 impl PergoApp {
     pub(super) fn render_log(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let expanded = self.log_expanded || self.log_fullscreen;
@@ -26,7 +44,7 @@ impl PergoApp {
         let busy = self.mode == Mode::Updating;
         let can_stop =
             self.mode == Mode::Updating || self.mode == Mode::Scanning || self.installed_scanning;
-        let has_log = !self.log.is_empty();
+        let has_log = !self.session_log.is_empty();
         let (cur, tot) = self.progress;
         let summary = if busy {
             self.current_job_item().map_or_else(
@@ -35,8 +53,13 @@ impl PergoApp {
             )
         } else if let Some(label) = &self.busy {
             label.clone()
-        } else if let Some(line) = self.log.iter().rev().find(|line| !line.trim().is_empty()) {
-            line.trim().to_string()
+        } else if let Some(line) = self
+            .log
+            .iter()
+            .rev()
+            .find(|line| !line.text.trim().is_empty())
+        {
+            line.text.trim().to_string()
         } else {
             "Scan results and update output appear here.".to_string()
         };
@@ -48,6 +71,7 @@ impl PergoApp {
             .flex()
             .items_center()
             .gap(theme::GAP_SM)
+            .px(theme::GAP_SM)
             .rounded(theme::R_8)
             .cursor_pointer()
             .hover(|s| s.bg(theme::wash()))
@@ -106,7 +130,7 @@ impl PergoApp {
                                 .flex_none()
                                 .text_size(theme::FS_12)
                                 .text_color(theme::text_subtle())
-                                .child(format!("{:.0}%", (f * 100.0).clamp(0.0, 100.0))),
+                                .child(util::format_percent(f)),
                         );
                     }
                     ItemState::Running(None) => {
@@ -116,11 +140,7 @@ impl PergoApp {
                         let (f, has_history) = self
                             .current_item_estimate()
                             .unwrap_or((util::indeterminate_fraction(0), false));
-                        let label = if has_history {
-                            format!("{:.0}%", (f * 100.0).clamp(0.0, 100.0))
-                        } else {
-                            "…".to_string()
-                        };
+                        let label = item_progress_label(has_history, f, cur, tot);
                         header = header.child(theme::progress(f, px(90.))).child(
                             div()
                                 .flex_none()
@@ -245,23 +265,60 @@ impl PergoApp {
                     .child("Scan results and update output appear here."),
             );
         }
-        for (idx, line) in self.log.iter().enumerate() {
-            let color = if line.starts_with("    FAIL") || line.contains("FAIL") {
-                theme::danger()
-            } else if line.starts_with("    ok:") || line.trim_start() == "ok" {
-                theme::synced()
-            } else if line.starts_with('[') {
-                theme::text()
-            } else {
-                theme::text_muted()
+        for (idx, entry) in self.log.iter().enumerate() {
+            if entry.kind == LogKind::Blank {
+                lines = lines.child(div().flex_none().h(px(6.)));
+                continue;
+            }
+            if entry.kind == LogKind::Run {
+                lines = lines.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .gap(theme::GAP_XS)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(theme::GAP_SM)
+                                .child(
+                                    div()
+                                        .size(px(8.))
+                                        .flex_none()
+                                        .rounded_full()
+                                        .bg(theme::signal()),
+                                )
+                                .child(
+                                    theme::type_mono(div())
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(theme::FS_12)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme::text())
+                                        .child(entry.text.clone()),
+                                ),
+                        )
+                        .child(div().w_full().h(px(1.)).bg(theme::divider())),
+                );
+                continue;
+            }
+            let (color, weight) = match entry.kind {
+                LogKind::Header => (theme::text(), FontWeight::SEMIBOLD),
+                LogKind::Success => (theme::synced(), FontWeight::NORMAL),
+                LogKind::Error => (theme::danger(), FontWeight::NORMAL),
+                LogKind::Output | LogKind::Info | LogKind::Blank | LogKind::Run => {
+                    (theme::text_muted(), FontWeight::NORMAL)
+                }
             };
             lines = lines.child(
                 theme::type_mono(div())
                     .flex_none()
                     .line_height(px(18.))
+                    .font_weight(weight)
                     .text_color(color)
                     .child(
-                        SelectableText::new(("log-line", idx), line.clone())
+                        SelectableText::new(("log-line", idx), entry.text.clone())
                             .document_order(idx as u64),
                     ),
             );
@@ -284,5 +341,18 @@ impl PergoApp {
                 .child(lines)
                 .vertical_scrollbar(&self.log_scroll),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::item_progress_label;
+
+    #[test]
+    fn item_progress_label_uses_percent_or_item_count() {
+        assert_eq!(item_progress_label(true, 0.456, 0, 2), "46%");
+        assert_eq!(item_progress_label(false, 0.1, 0, 2), "1/2");
+        assert_eq!(item_progress_label(false, 0.1, 1, 2), "2/2");
+        assert_eq!(item_progress_label(false, 0.1, 0, 0), "…");
     }
 }

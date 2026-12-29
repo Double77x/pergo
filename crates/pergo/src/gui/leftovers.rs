@@ -474,14 +474,13 @@ impl PergoApp {
         self.prepare_job();
         self.mode = Mode::Updating;
         self.job = super::JobKind::LeftoverDelete;
-        self.log.clear();
         self.progress = (0, items.len());
         self.status = format!(
             "Removing {} leftover items...",
             util::format_count(items.len())
         );
-        self.push_log(format!(
-            "Removing {} leftover items...",
+        self.push_log_run(format!(
+            "Removing {} leftover items",
             util::format_count(items.len())
         ));
         workers::spawn_leftover_delete(self.tx.clone(), items, self.config.backup_before_delete);

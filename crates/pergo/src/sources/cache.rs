@@ -97,18 +97,7 @@ struct CacheView<'a> {
 /// Write the installed list to the cache. Errors are ignored; the cache is
 /// optional.
 pub fn save(installed: &[InstalledItem]) {
-    let file = path();
-    if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let Ok((temp, writer)) = crate::base::util::atomic_temp_file(&file) else {
-        return;
-    };
-    if serde_json::to_writer(writer, &CacheView { installed }).is_err() {
-        let _ = std::fs::remove_file(&temp);
-        return;
-    }
-    let _ = crate::base::util::commit_atomic_file(&temp, &file);
+    let _ = crate::base::util::write_json_atomic(&path(), &CacheView { installed });
 }
 
 /// One successful uninstall kept so leftovers can be scanned later.
@@ -176,21 +165,11 @@ fn load_uninstalled_from(file_path: &Path) -> Vec<UninstallRecord> {
 /// Save uninstall records to `file_path`. Errors are ignored; the cache is
 /// optional.
 fn save_uninstalled_to(file_path: &Path, records: &[UninstallRecord]) {
-    if let Some(dir) = file_path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let Ok((temp, writer)) = crate::base::util::atomic_temp_file(file_path) else {
-        return;
-    };
     let file = UninstallCacheFile {
         version: UNINSTALL_CACHE_VERSION,
         records: records.to_vec(),
     };
-    if serde_json::to_writer(writer, &file).is_err() {
-        let _ = std::fs::remove_file(&temp);
-        return;
-    }
-    let _ = crate::base::util::commit_atomic_file(&temp, file_path);
+    let _ = crate::base::util::write_json_atomic(file_path, &file);
 }
 
 /// Read saved uninstall records, newest first.
@@ -363,21 +342,11 @@ fn save_release_cache_to(file_path: &Path, entries: &HashMap<String, ReleaseCach
         .into_iter()
         .map(|(key, entry)| (key.clone(), entry.clone()))
         .collect();
-    if let Some(dir) = file_path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let Ok((temp, writer)) = crate::base::util::atomic_temp_file(file_path) else {
-        return;
-    };
     let file = ReleaseCacheFile {
         version: RELEASE_CACHE_VERSION,
         entries: pruned,
     };
-    if serde_json::to_writer(writer, &file).is_err() {
-        let _ = std::fs::remove_file(&temp);
-        return;
-    }
-    let _ = crate::base::util::commit_atomic_file(&temp, file_path);
+    let _ = crate::base::util::write_json_atomic(file_path, &file);
 }
 
 #[cfg(test)]

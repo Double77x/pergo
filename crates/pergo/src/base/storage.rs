@@ -1,4 +1,4 @@
-//! Single data folder for settings, backups, themes, and cache.
+//! Single data folder for settings, backups, logs, themes, and cache.
 //!
 //! The default folder is `%APPDATA%\pergo`. A custom folder can be picked in
 //! Settings; its path is saved in `HKCU\Software\Pergo\DataDir`, so no locator
@@ -15,9 +15,10 @@ const REG_KEY: &str = "Software\\Pergo";
 const REG_VALUE: &str = "DataDir";
 
 /// Files and folders that live in the data folder.
-const DATA_ITEMS: [&str; 7] = [
+const DATA_ITEMS: [&str; 8] = [
     "pergo.config.json",
     "backups",
+    "logs",
     "themes",
     "cache.json",
     "release-cache.json",
@@ -228,6 +229,7 @@ mod tests {
         let old = root.join("old");
         let target = root.join("new");
         assert!(std::fs::create_dir_all(old.join("backups")).is_ok());
+        assert!(std::fs::create_dir_all(old.join("logs")).is_ok());
         assert!(std::fs::create_dir_all(old.join("themes")).is_ok());
         assert!(std::fs::create_dir_all(old.join("icons")).is_ok());
         for (path, body) in [
@@ -236,6 +238,7 @@ mod tests {
             (old.join("release-cache.json"), "{}"),
             (old.join("uninstalled.json"), "{}"),
             (old.join("backups").join("a.reg"), "reg"),
+            (old.join("logs").join("session.log"), "log"),
             (old.join("themes").join("theme.json"), "{}"),
             (old.join("icons").join("x.png"), "png"),
         ] {
@@ -243,9 +246,10 @@ mod tests {
         }
         assert!(std::fs::create_dir_all(&target).is_ok());
         let moved = move_items(&old, &target).map(|v| v.len());
-        assert_eq!(moved, Ok(7));
+        assert_eq!(moved, Ok(8));
         assert!(target.join("pergo.config.json").is_file());
         assert!(target.join("backups").join("a.reg").is_file());
+        assert!(target.join("logs").join("session.log").is_file());
         assert!(target.join("themes").join("theme.json").is_file());
         assert!(target.join("icons").join("x.png").is_file());
         assert!(!old.join("pergo.config.json").exists());

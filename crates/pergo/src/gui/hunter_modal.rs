@@ -32,7 +32,7 @@ impl PergoApp {
         };
         match hunter::kill_process(window.pid) {
             Ok(()) => self.push_log(format!("Ended process {} ({}).", window.title, window.pid)),
-            Err(e) => self.push_log(format!("    FAIL {e}")),
+            Err(e) => self.log_error(e),
         }
         self.hunter.windows = hunter::list_windows();
         self.hunter.selected = None;
@@ -43,7 +43,7 @@ impl PergoApp {
             return;
         };
         if let Err(e) = hunter::open_window_location(&window.exe) {
-            self.push_log(format!("    FAIL {e}"));
+            self.log_error(e);
         }
     }
 

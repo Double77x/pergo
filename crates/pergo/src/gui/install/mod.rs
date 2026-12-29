@@ -179,9 +179,8 @@ impl PergoApp {
         }
         if !errors.is_empty() {
             for error in errors {
-                self.log.push(format!("ERR: {error}"));
+                self.push_log(format!("ERR: {error}"));
             }
-            self.log_scroll.scroll_to_bottom();
         }
     }
 
@@ -194,9 +193,8 @@ impl PergoApp {
         self.install.pending_sources.clear();
         if !timed_out.is_empty() {
             for source in timed_out {
-                self.log.push(format!("ERR: {source}: search timed out"));
+                self.push_log(format!("ERR: {source}: search timed out"));
             }
-            self.log_scroll.scroll_to_bottom();
         }
     }
 
@@ -267,10 +265,10 @@ impl PergoApp {
         let pkg = candidate.to_package();
         self.mode = Mode::Updating;
         self.job = JobKind::Install;
-        self.log.clear();
         self.progress = (0, 1);
         self.status = format!("Installing {}...", pkg.name);
         let pkgs = self.begin_job(vec![pkg]);
+        self.push_log_run(format!("Installing {}", pkgs[0].name));
         spawn_job_gui(pkgs, JobKind::Install, self.tx.clone(), false, None);
     }
 

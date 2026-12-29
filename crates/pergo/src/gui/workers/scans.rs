@@ -1,6 +1,7 @@
 //! Background scans and lookups: leftovers, junk, broken entries, autorun,
 //! cache stats, and themes.
 
+use super::send_output;
 use crate::base::cancel;
 use crate::base::model::{CleanupTarget, InstalledItem, LeftoverItem};
 use crate::cleanup::{junk, leftover};
@@ -41,13 +42,11 @@ pub(in crate::gui) fn spawn_leftover_delete(
                 break;
             }
             let _ = tx.send(AppMsg::UpdateProgress(format!("Deleting {}", item.path)));
-            let mut line = |text: String| {
-                let _ = tx.send(AppMsg::UpdateProgress(format!("    {text}")));
-            };
+            let mut line = |text: String| send_output(&tx, &text);
             match leftover::delete_item(item, backup_enabled, &mut line) {
                 Ok(()) => {
                     ok += 1;
-                    let _ = tx.send(AppMsg::UpdateProgress("    ok".to_string()));
+                    let _ = tx.send(AppMsg::UpdateProgress(format!("Deleted {}", item.path)));
                     let _ = tx.send(AppMsg::LeftoverDeleted {
                         path: item.path.clone(),
                         ok: true,
@@ -55,7 +54,10 @@ pub(in crate::gui) fn spawn_leftover_delete(
                 }
                 Err(e) => {
                     fail += 1;
-                    let _ = tx.send(AppMsg::UpdateProgress(format!("    FAIL {e}")));
+                    let _ = tx.send(AppMsg::UpdateProgress(format!(
+                        "Failed to delete {}: {e}",
+                        item.path
+                    )));
                 }
             }
         }

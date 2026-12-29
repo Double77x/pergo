@@ -6,7 +6,7 @@
 use super::{Modal, PergoApp, workers};
 use crate::ui::theme as tokens;
 use crate::ui::themes;
-use crate::ui::widgets::section_label;
+use crate::ui::widgets::{section_label, truncated_text};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -116,6 +116,124 @@ fn toggle_row(
                 .child(label),
         )
         .child(tokens::checkbox(checkbox_id, checked))
+}
+
+/// Clamp a stepped day count to `0..=max`.
+pub(super) fn step_days(current: u32, delta: i32, max: u32) -> u32 {
+    if delta < 0 {
+        current.saturating_sub(delta.unsigned_abs())
+    } else {
+        current.saturating_add(delta.unsigned_abs()).min(max)
+    }
+}
+
+/// Text column for a tall settings row: a 13 px title above a subtitle.
+pub(super) fn row_text(title: &'static str, subtitle: impl IntoElement) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(tokens::GAP_XS)
+        .child(
+            div()
+                .line_height(px(18.))
+                .text_size(px(13.))
+                .text_color(tokens::text())
+                .child(title),
+        )
+        .child(subtitle)
+}
+
+/// Labels and element IDs for [`day_stepper_row`].
+#[derive(Clone, Copy)]
+pub(super) struct DayStepper {
+    pub(super) title: &'static str,
+    pub(super) hint_id: &'static str,
+    pub(super) hint: &'static str,
+    pub(super) dec_id: &'static str,
+    pub(super) inc_id: &'static str,
+}
+
+/// Settings row with a day stepper: title and hint on the left, `- value +`
+/// on the right.
+pub(super) fn day_stepper_row(
+    stepper: DayStepper,
+    days: u32,
+    max_days: u32,
+    divider: bool,
+    cx: &mut Context<PergoApp>,
+    on_step: fn(&mut PergoApp, i32, &mut Context<PergoApp>),
+) -> Div {
+    let value = match days {
+        0 => "Off".to_string(),
+        1 => "1 day".to_string(),
+        n => format!("{n} days"),
+    };
+    let dec_kind = if days > 0 {
+        tokens::ButtonKind::Standard
+    } else {
+        tokens::ButtonKind::Disabled
+    };
+    let inc_kind = if days < max_days {
+        tokens::ButtonKind::Standard
+    } else {
+        tokens::ButtonKind::Disabled
+    };
+    let DayStepper {
+        title,
+        hint_id,
+        hint,
+        dec_id,
+        inc_id,
+    } = stepper;
+    div()
+        .h(tokens::H_ROW_TALL)
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(tokens::GAP_SM)
+        .px(tokens::LIST_ROW_PAD)
+        .py(tokens::GAP_SM)
+        .when(divider, |s| s.border_b_1().border_color(tokens::line()))
+        .child(row_text(
+            title,
+            truncated_text(hint_id, hint)
+                .line_height(px(18.))
+                .text_size(px(12.))
+                .text_color(tokens::text_subtle()),
+        ))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(tokens::GAP_XS)
+                .child(tokens::button(dec_id, "-", dec_kind).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        on_step(this, -1, cx);
+                    },
+                )))
+                .child(
+                    div()
+                        .w(px(56.))
+                        .flex_none()
+                        .flex()
+                        .justify_center()
+                        .text_size(px(13.))
+                        .text_color(if days == 0 {
+                            tokens::text_muted()
+                        } else {
+                            tokens::text()
+                        })
+                        .child(value),
+                )
+                .child(tokens::button(inc_id, "+", inc_kind).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        on_step(this, 1, cx);
+                    },
+                ))),
+        )
 }
 
 impl PergoApp {

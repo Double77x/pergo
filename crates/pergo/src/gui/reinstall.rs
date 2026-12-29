@@ -1,5 +1,7 @@
 //! Re-install an npm global package with pnpm.
 
+use super::log_format::{display_name, done_message, fail_message};
+use super::workers::send_output;
 use super::{JobKind, PergoApp};
 use crate::base::model::Package;
 use crate::managers;
@@ -15,11 +17,14 @@ impl PergoApp {
         }
         self.mode = Mode::Updating;
         self.job = JobKind::ReinstallPnpm;
-        self.log.clear();
         self.progress = (0, 1);
         self.status = format!("Reinstalling {} with pnpm...", pkg.name);
         let mut pkgs = self.begin_job(vec![pkg]);
         if let Some(pkg) = pkgs.pop() {
+            self.push_log_run(format!(
+                "Reinstalling {} with pnpm",
+                display_name(&pkg.name, &pkg.id)
+            ));
             spawn_reinstall_pnpm(self.tx.clone(), pkg);
         }
     }
@@ -28,8 +33,8 @@ impl PergoApp {
 fn spawn_reinstall_pnpm(tx: Sender<AppMsg>, pkg: Package) {
     std::thread::spawn(move || {
         let _ = tx.send(AppMsg::UpdateProgress(format!(
-            "[1/1] Reinstalling {} ({}) with pnpm",
-            pkg.name, pkg.id
+            "[1/1] Reinstalling {} with pnpm",
+            display_name(&pkg.name, &pkg.id)
         )));
         let _ = tx.send(AppMsg::UpdateItem {
             source: pkg.source.clone(),
@@ -44,11 +49,14 @@ fn spawn_reinstall_pnpm(tx: Sender<AppMsg>, pkg: Package) {
                     state: ItemState::Running(Some(frac)),
                 });
             }
-            let _ = tx.send(AppMsg::UpdateProgress(format!("    {line}")));
+            send_output(&tx, &line);
         };
         match managers::reinstall_with_pnpm(&pkg, &mut log) {
             Ok(()) => {
-                let _ = tx.send(AppMsg::UpdateProgress(format!("    ok: {}", pkg.id)));
+                let _ = tx.send(AppMsg::UpdateProgress(done_message(
+                    JobKind::ReinstallPnpm,
+                    &pkg,
+                )));
                 let _ = tx.send(AppMsg::UpdateItem {
                     source: pkg.source.clone(),
                     id: pkg.id.clone(),
@@ -66,7 +74,12 @@ fn spawn_reinstall_pnpm(tx: Sender<AppMsg>, pkg: Package) {
                 let _ = tx.send(AppMsg::UpdateFinished { ok: 1, fail: 0 });
             }
             Err(e) => {
-                let _ = tx.send(AppMsg::UpdateProgress(format!("    FAIL {}: {e}", pkg.id)));
+                let _ = tx.send(AppMsg::UpdateProgress(fail_message(
+                    "reinstall",
+                    &pkg.name,
+                    &pkg.id,
+                    &e,
+                )));
                 let _ = tx.send(AppMsg::UpdateItem {
                     source: pkg.source.clone(),
                     id: pkg.id.clone(),

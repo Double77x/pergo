@@ -1,6 +1,10 @@
 //! Package upgrade, install, and uninstall workers.
 
+use super::super::log_format::{
+    action_verb, display_name, done_message, fail_message, installed_done_message, item_header,
+};
 use super::super::{JobKind, plural};
+use super::send_output;
 use crate::base::cancel;
 use crate::base::elevate;
 use crate::base::model::{CleanupTarget, InstalledItem, Package};
@@ -32,6 +36,13 @@ fn send_item_state(tx: &Sender<AppMsg>, source: &str, id: &str, state: ItemState
 
 fn send_pkg_state(tx: &Sender<AppMsg>, pkg: &Package, state: ItemState) {
     send_item_state(tx, &pkg.source, &pkg.id, state);
+}
+
+/// Drop a leading `<id>: ` from a batch failure line when present.
+fn fail_detail<'a>(rest: &'a str, id: &str) -> &'a str {
+    rest.strip_prefix(id)
+        .and_then(|tail| tail.strip_prefix(": "))
+        .unwrap_or(rest)
 }
 
 /// Convert an Installed row to the package shape the workers use.
@@ -91,15 +102,7 @@ pub(in crate::gui) fn spawn_job_gui(
         let mut ok = 0usize;
         let mut fail = 0usize;
         let total = selected.len();
-        let verb = match kind {
-            JobKind::Upgrade => "Updating",
-            JobKind::Uninstall => "Uninstalling",
-            JobKind::Cache | JobKind::Cleaner => "Cleaning",
-            JobKind::ReinstallPnpm => "Reinstalling",
-            JobKind::Install => "Installing",
-            JobKind::LeftoverDelete | JobKind::Unrecoverable => "Deleting",
-            JobKind::Evidence => "Erasing",
-        };
+        let verb = kind.present_participle();
         // choco needs administrator rights. When Pergo is not elevated, run all
         // choco packages of this job in one elevated helper (one UAC prompt).
         let elevated = elevate::is_elevated();
@@ -143,12 +146,36 @@ pub(in crate::gui) fn spawn_job_gui(
                 }
                 let mut current = 0usize;
                 let mut log = |line: String| {
-                    if line.starts_with("    ok: ") || line.starts_with("    FAIL ") {
+                    if let Some(rest) = line.strip_prefix("    ok: ") {
+                        if let Some(item) = batch.get(current) {
+                            let _ = tx.send(AppMsg::UpdateProgress(done_message(kind, item)));
+                        } else {
+                            let _ = tx.send(AppMsg::UpdateProgress(format!("Updated {rest}")));
+                        }
                         current += 1;
                         if let Some(next) = batch.get(current) {
                             send_pkg_state(&tx, next, ItemState::Running(None));
                         }
-                    } else if let Some(frac) = managers::parse_progress(&line)
+                        return;
+                    }
+                    if let Some(rest) = line.strip_prefix("    FAIL ") {
+                        let message = match batch.get(current) {
+                            Some(item) => fail_message(
+                                action_verb(kind),
+                                &item.name,
+                                &item.id,
+                                fail_detail(rest, &item.id),
+                            ),
+                            None => format!("Failed: {rest}"),
+                        };
+                        let _ = tx.send(AppMsg::UpdateProgress(message));
+                        current += 1;
+                        if let Some(next) = batch.get(current) {
+                            send_pkg_state(&tx, next, ItemState::Running(None));
+                        }
+                        return;
+                    }
+                    if let Some(frac) = managers::parse_progress(&line)
                         && let Some(item) = batch.get(current)
                     {
                         send_pkg_state(&tx, item, ItemState::Running(Some(frac)));
@@ -201,7 +228,10 @@ pub(in crate::gui) fn spawn_job_gui(
                         for p in &batch {
                             send_pkg_state(&tx, p, ItemState::Failed);
                         }
-                        let _ = tx.send(AppMsg::UpdateProgress(format!("    FAIL choco: {e}")));
+                        let _ = tx.send(AppMsg::UpdateProgress(format!(
+                            "Failed to {} choco packages: {e}",
+                            action_verb(kind)
+                        )));
                         fail += count;
                     }
                 }
@@ -216,13 +246,13 @@ pub(in crate::gui) fn spawn_job_gui(
                 }
                 continue;
             }
-            let _ = tx.send(AppMsg::UpdateProgress(format!(
-                "[{}/{}] {verb} {} ({}) via {}",
+            let _ = tx.send(AppMsg::UpdateProgress(item_header(
                 i + 1,
                 total,
-                pkg.name,
-                pkg.id,
-                pkg.source
+                verb,
+                &pkg.name,
+                &pkg.id,
+                &pkg.source,
             )));
             send_pkg_state(&tx, pkg, ItemState::Running(None));
             let mgr = find_manager(&managers, &pkg.source);
@@ -232,7 +262,7 @@ pub(in crate::gui) fn spawn_job_gui(
                         if let Some(frac) = managers::parse_progress(&line) {
                             send_pkg_state(&tx, pkg, ItemState::Running(Some(frac)));
                         }
-                        let _ = tx.send(AppMsg::UpdateProgress(format!("    {line}")));
+                        send_output(&tx, &line);
                     };
                     match kind {
                         JobKind::Upgrade => m.upgrade(pkg, &mut log),
@@ -247,7 +277,7 @@ pub(in crate::gui) fn spawn_job_gui(
                 Ok(()) => {
                     ok += 1;
                     send_pkg_state(&tx, pkg, ItemState::Done);
-                    let _ = tx.send(AppMsg::UpdateProgress(format!("    ok: {}", pkg.id)));
+                    let _ = tx.send(AppMsg::UpdateProgress(done_message(kind, pkg)));
                     if kind == JobKind::Uninstall
                         && let Some((_, _, item)) = uninstall_items
                             .iter()
@@ -263,12 +293,20 @@ pub(in crate::gui) fn spawn_job_gui(
                 Err(e) => {
                     if cancel::is_cancelled() {
                         send_pkg_state(&tx, pkg, ItemState::Failed);
-                        let _ = tx.send(AppMsg::UpdateProgress(format!("    stopped: {}", pkg.id)));
+                        let _ = tx.send(AppMsg::UpdateProgress(format!(
+                            "Stopped at {}.",
+                            display_name(&pkg.name, &pkg.id)
+                        )));
                         break;
                     }
                     fail += 1;
                     send_pkg_state(&tx, pkg, ItemState::Failed);
-                    let _ = tx.send(AppMsg::UpdateProgress(format!("    FAIL {}: {e}", pkg.id)));
+                    let _ = tx.send(AppMsg::UpdateProgress(fail_message(
+                        action_verb(kind),
+                        &pkg.name,
+                        &pkg.id,
+                        &e,
+                    )));
                     if stop_on_error {
                         break;
                     }
@@ -331,7 +369,13 @@ pub(in crate::gui) fn spawn_uninstall_installed(
                 }
                 let mut current = 0usize;
                 let mut log = |line: String| {
-                    if line.starts_with("    ok: ") || line.starts_with("    FAIL ") {
+                    if let Some(rest) = line.strip_prefix("    ok: ") {
+                        if let Some(&k) = choco_idxs.get(current) {
+                            let _ = tx
+                                .send(AppMsg::UpdateProgress(installed_done_message(&targets[k])));
+                        } else {
+                            let _ = tx.send(AppMsg::UpdateProgress(format!("Uninstalled {rest}")));
+                        }
                         current += 1;
                         if let Some(&k) = choco_idxs.get(current) {
                             send_item_state(
@@ -341,7 +385,34 @@ pub(in crate::gui) fn spawn_uninstall_installed(
                                 ItemState::Running(None),
                             );
                         }
-                    } else if let Some(frac) = managers::parse_progress(&line)
+                        return;
+                    }
+                    if let Some(rest) = line.strip_prefix("    FAIL ") {
+                        let message = match choco_idxs.get(current) {
+                            Some(&k) => {
+                                let item = &targets[k];
+                                fail_message(
+                                    "uninstall",
+                                    &item.name,
+                                    &item.id,
+                                    fail_detail(rest, &item.id),
+                                )
+                            }
+                            None => format!("Failed: {rest}"),
+                        };
+                        let _ = tx.send(AppMsg::UpdateProgress(message));
+                        current += 1;
+                        if let Some(&k) = choco_idxs.get(current) {
+                            send_item_state(
+                                &tx,
+                                &targets[k].source,
+                                &targets[k].id,
+                                ItemState::Running(None),
+                            );
+                        }
+                        return;
+                    }
+                    if let Some(frac) = managers::parse_progress(&line)
                         && let Some(&k) = choco_idxs.get(current)
                     {
                         send_item_state(
@@ -397,7 +468,9 @@ pub(in crate::gui) fn spawn_uninstall_installed(
                                 ItemState::Failed,
                             );
                         }
-                        let _ = tx.send(AppMsg::UpdateProgress(format!("    FAIL choco: {e}")));
+                        let _ = tx.send(AppMsg::UpdateProgress(format!(
+                            "Failed to uninstall choco packages: {e}"
+                        )));
                         fail += count;
                     }
                 }
@@ -411,20 +484,20 @@ pub(in crate::gui) fn spawn_uninstall_installed(
                 continue;
             }
             let item = targets[i].clone();
-            let _ = tx.send(AppMsg::UpdateProgress(format!(
-                "[{}/{}] Uninstalling {} ({}) via {}",
+            let _ = tx.send(AppMsg::UpdateProgress(item_header(
                 i + 1,
                 total,
-                item.name,
-                item.id,
-                item.source
+                "Uninstalling",
+                &item.name,
+                &item.id,
+                &item.source,
             )));
             send_item_state(&tx, &item.source, &item.id, ItemState::Running(None));
             let mut log = |line: String| {
                 if let Some(frac) = managers::parse_progress(&line) {
                     send_item_state(&tx, &item.source, &item.id, ItemState::Running(Some(frac)));
                 }
-                let _ = tx.send(AppMsg::UpdateProgress(format!("    {line}")));
+                send_output(&tx, &line);
             };
             let res = match item.source.as_str() {
                 "programs" => programs::uninstall_program(&item.to_program(), &mut log),
@@ -438,7 +511,7 @@ pub(in crate::gui) fn spawn_uninstall_installed(
                 Ok(()) => {
                     ok += 1;
                     send_item_state(&tx, &item.source, &item.id, ItemState::Done);
-                    let _ = tx.send(AppMsg::UpdateProgress(format!("    ok: {}", item.id)));
+                    let _ = tx.send(AppMsg::UpdateProgress(installed_done_message(&item)));
                     succeeded.push(item.clone());
                     let _ = tx.send(AppMsg::Updated {
                         source: item.source.clone(),
@@ -448,14 +521,20 @@ pub(in crate::gui) fn spawn_uninstall_installed(
                 Err(e) => {
                     if cancel::is_cancelled() {
                         send_item_state(&tx, &item.source, &item.id, ItemState::Failed);
-                        let _ =
-                            tx.send(AppMsg::UpdateProgress(format!("    stopped: {}", item.id)));
+                        let _ = tx.send(AppMsg::UpdateProgress(format!(
+                            "Stopped at {}.",
+                            display_name(&item.name, &item.id)
+                        )));
                         stopped = true;
                     } else {
                         fail += 1;
                         send_item_state(&tx, &item.source, &item.id, ItemState::Failed);
-                        let _ =
-                            tx.send(AppMsg::UpdateProgress(format!("    FAIL {}: {e}", item.id)));
+                        let _ = tx.send(AppMsg::UpdateProgress(fail_message(
+                            "uninstall",
+                            &item.name,
+                            &item.id,
+                            &e,
+                        )));
                         if stop_on_error {
                             stopped = true;
                         }

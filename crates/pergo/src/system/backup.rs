@@ -1,5 +1,6 @@
 //! Registry backups stored in the `backups` folder in the Pergo data folder.
 
+use super::retention;
 use crate::base::config::Config;
 use crate::base::model::BackupEntry;
 use crate::base::util;
@@ -41,9 +42,6 @@ fn save_index(entries: &[BackupEntry]) {
 /// Delete backups older than `days` days. `0` keeps every backup.
 /// Returns the number of deleted backup files.
 pub fn prune_older_than_days(days: u32) -> usize {
-    if days == 0 {
-        return 0;
-    }
     prune_older_than(util::now_secs(), &backups_dir(), days)
 }
 
@@ -51,7 +49,7 @@ fn prune_older_than(now: u64, dir: &std::path::Path, days: u32) -> usize {
     if days == 0 {
         return 0;
     }
-    let cutoff = now.saturating_sub(u64::from(days) * 86_400);
+    let cutoff = retention::cutoff_secs(now, days);
     let mut entries: Vec<BackupEntry> = fs::read_to_string(dir.join("backups.json"))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
@@ -70,24 +68,7 @@ fn prune_older_than(now: u64, dir: &std::path::Path, days: u32) -> usize {
             keep.push(entry);
         }
     }
-    if let Ok(read) = fs::read_dir(dir) {
-        for item in read.flatten() {
-            let path = item.path();
-            let name = item.file_name().to_string_lossy().into_owned();
-            if !name.to_ascii_lowercase().ends_with(".reg") || kept_files.contains(&name) {
-                continue;
-            }
-            let old = item
-                .metadata()
-                .ok()
-                .and_then(|meta| meta.modified().ok())
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .is_some_and(|delta| delta.as_secs() < cutoff);
-            if old && fs::remove_file(&path).is_ok() {
-                removed += 1;
-            }
-        }
-    }
+    removed += retention::prune_old_files(dir, ".reg", cutoff, &kept_files);
     if removed > 0 {
         write_index(dir, &keep);
     }

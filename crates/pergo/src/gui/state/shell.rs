@@ -16,6 +16,56 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 impl PergoApp {
+    /// Remember the main window size after a resize. The write is delayed so
+    /// a drag resize does not rewrite the config on every frame.
+    pub(in crate::gui) fn on_window_resized(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let bounds = window.window_bounds().get_bounds();
+        let width = f32::from(bounds.size.width).round();
+        let height = f32::from(bounds.size.height).round();
+        if !width.is_finite()
+            || !height.is_finite()
+            || width < crate::base::config::MIN_WINDOW_SIZE[0]
+            || height < crate::base::config::MIN_WINDOW_SIZE[1]
+        {
+            return;
+        }
+        let size = [width, height];
+        let saved = self
+            .config
+            .saved_window_size()
+            .map(|[w, h]| [w.round(), h.round()]);
+        if saved == Some(size) && !self.window_size_dirty {
+            return;
+        }
+        self.config.window_size = Some(size);
+        self.window_size_dirty = true;
+        self.window_size_seq = self.window_size_seq.wrapping_add(1);
+        let seq = self.window_size_seq;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
+            let _ = this.update(cx, |this, _| {
+                if this.window_size_seq == seq {
+                    this.flush_window_size();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Write a changed window size to the config now.
+    pub(in crate::gui) fn flush_window_size(&mut self) {
+        if self.window_size_dirty {
+            self.config.save();
+            self.window_size_dirty = false;
+        }
+    }
+
     /// Update rows shown in the Updates tab.
     pub(in crate::gui) fn active(&self) -> &Vec<Package> {
         &self.packages
@@ -64,7 +114,6 @@ impl PergoApp {
                 self.package_info.clear();
                 self.info_pending.clear();
                 self.job_items.clear();
-                self.log.clear();
                 self.mode = Mode::Scanning;
                 self.scan_progress = (0, 0);
                 self.scanning_name.clear();
@@ -85,6 +134,16 @@ impl PergoApp {
             Tab::Autorun => self.refresh_autorun(),
             Tab::Tools => self.refresh_tool_page(),
         }
+    }
+
+    /// Refresh the active view from the Ctrl+R shortcut, like the sidebar
+    /// Refresh button. Ignored while a dialog is open.
+    pub(in crate::gui) fn refresh_shortcut(&mut self, cx: &mut Context<Self>) {
+        if self.modal.is_some() {
+            return;
+        }
+        self.refresh();
+        cx.notify();
     }
 
     /// Enable every Installed source, or disable them when all are enabled.
@@ -138,9 +197,17 @@ impl PergoApp {
             "system" => {
                 self.config.show_system_components = !self.config.show_system_components;
             }
+            "logs" => self.config.auto_save_logs = !self.config.auto_save_logs,
             _ => {}
         }
         self.config.save();
+        if key == "logs" {
+            if self.config.auto_save_logs {
+                self.start_auto_log();
+            } else {
+                self.auto_log_path = None;
+            }
+        }
     }
 
     /// Apply the backdrop and palette for the config's effective light/dark
@@ -161,6 +228,17 @@ impl PergoApp {
         theme::set_palette(palette);
         theme::refresh(cx);
         self.theme_name = name;
+    }
+
+    /// Open a website URL in the default browser. GPUI runs the shell call
+    /// off the UI thread, so it cannot block or re-enter the window handler.
+    pub(in crate::gui) fn open_website(&mut self, url: &str, cx: &mut Context<Self>) {
+        let url = url.trim();
+        if url.is_empty() {
+            return;
+        }
+        self.push_log(format!("Opening {url}."));
+        cx.open_url(url);
     }
 
     /// Copy text to the clipboard and show a short confirmation toast.
@@ -210,11 +288,20 @@ impl PergoApp {
         .detach();
     }
 
+    /// Session log text for Copy log and Save log.
+    fn export_log_text(&self) -> String {
+        self.session_log
+            .iter()
+            .map(super::super::log_format::LogLine::export_text)
+            .collect::<Vec<_>>()
+            .join("\r\n")
+    }
+
     pub(in crate::gui) fn copy_log(&mut self, cx: &mut Context<Self>) {
-        if self.log.is_empty() {
+        if self.session_log.is_empty() {
             return;
         }
-        let text = self.log.join("\r\n");
+        let text = self.export_log_text();
         self.copy_to_clipboard(text, "Log", cx);
         self.log_copied = true;
         cx.notify();
@@ -232,14 +319,52 @@ impl PergoApp {
         .detach();
     }
 
+    /// Run a blocking native dialog on a worker thread, then call `done` on
+    /// the UI thread. Native dialogs pump their own Windows message loop, so
+    /// they must not run on the GPUI thread.
+    pub(in crate::gui) fn run_native_dialog<T, F, D>(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        hwnd: isize,
+        open: F,
+        done: D,
+    ) where
+        T: Send + 'static,
+        F: FnOnce(isize) -> T + Send + 'static,
+        D: FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    {
+        let (tx, rx) = mpsc::channel::<T>();
+        std::thread::spawn(move || {
+            let _ = tx.send(open(hwnd));
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(60))
+                    .await;
+                let result = match rx.try_recv() {
+                    Ok(result) => result,
+                    Err(mpsc::TryRecvError::Empty) => continue,
+                    Err(mpsc::TryRecvError::Disconnected) => break,
+                };
+                let _ = this.update_in(cx, |this, window, cx| {
+                    done(this, result, window, cx);
+                    cx.notify();
+                });
+                break;
+            }
+        })
+        .detach();
+    }
+
     pub(in crate::gui) fn save_log(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.log.is_empty() {
+        if self.session_log.is_empty() {
             return;
         }
         let Some(hwnd) = window_hwnd(window) else {
             return;
         };
-        let text = format!("{}\r\n", self.log.join("\r\n"));
+        let text = format!("{}\r\n", self.export_log_text());
         // The native dialog runs its own message loop, so open it on a worker
         // thread and poll for the result instead of blocking the GPUI loop.
         let (tx, rx) = mpsc::channel::<Option<Result<std::path::PathBuf, String>>>();
@@ -264,9 +389,9 @@ impl PergoApp {
                 let _ = this.update(cx, |this, cx| {
                     match result {
                         Some(Ok(path)) => {
-                            this.push_log(format!("[log] saved to {}", path.display()));
+                            this.push_log(format!("Saved log to {}.", path.display()));
                         }
-                        Some(Err(e)) => this.push_log(format!("ERR: could not save log: {e}")),
+                        Some(Err(e)) => this.push_log(format!("Failed to save log: {e}")),
                         None => {}
                     }
                     cx.notify();

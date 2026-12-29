@@ -7,6 +7,13 @@ use crate::system::autorun;
 use gpui_kit::prelude::*;
 
 impl PergoApp {
+    /// Add helper output lines to the log under their action.
+    fn log_action_lines(&mut self, lines: Vec<String>) {
+        for line in lines {
+            self.push_log(format!("    {line}"));
+        }
+    }
+
     pub(super) fn run_selected_autorun(&mut self) {
         let entries = self.selected_autorun();
         if entries.is_empty() {
@@ -14,13 +21,12 @@ impl PergoApp {
             return;
         }
         for entry in &entries {
+            self.push_log_run(format!("Running {}", entry.name));
             let mut lines = Vec::new();
             let result = autorun::run_entry(entry, &mut |line| lines.push(line));
-            for line in lines {
-                self.push_log(format!("    {line}"));
-            }
+            self.log_action_lines(lines);
             if let Err(e) = result {
-                self.push_log(format!("    FAIL {}: {e}", entry.name));
+                self.log_error(format!("{}: {e}", entry.name));
             }
         }
     }
@@ -50,18 +56,16 @@ impl PergoApp {
     ) {
         self.modal = None;
         for entry in entries {
-            self.push_log(format!("Removing {} ({})", entry.name, entry.kind.label()));
+            self.push_log_run(format!("Removing {} ({})", entry.name, entry.kind.label()));
             let mut lines = Vec::new();
             let result =
                 autorun::remove_entry(entry, self.config.backup_before_delete, &mut |line| {
                     lines.push(line);
                 });
-            for line in lines {
-                self.push_log(format!("    {line}"));
-            }
+            self.log_action_lines(lines);
             match result {
-                Ok(()) => self.push_log("    ok".to_string()),
-                Err(e) => self.push_log(format!("    FAIL {e}")),
+                Ok(()) => self.push_log(format!("Removed {}", entry.name)),
+                Err(e) => self.push_log(format!("Failed to remove {}: {e}", entry.name)),
             }
         }
         self.refresh_autorun();
@@ -80,13 +84,16 @@ impl PergoApp {
         }
         let enable = services.iter().all(|e| e.start == Some(4));
         for entry in &services {
+            self.push_log_run(format!(
+                "{} service {}",
+                if enable { "Disable" } else { "Enable" },
+                entry.name
+            ));
             let mut lines = Vec::new();
             let result = autorun::set_service_enabled(entry, enable, &mut |line| lines.push(line));
-            for line in lines {
-                self.push_log(format!("    {line}"));
-            }
+            self.log_action_lines(lines);
             if let Err(e) = result {
-                self.push_log(format!("    FAIL {}: {e}", entry.name));
+                self.log_error(format!("{}: {e}", entry.name));
             }
         }
         self.refresh_autorun();
@@ -99,7 +106,7 @@ impl PergoApp {
         };
         match autorun::open_entry_folder(&entry) {
             Ok(()) => self.push_log(format!("Opened the folder for {}.", entry.name)),
-            Err(e) => self.push_log(format!("    FAIL {e}")),
+            Err(e) => self.log_error(e),
         }
     }
 }

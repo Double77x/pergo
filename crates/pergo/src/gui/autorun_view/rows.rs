@@ -55,7 +55,7 @@ impl PergoApp {
     /// The results arrive via `AppMsg::AutorunLoaded`.
     pub(in crate::gui) fn refresh_autorun(&mut self) {
         self.status = "Scanning autorun items...".to_string();
-        self.push_log("Scanning autorun items...".to_string());
+        self.push_log_run("Scanning autorun items".to_string());
         workers::spawn_autorun_scan(self.tx.clone());
     }
 

@@ -1,13 +1,12 @@
 //! Supply chain policy: block upgrades younger than a set number of days.
 
 use super::PergoApp;
+use super::settings::{DayStepper, day_stepper_row, step_days};
 use crate::base::config::MAX_RELEASE_AGE_DAYS;
 use crate::base::model::Package;
 use crate::base::util;
 use crate::sources::release::{self, ReleaseInfo, info_key};
 use crate::tui::app::Mode;
-use crate::ui::theme::{self, ButtonKind};
-use crate::ui::widgets::truncated_text;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
@@ -81,13 +80,7 @@ impl PergoApp {
 
     fn adjust_release_age_policy(&mut self, delta: i32, cx: &mut Context<Self>) {
         let current = self.config.min_release_age_days;
-        let next = if delta < 0 {
-            current.saturating_sub(delta.unsigned_abs())
-        } else {
-            current
-                .saturating_add(delta.unsigned_abs())
-                .min(MAX_RELEASE_AGE_DAYS)
-        };
+        let next = step_days(current, delta, MAX_RELEASE_AGE_DAYS);
         if next == current {
             return;
         }
@@ -109,85 +102,19 @@ impl PergoApp {
 
     /// Settings row with the minimum release age stepper.
     pub(super) fn render_age_policy_row(&self, cx: &mut Context<Self>) -> Div {
-        let days = self.config.min_release_age_days;
-        let value = match days {
-            0 => "Off".to_string(),
-            1 => "1 day".to_string(),
-            n => format!("{n} days"),
-        };
-        let dec_kind = if days > 0 {
-            ButtonKind::Standard
-        } else {
-            ButtonKind::Disabled
-        };
-        let inc_kind = if days < MAX_RELEASE_AGE_DAYS {
-            ButtonKind::Standard
-        } else {
-            ButtonKind::Disabled
-        };
-        div()
-            .h(theme::H_ROW_TALL)
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(theme::GAP_SM)
-            .px(theme::LIST_ROW_PAD)
-            .py(theme::GAP_SM)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(theme::GAP_XS)
-                    .child(
-                        div()
-                            .line_height(px(18.))
-                            .text_size(px(13.))
-                            .text_color(theme::text())
-                            .child("Minimum release age"),
-                    )
-                    .child(
-                        truncated_text("set-age-hint", "Hide and block younger upgrades.")
-                            .line_height(px(18.))
-                            .text_size(px(12.))
-                            .text_color(theme::text_subtle()),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(theme::GAP_XS)
-                    .child(
-                        theme::button("set-age-dec", "-", dec_kind).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.adjust_release_age_policy(-1, cx);
-                            },
-                        )),
-                    )
-                    .child(
-                        div()
-                            .w(px(56.))
-                            .flex_none()
-                            .flex()
-                            .justify_center()
-                            .text_size(px(13.))
-                            .text_color(if days == 0 {
-                                theme::text_muted()
-                            } else {
-                                theme::text()
-                            })
-                            .child(value),
-                    )
-                    .child(
-                        theme::button("set-age-inc", "+", inc_kind).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.adjust_release_age_policy(1, cx);
-                            },
-                        )),
-                    ),
-            )
+        day_stepper_row(
+            DayStepper {
+                title: "Minimum release age",
+                hint_id: "set-age-hint",
+                hint: "Hide and block younger upgrades.",
+                dec_id: "set-age-dec",
+                inc_id: "set-age-inc",
+            },
+            self.config.min_release_age_days,
+            MAX_RELEASE_AGE_DAYS,
+            false,
+            cx,
+            Self::adjust_release_age_policy,
+        )
     }
 }

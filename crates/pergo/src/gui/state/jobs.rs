@@ -161,7 +161,6 @@ impl PergoApp {
     pub(super) fn start_update_packages(&mut self, selected: Vec<Package>) {
         self.mode = Mode::Updating;
         self.job = JobKind::Upgrade;
-        self.log.clear();
         self.progress = (0, selected.len());
         self.status = if selected.len() == 1 {
             format!("Updating {}...", selected[0].name)
@@ -172,6 +171,12 @@ impl PergoApp {
             )
         };
         let selected = self.begin_job(selected);
+        let label = if selected.len() == 1 {
+            format!("Updating {}", selected[0].name)
+        } else {
+            format!("Updating {} packages", util::format_count(selected.len()))
+        };
+        self.push_log_run(label);
         workers::spawn_job_gui(
             selected,
             JobKind::Upgrade,
@@ -210,10 +215,10 @@ impl PergoApp {
     pub(super) fn start_uninstall_package(&mut self, pkg: Package) {
         self.mode = Mode::Updating;
         self.job = JobKind::Uninstall;
-        self.log.clear();
         self.progress = (0, 1);
         self.status = format!("Uninstalling {}...", pkg.name);
         let pkg = self.begin_job(vec![pkg]);
+        self.push_log_run(format!("Uninstalling {}", pkg[0].name));
         let cleanup =
             resolve_uninstall_target(&pkg[0], &self.installed, &self.installed_raw).cloned();
         workers::spawn_job_gui(pkg, JobKind::Uninstall, self.tx.clone(), false, cleanup);

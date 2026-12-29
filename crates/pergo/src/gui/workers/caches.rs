@@ -1,5 +1,6 @@
 //! Cache clearing worker for package manager caches and junk groups.
 
+use super::send_output;
 use crate::base::cancel;
 use crate::base::model::JunkGroup;
 use crate::base::util;
@@ -23,9 +24,7 @@ pub(in crate::gui) fn spawn_clean_gui(
             let _ = tx.send(AppMsg::UpdateProgress(format!(
                 "[{total}/{total}] Cleaning junk files"
             )));
-            let mut log = |line: String| {
-                let _ = tx.send(AppMsg::UpdateProgress(format!("    {line}")));
-            };
+            let mut log = |line: String| send_output(&tx, &line);
             let (files, bytes, errors) = junk::clean(&junk_groups, &mut log);
             if errors == 0 {
                 ok += 1;
@@ -33,7 +32,7 @@ pub(in crate::gui) fn spawn_clean_gui(
                 fail += 1;
             }
             let _ = tx.send(AppMsg::UpdateProgress(format!(
-                "    ok: cleaned {} files ({}), {} errors",
+                "Cleaned {} files ({}), {} errors.",
                 util::format_count(files),
                 util::format_bytes(bytes),
                 util::format_count(errors)
@@ -66,28 +65,28 @@ fn clear_cache_entries(
             i + 1,
             total
         )));
-        let mut log = |line: String| {
-            let _ = tx.send(AppMsg::UpdateProgress(format!("    {line}")));
-        };
+        let mut log = |line: String| send_output(tx, &line);
         match clear(name, &mut log) {
             Ok(true) => {
                 ok += 1;
-                let _ = tx.send(AppMsg::UpdateProgress(format!(
-                    "    ok: {name} cache cleared"
-                )));
+                let _ = tx.send(AppMsg::UpdateProgress(format!("Cleared {name} cache.")));
             }
             Ok(false) => {
                 let _ = tx.send(AppMsg::UpdateProgress(format!(
-                    "    {name} has no cache command, skipped"
+                    "{name} has no cache command, skipped."
                 )));
             }
             Err(e) => {
                 if cancel::is_cancelled() {
-                    let _ = tx.send(AppMsg::UpdateProgress(format!("    stopped: {name}")));
+                    let _ = tx.send(AppMsg::UpdateProgress(format!(
+                        "Stopped before clearing {name} cache."
+                    )));
                     break;
                 }
                 fail += 1;
-                let _ = tx.send(AppMsg::UpdateProgress(format!("    FAIL {name}: {e}")));
+                let _ = tx.send(AppMsg::UpdateProgress(format!(
+                    "Failed to clear {name} cache: {e}"
+                )));
             }
         }
         if cancel::is_cancelled() {
@@ -136,10 +135,6 @@ mod tests {
         assert!(lines.iter().any(|line| line == "PROGRESS 5/6"));
         assert!(lines.iter().any(|line| line == "PROGRESS 6/6"));
         assert!(lines.iter().any(|line| line == "[5/6] Clearing cache: pip"));
-        assert!(
-            lines
-                .iter()
-                .any(|line| line == "    ok: pnpm cache cleared")
-        );
+        assert!(lines.iter().any(|line| line == "Cleared pnpm cache."));
     }
 }

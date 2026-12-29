@@ -1,5 +1,4 @@
-//! Installed tab actions: uninstall, leftover scan, location, and registry
-//! entry removal.
+//! Installed tab actions: uninstall, leftover scan, and location.
 
 use super::super::{
     JobKind, LeftoverState, Modal, PergoApp, QueuedAction, QueuedKind, Tab, plural, workers,
@@ -59,14 +58,19 @@ impl PergoApp {
         self.prepare_job();
         self.mode = Mode::Updating;
         self.job = JobKind::Uninstall;
-        self.log.clear();
         self.progress = (0, targets.len());
         self.status = format!(
             "Uninstalling {} {}...",
             util::format_count(targets.len()),
             plural(targets.len(), "item", "items")
         );
+        let label = if targets.len() == 1 {
+            format!("Uninstalling {}", targets[0].name)
+        } else {
+            format!("Uninstalling {} items", util::format_count(targets.len()))
+        };
         self.start_installed_job_items(&targets);
+        self.push_log_run(label);
         workers::spawn_uninstall_installed(self.tx.clone(), targets, self.config.stop_on_error);
         cx.notify();
     }
@@ -153,7 +157,7 @@ impl PergoApp {
             done: false,
         };
         self.status = "Scanning for leftover items...".to_string();
-        self.push_log(format!("Scanning leftovers for: {scan_label}"));
+        self.push_log_run(format!("Scanning leftovers for: {scan_label}"));
         cx.notify();
     }
 
@@ -161,56 +165,7 @@ impl PergoApp {
     pub(in crate::gui) fn open_installed_location(&mut self, item: &InstalledItem) {
         match crate::sources::programs::open_install_location(&item.to_program()) {
             Ok(()) => self.push_log(format!("Opened the folder for {}.", item.name)),
-            Err(e) => self.push_log(format!("    FAIL {e}")),
+            Err(e) => self.log_error(e),
         }
-    }
-
-    pub(in crate::gui) fn open_remove_entry_confirm(
-        &mut self,
-        item: InstalledItem,
-        cx: &mut Context<Self>,
-    ) {
-        if self.is_busy() {
-            return;
-        }
-        if item.source != "programs" || item.registry_ref.is_none() {
-            self.push_log("Only registry programs can remove their entry.".to_string());
-            cx.notify();
-            return;
-        }
-        if self.config.confirm_before_uninstall {
-            self.modal = Some(Modal::RemoveEntry(Box::new(item)));
-            cx.notify();
-        } else {
-            self.remove_entry(&item, cx);
-        }
-    }
-
-    /// Delete the registry entry of one program after an optional backup.
-    pub(in crate::gui) fn remove_entry(&mut self, item: &InstalledItem, cx: &mut Context<Self>) {
-        self.modal = None;
-        self.push_log(format!("Removing registry entry: {}", item.registry_key));
-        if self.config.backup_before_delete {
-            match crate::system::backup::create_registry_backup(&item.registry_key, &item.name) {
-                Ok(entry) => self.push_log(format!("    Backup: {}", entry.file)),
-                Err(e) => {
-                    self.push_log(format!("    FAIL backup failed, entry not removed: {e}"));
-                    cx.notify();
-                    return;
-                }
-            }
-        }
-        if let Some(r) = &item.registry_ref {
-            match crate::system::registry::delete_key(r.root, &r.key_path, r.view) {
-                Ok(()) => self.push_log(format!("    ok: removed {}", item.name)),
-                Err(e) => self.push_log(format!("    FAIL {e}")),
-            }
-        }
-        self.installed_raw
-            .retain(|p| !(p.source == item.source && p.id == item.id));
-        self.installed
-            .retain(|p| !(p.source == item.source && p.id == item.id));
-        self.refresh_installed();
-        cx.notify();
     }
 }

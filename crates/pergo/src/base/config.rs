@@ -12,6 +12,18 @@ pub const MAX_RELEASE_AGE_DAYS: u32 = 365;
 /// Largest backup retention in days accepted in settings.
 pub const MAX_BACKUP_RETENTION_DAYS: u32 = 365;
 
+/// Largest saved-log retention in days accepted in settings.
+pub const MAX_LOG_RETENTION_DAYS: u32 = 365;
+
+/// Default main-window size in logical pixels: width and height.
+pub const DEFAULT_WINDOW_SIZE: [f32; 2] = [1180.0, 760.0];
+
+/// Minimum main-window size in logical pixels: width and height.
+pub const MIN_WINDOW_SIZE: [f32; 2] = [900.0, 560.0];
+
+/// Largest saved main-window dimension accepted in settings.
+const MAX_WINDOW_SIZE: f32 = 10_000.0;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 #[derive(Default)]
@@ -111,6 +123,12 @@ pub struct Config {
     /// Delete backup files older than this many days. `0` keeps them forever.
     #[serde(default = "default_backup_retention_days")]
     pub backup_retention_days: u32,
+    /// Write each session log to the logs folder in the data folder.
+    #[serde(default)]
+    pub auto_save_logs: bool,
+    /// Delete saved logs older than this many days. `0` keeps them forever.
+    #[serde(default = "default_log_retention_days")]
+    pub log_retention_days: u32,
     /// Include system components in the Installed list.
     #[serde(default)]
     pub show_system_components: bool,
@@ -122,6 +140,9 @@ pub struct Config {
     /// Sidebar collapsed to an icon rail.
     #[serde(default)]
     pub sidebar_collapsed: bool,
+    /// Last saved main-window size in logical pixels: width and height.
+    #[serde(default)]
+    pub window_size: Option<[f32; 2]>,
 }
 
 fn default_show_preview() -> bool {
@@ -145,6 +166,10 @@ fn default_run_as_admin() -> bool {
 }
 
 fn default_backup_retention_days() -> u32 {
+    5
+}
+
+fn default_log_retention_days() -> u32 {
     5
 }
 
@@ -184,9 +209,12 @@ impl Default for Config {
             confirm_before_uninstall: true,
             backup_before_delete: true,
             backup_retention_days: default_backup_retention_days(),
+            auto_save_logs: false,
+            log_retention_days: default_log_retention_days(),
             show_system_components: false,
             task_durations: BTreeMap::new(),
             sidebar_collapsed: false,
+            window_size: None,
         }
     }
 }
@@ -225,10 +253,25 @@ impl Config {
         config
     }
 
+    /// Saved main-window size in logical pixels, clamped to usable bounds.
+    /// `None` when no valid size was saved.
+    pub fn saved_window_size(&self) -> Option<[f32; 2]> {
+        let [width, height] = self.window_size?;
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+            return None;
+        }
+        Some([
+            width.clamp(MIN_WINDOW_SIZE[0], MAX_WINDOW_SIZE),
+            height.clamp(MIN_WINDOW_SIZE[1], MAX_WINDOW_SIZE),
+        ])
+    }
+
     /// Clamp values and normalize manager names.
     pub fn normalize(&mut self) {
         self.min_release_age_days = self.min_release_age_days.min(MAX_RELEASE_AGE_DAYS);
         self.backup_retention_days = self.backup_retention_days.min(MAX_BACKUP_RETENTION_DAYS);
+        self.log_retention_days = self.log_retention_days.min(MAX_LOG_RETENTION_DAYS);
+        self.window_size = self.saved_window_size();
         self.enabled_managers = self
             .enabled_managers
             .iter()
@@ -242,18 +285,7 @@ impl Config {
     }
 
     pub fn save(&self) {
-        let p = Self::path();
-        if let Some(parent) = p.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let Ok((temp, file)) = crate::base::util::atomic_temp_file(&p) else {
-            return;
-        };
-        if serde_json::to_writer_pretty(file, self).is_err() {
-            let _ = fs::remove_file(&temp);
-            return;
-        }
-        let _ = crate::base::util::commit_atomic_file(&temp, &p);
+        let _ = crate::base::util::write_json_atomic_pretty(&Self::path(), self);
     }
 
     pub fn is_manager_enabled(&self, name: &str) -> bool {
@@ -314,7 +346,12 @@ impl Config {
         extras: &[&str],
         visible: bool,
     ) {
+        let mut seen: Vec<&str> = Vec::new();
         for key in defaults.iter().chain(extras.iter()) {
+            if seen.contains(key) {
+                continue;
+            }
+            seen.push(key);
             let full = format!("{scope}.{key}");
             self.hidden_columns.retain(|k| k != &full && k != *key);
             if extras.contains(key) {
@@ -458,6 +495,8 @@ mod tests {
         assert!(parsed.confirm_before_uninstall);
         assert!(parsed.backup_before_delete);
         assert_eq!(parsed.backup_retention_days, 5);
+        assert!(!parsed.auto_save_logs);
+        assert_eq!(parsed.log_retention_days, 5);
         assert!(!parsed.show_system_components);
         assert_eq!(parsed.column_order.len(), 0);
         assert_eq!(parsed.hidden_columns.len(), 0);
@@ -477,6 +516,24 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&config).unwrap_or_default())
                 .unwrap_or_default();
         assert_eq!(loaded.backup_retention_days, 0);
+    }
+
+    #[test]
+    fn log_settings_roundtrip() {
+        let mut config = Config::default();
+        assert!(!config.auto_save_logs);
+        assert_eq!(config.log_retention_days, 5);
+        config.auto_save_logs = true;
+        config.log_retention_days = 30;
+        let text = serde_json::to_string(&config).unwrap_or_default();
+        let loaded: Config = serde_json::from_str(&text).unwrap_or_default();
+        assert!(loaded.auto_save_logs);
+        assert_eq!(loaded.log_retention_days, 30);
+        config.log_retention_days = 0;
+        let loaded: Config =
+            serde_json::from_str(&serde_json::to_string(&config).unwrap_or_default())
+                .unwrap_or_default();
+        assert_eq!(loaded.log_retention_days, 0);
     }
 
     #[test]
@@ -637,6 +694,35 @@ mod tests {
             Some(r"C:\new\themes\light.json")
         );
         assert_eq!(config.theme_dark.as_deref(), Some(r"C:\vscode\dark.json"));
+    }
+
+    #[test]
+    fn window_size_roundtrips_and_clamps() {
+        use super::{DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE};
+        let old: Config = serde_json::from_str(
+            r#"{"enabled_managers":[],"auto_select":"none","confirm_before_update":true,"stop_on_error":false}"#,
+        )
+        .unwrap_or_default();
+        assert_eq!(old.saved_window_size(), None);
+        assert_eq!(DEFAULT_WINDOW_SIZE, [1180.0, 760.0]);
+        let config = Config {
+            window_size: Some([1400.0, 900.0]),
+            ..Config::default()
+        };
+        let loaded: Config =
+            serde_json::from_str(&serde_json::to_string(&config).unwrap_or_default())
+                .unwrap_or_default();
+        assert_eq!(loaded.saved_window_size(), Some([1400.0, 900.0]));
+        let small = Config {
+            window_size: Some([400.0, 200.0]),
+            ..Config::default()
+        };
+        assert_eq!(small.saved_window_size(), Some(MIN_WINDOW_SIZE));
+        let bad = Config {
+            window_size: Some([f32::NAN, 800.0]),
+            ..Config::default()
+        };
+        assert_eq!(bad.saved_window_size(), None);
     }
 
     #[test]

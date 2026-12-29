@@ -1,8 +1,12 @@
 //! Settings General and Sources pages.
 
-use super::{Modal, PergoApp, section, toggle_row};
-use crate::base::config::{AutoSelect, Config};
+use super::super::plural;
+use super::{
+    DayStepper, Modal, PergoApp, day_stepper_row, row_text, section, step_days, toggle_row,
+};
+use crate::base::config::{AutoSelect, Config, MAX_LOG_RETENTION_DAYS};
 use crate::base::storage;
+use crate::base::util;
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::truncated_text;
 use gpui_kit::assets::IconName as AssetIconName;
@@ -82,6 +86,7 @@ impl PergoApp {
                 "Back up registry keys before delete",
                 self.config.backup_before_delete,
             ),
+            ("logs", "Auto-save logs", self.config.auto_save_logs),
             (
                 "system",
                 "Show system components",
@@ -107,6 +112,9 @@ impl PergoApp {
                     self.render_backup_retention_row(true, cx)
                         .into_any_element(),
                 );
+            }
+            if key == "logs" {
+                behavior_rows.push(self.render_log_retention_row(true, cx).into_any_element());
             }
         }
         behavior_rows.push(self.render_age_policy_row(cx).into_any_element());
@@ -139,27 +147,13 @@ impl PergoApp {
             .py(theme::GAP_SM)
             .border_b_1()
             .border_color(theme::line())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(theme::GAP_XS)
-                    .child(
-                        div()
-                            .line_height(px(18.))
-                            .text_size(px(13.))
-                            .text_color(theme::text())
-                            .child("Pergo data"),
-                    )
-                    .child(
-                        theme::type_mono(truncated_text("set-data-path", folder_text))
-                            .line_height(px(18.))
-                            .text_size(px(12.))
-                            .text_color(theme::text_subtle()),
-                    ),
-            )
+            .child(row_text(
+                "Pergo data",
+                theme::type_mono(truncated_text("set-data-path", folder_text))
+                    .line_height(px(18.))
+                    .text_size(px(12.))
+                    .text_color(theme::text_subtle()),
+            ))
             .child(
                 theme::button_with_icon(
                     "set-data-open",
@@ -174,7 +168,7 @@ impl PergoApp {
                             "Opened the Pergo data folder: {}",
                             folder.display()
                         )),
-                        Err(e) => this.push_log(format!("    FAIL {e}")),
+                        Err(e) => this.log_error(e),
                     }
                     cx.notify();
                 })),
@@ -209,28 +203,14 @@ impl PergoApp {
             .gap(theme::GAP_SM)
             .px(theme::LIST_ROW_PAD)
             .py(theme::GAP_SM)
-            .child(
+            .child(row_text(
+                "Pergo cache",
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(theme::GAP_XS)
-                    .child(
-                        div()
-                            .line_height(px(18.))
-                            .text_size(px(13.))
-                            .text_color(theme::text())
-                            .child("Pergo cache"),
-                    )
-                    .child(
-                        div()
-                            .line_height(px(18.))
-                            .text_size(px(12.))
-                            .text_color(theme::text_subtle())
-                            .child("Installed list, release info, and cached icons."),
-                    ),
-            )
+                    .line_height(px(18.))
+                    .text_size(px(12.))
+                    .text_color(theme::text_subtle())
+                    .child("Installed list, release info, and cached icons."),
+            ))
             .child(
                 theme::button_with_icon(
                     "set-cache-clear",
@@ -245,6 +225,43 @@ impl PergoApp {
             )
     }
 
+    fn adjust_log_retention(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let current = self.config.log_retention_days;
+        let next = step_days(current, delta, MAX_LOG_RETENTION_DAYS);
+        if next == current {
+            return;
+        }
+        self.config.log_retention_days = next;
+        self.config.save();
+        let removed = crate::system::logs::prune_older_than_days(next);
+        if removed > 0 {
+            self.push_log(format!(
+                "Removed {} old {}.",
+                util::format_count(removed),
+                plural(removed, "log file", "log files")
+            ));
+        }
+        cx.notify();
+    }
+
+    /// Settings row with the saved-log cleanup day stepper.
+    fn render_log_retention_row(&self, divider: bool, cx: &mut Context<Self>) -> Div {
+        day_stepper_row(
+            DayStepper {
+                title: "Log cleanup",
+                hint_id: "set-log-retention-hint",
+                hint: "Delete saved logs older than this. Off keeps all logs.",
+                dec_id: "set-log-retention-dec",
+                inc_id: "set-log-retention-inc",
+            },
+            self.config.log_retention_days,
+            MAX_LOG_RETENTION_DAYS,
+            divider,
+            cx,
+            Self::adjust_log_retention,
+        )
+    }
+
     /// Pick a folder for all Pergo data and move the files there.
     fn choose_data_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(hwnd) = crate::ui::dialogs::window_hwnd(window) else {
@@ -256,10 +273,17 @@ impl PergoApp {
             );
             return;
         };
-        let Some(target) = crate::ui::dialogs::open_folder_dialog(hwnd) else {
-            return;
-        };
-        self.move_data_folder(&target, window, cx);
+        Self::run_native_dialog(
+            window,
+            cx,
+            hwnd,
+            crate::ui::dialogs::open_folder_dialog,
+            |this, target, window, cx| {
+                if let Some(target) = target {
+                    this.move_data_folder(&target, window, cx);
+                }
+            },
+        );
     }
 
     /// Move all Pergo data back to the default folder.
@@ -288,6 +312,9 @@ impl PergoApp {
                 self.themes.clear();
                 self.themes_loaded = false;
                 self.backups = crate::system::backup::list();
+                if self.config.auto_save_logs {
+                    self.start_auto_log();
+                }
                 self.apply_effective_palette(window, cx);
                 self.push_log(format!("Moved Pergo data to {}", target.display()));
                 self.show_toast(
@@ -300,7 +327,7 @@ impl PergoApp {
             }
             Ok(false) => {}
             Err(e) => {
-                self.push_log(format!("    FAIL {e}"));
+                self.log_error(&e);
                 self.show_toast(e, None, Duration::from_millis(3600), cx);
                 cx.notify();
             }
