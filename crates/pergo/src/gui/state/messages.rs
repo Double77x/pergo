@@ -285,16 +285,20 @@ impl PergoApp {
                     };
                     self.set_status_and_log(summary);
                 }
-                AppMsg::EvidenceDone { bytes, errors } => {
-                    let summary = format!(
-                        "Evidence remover finished: {} erased, {} errors.",
-                        util::format_bytes(bytes),
-                        util::format_count(errors)
-                    );
-                    self.status.clone_from(&summary);
-                    self.push_log(summary);
-                    self.evidence_drives = crate::cleanup::evidence::drives();
-                    self.evidence_scanned = true;
+                AppMsg::FreeSpaceDone { bytes, errors } => {
+                    let summary = if errors == 0 && bytes > 0 {
+                        format!("Zero wrote {} of free space.", util::format_bytes(bytes))
+                    } else if errors == 0 {
+                        "Trim finished.".to_string()
+                    } else {
+                        format!(
+                            "Zero Write and Trim finished, {} errors.",
+                            util::format_count(errors)
+                        )
+                    };
+                    self.set_status_and_log(summary);
+                    self.free_space_drives = crate::cleanup::free_space::drives();
+                    self.free_space_scanned = true;
                 }
                 AppMsg::UnrecoverableDone { ok, fail } => {
                     let summary = if fail == 0 {
@@ -314,6 +318,10 @@ impl PergoApp {
                     self.set_status_and_log(summary);
                     self.unrecoverable.clear();
                 }
+                AppMsg::ToolDone { name, ok, error } => {
+                    if !self.stop_requested {
+                        if ok {
+                AppMsg::ShellOpened { label, error } => match error {
                 AppMsg::ProgramIcons(batch) => {
                     for (key, bytes) in batch {
                         let format = if icons::is_svg(&bytes) {
@@ -425,15 +433,7 @@ impl PergoApp {
                         }
                         self.job_items[i].state = state;
                         if matches!(state, ItemState::Running(None)) {
-                            let verb = match self.job {
-                                JobKind::Upgrade => "Updating",
-                                JobKind::Uninstall => "Uninstalling",
-                                JobKind::Cache | JobKind::Cleaner => "Cleaning",
-                                JobKind::ReinstallPnpm => "Reinstalling",
-                                JobKind::Install => "Installing",
-                                JobKind::LeftoverDelete | JobKind::Unrecoverable => "Deleting",
-                                JobKind::Evidence => "Erasing",
-                            };
+                            let verb = self.job.present_participle();
                             self.status = format!(
                                 "{verb} {} ({}/{})...",
                                 self.job_items[i].name,
@@ -469,8 +469,9 @@ impl PergoApp {
                         JobKind::Install => "Install",
                         JobKind::LeftoverDelete => "Leftover cleanup",
                         JobKind::Cleaner => "Cleaner",
-                        JobKind::Evidence => "Evidence remover",
+                        JobKind::FreeSpace => "Zero Write and Trim",
                         JobKind::Unrecoverable => "Unrecoverable delete",
+                        JobKind::Tool => "Windows tool",
                     };
                     if stopped {
                         self.set_status_and_log(format!("{verb} stopped."));

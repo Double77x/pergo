@@ -1,5 +1,5 @@
 //! Tools tab: Windows tools, Browsers cleaner, Office cleaner, Windows
-//! cleaner, Evidence remover, Unrecoverable delete, and Broken entries
+//! cleaner, Zero Write and Trim, Unrecoverable delete, and Broken entries
 //! (`system/dead_registry.rs`).
 //!
 //! Broken entries scans on open or Refresh. Delete asks for confirmation,
@@ -7,17 +7,18 @@
 //! key, and removes matching rows from the Installed list and cache.
 
 mod cleaners;
+mod free_space_page;
 mod render;
 
 use super::{JobKind, Modal, PergoApp, QueuedAction, QueuedKind, ToolPage, plural, workers};
-use crate::base::model::{BrokenEntry, CleanItem};
+use crate::base::model::{BrokenEntry, CleanItem, FreeSpaceMethod, FreeSpaceTarget};
 use crate::base::util;
 use crate::cleanup::cleaner::CleanKind;
-use crate::cleanup::evidence;
+use crate::cleanup::free_space;
 use crate::cleanup::unrecoverable;
 use crate::system::backup;
 use crate::system::registry;
-use crate::system::tools::{self, TOOLS};
+use crate::system::tools::TOOLS;
 use crate::tui::app::Mode;
 use crate::ui::dialogs;
 use crate::ui::theme;
@@ -146,8 +147,8 @@ impl PergoApp {
         if entries.is_empty() {
             return;
         }
-        self.push_log(format!(
-            "Removing {} broken registry {}...",
+        self.push_log_run(format!(
+            "Removing {} broken registry {}",
             util::format_count(entries.len()),
             plural(entries.len(), "entry", "entries")
         ));
@@ -161,9 +162,12 @@ impl PergoApp {
             };
             if self.config.backup_before_delete {
                 match backup::create_registry_backup(&entry.registry_key, &entry.name) {
-                    Ok(saved) => self.push_log(format!("    Backup: {}", saved.file)),
+                    Ok(saved) => self.push_log(format!("Backup: {}", saved.file)),
                     Err(e) => {
-                        self.push_log(format!("    FAIL backup failed, entry not removed: {e}"));
+                        self.push_log(format!(
+                            "Failed to back up {}: {e}. Entry not removed.",
+                            entry.name
+                        ));
                         fail += 1;
                         continue;
                     }
@@ -172,12 +176,12 @@ impl PergoApp {
             match registry::delete_key(reg.root, &reg.key_path, reg.view) {
                 Ok(()) => {
                     ok += 1;
-                    self.push_log(format!("    ok: removed {}", entry.name));
+                    self.push_log(format!("Removed {}", entry.name));
                     removed_keys.insert(entry.registry_key.to_ascii_lowercase());
                 }
                 Err(e) => {
                     fail += 1;
-                    self.push_log(format!("    FAIL {e}"));
+                    self.push_log(format!("Failed to remove {}: {e}", entry.name));
                 }
             }
         }
@@ -194,26 +198,59 @@ impl PergoApp {
             entry.selected = false;
         }
         self.broken_scanned = true;
-        self.status = format!(
+        let summary = format!(
             "Removed {} broken {}, {} failed.",
             util::format_count(ok),
             plural(ok, "entry", "entries"),
             util::format_count(fail)
         );
-        let status = self.status.clone();
-        self.push_log(status);
+        self.set_status_and_log(summary);
         cx.notify();
     }
 
-    fn launch_tool(&mut self, index: usize) {
+    pub(super) fn launch_tool(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(tool) = TOOLS.get(index) else {
             return;
         };
-        let name = tool.name;
-        match tools::launch(tool) {
-            Ok(()) => self.push_log(format!("Opened {name}.")),
-            Err(e) => self.push_log(format!("    FAIL {name}: {e}")),
+        if tool.run_in_app {
+            if tool.needs_admin && !crate::base::elevate::is_elevated() {
+                self.log_error(format!(
+                    "{} needs administrator rights. Restart Pergo as administrator.",
+                    tool.name
+                ));
+                cx.notify();
+                return;
+            }
+            let label = format!("Run {}", tool.name);
+            self.queue_or_run(
+                QueuedAction {
+                    label,
+                    kind: QueuedKind::Tool(index),
+                },
+                cx,
+            );
+            return;
         }
+        workers::spawn_launch_tool(self.tx.clone(), index);
+    }
+
+    /// Run one in-app Windows tool, with output in the log and Stop support.
+    pub(super) fn start_tool(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(tool) = TOOLS.get(index) else {
+            return;
+        };
+        if !tool.run_in_app {
+            return;
+        }
+        self.prepare_job();
+        self.mode = Mode::Updating;
+        self.job = JobKind::Tool;
+        self.log_expanded = true;
+        self.progress = (0, 1);
+        self.status = format!("Running {}...", tool.name);
+        self.push_log_run(format!("Running {} · {}", tool.name, tool.command_line()));
+        workers::spawn_system_tool(self.tx.clone(), index);
+        cx.notify();
     }
 
     // --- Tools actions and state ---
@@ -222,10 +259,10 @@ impl PergoApp {
     pub(super) fn ensure_tool_page(&mut self, page: ToolPage) {
         self.tool_page = page;
         match page {
-            ToolPage::Evidence => {
-                if !self.evidence_scanned {
-                    self.evidence_drives = evidence::drives();
-                    self.evidence_scanned = true;
+            ToolPage::FreeSpace => {
+                if !self.free_space_scanned {
+                    self.free_space_drives = free_space::drives();
+                    self.free_space_scanned = true;
                 }
             }
             ToolPage::BrokenEntries if !self.broken_scanned && !self.broken_scanning => {
@@ -265,9 +302,9 @@ impl PergoApp {
                 self.set_cleaner_scanned(CleanKind::Windows, false);
                 self.start_cleaner_scan(CleanKind::Windows);
             }
-            ToolPage::Evidence => {
-                self.evidence_drives = evidence::drives();
-                self.evidence_scanned = true;
+            ToolPage::FreeSpace => {
+                self.free_space_drives = free_space::drives();
+                self.free_space_scanned = true;
             }
             ToolPage::BrokenEntries => {
                 self.start_broken_scan();
@@ -318,7 +355,7 @@ impl PergoApp {
         self.busy = Some("Scanning broken registry entries".to_string());
         self.busy_started = Some(std::time::Instant::now());
         self.status = "Scanning broken registry entries...".to_string();
-        self.push_log("Scanning broken registry entries...".to_string());
+        self.push_log_run("Scanning broken registry entries".to_string());
         workers::spawn_broken_scan(self.tx.clone());
     }
 
@@ -330,6 +367,7 @@ impl PergoApp {
         self.busy = Some(label.to_string());
         self.busy_started = Some(std::time::Instant::now());
         self.status = format!("{label}...");
+        self.push_log_run(label.to_string());
         workers::spawn_cleaner_scan(self.tx.clone(), kind);
     }
 
@@ -387,78 +425,131 @@ impl PergoApp {
         self.mode = Mode::Updating;
         self.job = JobKind::Cleaner;
         self.cleaner_job = Some(kind);
-        self.log.clear();
         self.log_expanded = true;
         self.progress = (0, 1);
         self.status = format!("Cleaning {} traces...", super::cleaner_label(kind));
-        self.push_log(format!(
-            "Cleaning {} selected items...",
+        self.push_log_run(format!(
+            "Cleaning {} traces · {} selected items",
+            super::cleaner_label(kind),
             util::format_count(items.len())
         ));
         workers::spawn_cleaner_clean(self.tx.clone(), kind, items);
         cx.notify();
     }
 
-    pub(super) fn start_evidence_erase(&mut self, cx: &mut Context<Self>) {
-        let roots: Vec<String> = self
-            .evidence_drives
+    /// Drives selected on the Zero Write and Trim page, with the action and
+    /// pass count captured at click time.
+    pub(super) fn selected_free_space_targets(&self) -> Vec<FreeSpaceTarget> {
+        let passes = self.free_space_passes;
+        self.free_space_drives
             .iter()
-            .filter(|d| d.selected)
-            .map(|d| d.root.clone())
-            .collect();
-        if roots.is_empty() {
+            .filter(|drive| drive.selected)
+            .filter_map(|drive| {
+                free_space::method_for(drive, passes).map(|method| FreeSpaceTarget {
+                    root: drive.root.clone(),
+                    method,
+                    removable: drive.removable,
+                })
+            })
+            .collect()
+    }
+
+    /// Estimated zero-write time in seconds for the selected hard disks.
+    pub(super) fn selected_free_space_zero_seconds(&self) -> u64 {
+        let passes = self.free_space_passes;
+        self.free_space_drives
+            .iter()
+            .filter(|drive| drive.selected)
+            .filter_map(|drive| match free_space::method_for(drive, passes) {
+                Some(FreeSpaceMethod::ZeroWrite { passes }) => Some(
+                    free_space::estimate_write_seconds(drive.free_bytes, drive.removable, passes),
+                ),
+                _ => None,
+            })
+            .sum()
+    }
+
+    pub(super) fn start_free_space(&mut self, cx: &mut Context<Self>) {
+        let targets = self.selected_free_space_targets();
+        if targets.is_empty() {
             self.push_log("Select a drive first.".to_string());
             cx.notify();
             return;
         }
+        if targets
+            .iter()
+            .any(|target| matches!(target.method, FreeSpaceMethod::Trim))
+            && !crate::base::elevate::is_elevated()
+        {
+            self.log_error("Trim needs administrator rights. Restart Pergo as administrator.");
+            self.status = "Trim needs administrator rights.".to_string();
+            cx.notify();
+            return;
+        }
         if self.progress_active() {
-            self.do_evidence_erase(cx);
+            self.do_free_space(cx);
             return;
         }
         if self.config.confirm_before_uninstall {
-            self.modal = Some(Modal::EvidenceConfirm);
+            self.modal = Some(Modal::FreeSpaceConfirm);
             cx.notify();
         } else {
-            self.do_evidence_erase(cx);
+            self.do_free_space(cx);
         }
     }
 
-    pub(super) fn do_evidence_erase(&mut self, cx: &mut Context<Self>) {
-        let roots: Vec<String> = self
-            .evidence_drives
-            .iter()
-            .filter(|d| d.selected)
-            .map(|d| d.root.clone())
-            .collect();
-        if roots.is_empty() {
+    pub(super) fn do_free_space(&mut self, cx: &mut Context<Self>) {
+        let targets = self.selected_free_space_targets();
+        if targets.is_empty() {
             return;
         }
         self.modal = None;
-        let label = format!("Erase free space · {}", roots.join(", "));
+        let label = if targets.len() == 1 {
+            format!("{} {}", targets[0].method.action_label(), targets[0].root)
+        } else {
+            format!("Zero Write and Trim · {} drives", targets.len())
+        };
+        for drive in &mut self.free_space_drives {
+            drive.selected = false;
+        }
         self.queue_or_run(
             QueuedAction {
                 label,
-                kind: QueuedKind::EvidenceErase(roots),
+                kind: QueuedKind::FreeSpace(targets),
             },
             cx,
         );
     }
 
-    pub(super) fn start_evidence_erase_roots(
+    pub(super) fn start_free_space_targets(
         &mut self,
-        roots: Vec<String>,
+        targets: Vec<FreeSpaceTarget>,
         cx: &mut Context<Self>,
     ) {
         self.modal = None;
+        if targets.is_empty() {
+            return;
+        }
         self.prepare_job();
         self.mode = Mode::Updating;
-        self.job = JobKind::Evidence;
-        self.log.clear();
+        self.job = JobKind::FreeSpace;
         self.log_expanded = true;
-        self.progress = (0, 1);
-        self.status = "Erasing free space on selected drives...".to_string();
-        self.push_log(format!("Erasing free space on: {}", roots.join(", ")));
-        workers::spawn_evidence_erase(self.tx.clone(), roots);
+        self.progress = (0, targets.len());
+        self.status = "Running Zero Write and Trim...".to_string();
+        let detail = targets
+            .iter()
+            .map(|target| match target.method {
+                FreeSpaceMethod::ZeroWrite { passes } => format!(
+                    "{} (Zero write, {})",
+                    target.root,
+                    free_space::passes_label(passes)
+                ),
+                FreeSpaceMethod::Trim => format!("{} (Trim)", target.root),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.push_log_run(format!("Zero Write and Trim: {detail}"));
+        workers::spawn_free_space(self.tx.clone(), targets);
         cx.notify();
     }
 
@@ -476,34 +567,50 @@ impl PergoApp {
                     self.unrecoverable.push(item);
                 }
             }
-            Err(e) => self.push_log(format!("    FAIL {e}")),
+            Err(e) => self.log_error(e),
         }
     }
 
-    pub(super) fn add_unrecoverable_files(&mut self, window: &mut Window) {
+    pub(super) fn add_unrecoverable_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(hwnd) = dialogs::window_hwnd(window) else {
             self.push_log("Could not open the file dialog.".to_string());
             return;
         };
-        let files = dialogs::open_files_dialog(hwnd);
-        let before = self.unrecoverable.len();
-        for path in &files {
-            self.add_unrecoverable(path, "That file is already in the list.");
-        }
-        if self.unrecoverable.len() == before {
-            self.push_log("No new files added.".to_string());
-        }
+        Self::run_native_dialog(
+            window,
+            cx,
+            hwnd,
+            dialogs::open_files_dialog,
+            |this, files, _window, cx| {
+                let before = this.unrecoverable.len();
+                for path in &files {
+                    this.add_unrecoverable(path, "That file is already in the list.");
+                }
+                if this.unrecoverable.len() == before {
+                    this.push_log("No new files added.".to_string());
+                }
+                cx.notify();
+            },
+        );
     }
 
-    pub(super) fn add_unrecoverable_folder(&mut self, window: &mut Window) {
+    pub(super) fn add_unrecoverable_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(hwnd) = dialogs::window_hwnd(window) else {
             self.push_log("Could not open the folder dialog.".to_string());
             return;
         };
-        let Some(path) = dialogs::open_folder_dialog(hwnd) else {
-            return;
-        };
-        self.add_unrecoverable(&path, "That folder is already in the list.");
+        Self::run_native_dialog(
+            window,
+            cx,
+            hwnd,
+            dialogs::open_folder_dialog,
+            |this, path, _window, cx| {
+                if let Some(path) = path {
+                    this.add_unrecoverable(&path, "That folder is already in the list.");
+                    cx.notify();
+                }
+            },
+        );
     }
 
     pub(super) fn remove_unrecoverable(&mut self, index: usize) {
@@ -556,13 +663,16 @@ impl PergoApp {
         self.prepare_job();
         self.mode = Mode::Updating;
         self.job = JobKind::Unrecoverable;
-        self.log.clear();
         self.log_expanded = true;
         self.progress = (0, items.len());
         self.status = format!(
             "Overwriting and deleting {} items...",
             util::format_count(items.len())
         );
+        self.push_log_run(format!(
+            "Deleting {} items permanently",
+            util::format_count(items.len())
+        ));
         workers::spawn_unrecoverable_delete(self.tx.clone(), items);
         cx.notify();
     }

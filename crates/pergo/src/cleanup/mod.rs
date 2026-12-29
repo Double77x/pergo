@@ -1,7 +1,7 @@
-//! Leftover cleanup, junk files, cleaners, and evidence removal.
+//! Leftover cleanup, junk files, cleaners, and free-space cleanup.
 
 pub mod cleaner;
-pub mod evidence;
+pub mod free_space;
 pub mod junk;
 pub mod junk_rules;
 mod junk_targets;

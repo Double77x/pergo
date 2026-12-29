@@ -4,7 +4,7 @@ use super::super::{PergoApp, ToolPage, workers};
 use super::{card, toolbar};
 use crate::base::util;
 use crate::cleanup::cleaner::CleanKind;
-use crate::system::tools::TOOLS;
+use crate::system::tools::{self, TOOLS};
 use crate::tui::app::Mode;
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{rail_row, toolbar_group, truncated_text};
@@ -145,9 +145,9 @@ impl PergoApp {
                         "-".to_string()
                     }
                 }
-                ToolPage::Evidence => {
-                    if self.evidence_scanned {
-                        util::format_count(self.evidence_drives.len())
+                ToolPage::FreeSpace => {
+                    if self.free_space_scanned {
+                        util::format_count(self.free_space_drives.len())
                     } else {
                         "-".to_string()
                     }
@@ -166,7 +166,7 @@ impl PergoApp {
                 ToolPage::Browsers => AssetIconName::Globe,
                 ToolPage::Office => AssetIconName::FileText,
                 ToolPage::Windows => AssetIconName::Monitor,
-                ToolPage::Evidence => AssetIconName::Eraser,
+                ToolPage::FreeSpace => AssetIconName::Eraser,
                 ToolPage::Unrecoverable => AssetIconName::Trash,
             };
             list = list.child(self.tool_sidebar_row(page, icon, count, rail, cx));
@@ -188,7 +188,7 @@ impl PergoApp {
 
     pub(in crate::gui) fn render_tools_card(&self, cx: &mut Context<Self>) -> Div {
         match self.tool_page {
-            ToolPage::WindowsTools => Self::render_windows_tools(cx),
+            ToolPage::WindowsTools => self.render_windows_tools(cx),
             ToolPage::Browsers => self.render_cleaner(
                 cx,
                 CleanKind::Browsers,
@@ -207,14 +207,36 @@ impl PergoApp {
                 "Windows cleaner",
                 "Scan for Windows history and recent lists.",
             ),
-            ToolPage::Evidence => self.render_evidence(cx),
+            ToolPage::FreeSpace => self.render_free_space(cx),
             ToolPage::Unrecoverable => self.render_unrecoverable(cx),
             ToolPage::BrokenEntries => self.render_broken_entries(cx),
         }
     }
 
-    fn render_windows_tools(cx: &mut Context<Self>) -> Div {
-        let toolbar = toolbar("Windows tools");
+    fn render_windows_tools(&self, cx: &mut Context<Self>) -> Div {
+        let filter = self.filter_text.trim();
+        let idxs: Vec<usize> = TOOLS
+            .iter()
+            .enumerate()
+            .filter(|(_, tool)| tools::matches(tool, filter))
+            .map(|(i, _)| i)
+            .collect();
+        let count = if filter.is_empty() {
+            util::format_count(TOOLS.len())
+        } else {
+            format!(
+                "{} of {}",
+                util::format_count(idxs.len()),
+                util::format_count(TOOLS.len())
+            )
+        };
+        let toolbar = toolbar("Windows tools").child(self.filter_box()).child(
+            div()
+                .flex_none()
+                .text_size(px(12.))
+                .text_color(theme::text_subtle())
+                .child(count),
+        );
         let mut list = div()
             .id("tools-list")
             .flex_1()
@@ -225,7 +247,17 @@ impl PergoApp {
             .flex()
             .flex_col()
             .gap(theme::GAP_XS);
-        for (i, tool) in TOOLS.iter().enumerate() {
+        if idxs.is_empty() {
+            list = list.child(crate::ui::widgets::empty_state(
+                IconName::Search,
+                "No matching tools",
+                "Change the search to see more Windows tools.",
+            ));
+        }
+        for i in idxs {
+            let Some(tool) = TOOLS.get(i) else {
+                continue;
+            };
             list = list.child(
                 div()
                     .id(("tool-row", i))
@@ -240,7 +272,7 @@ impl PergoApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(theme::wash()))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.launch_tool(i);
+                        this.launch_tool(i, cx);
                         cx.notify();
                     }))
                     .child(
@@ -263,7 +295,7 @@ impl PergoApp {
                     )
                     .child(theme::button(
                         ("tool-open", i),
-                        "Open",
+                        if tool.run_in_app { "Run" } else { "Open" },
                         ButtonKind::Standard,
                     )),
             );

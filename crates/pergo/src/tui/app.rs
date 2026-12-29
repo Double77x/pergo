@@ -121,8 +121,8 @@ pub enum AppMsg {
         removed: usize,
         errors: usize,
     },
-    /// Evidence Remover finished.
-    EvidenceDone {
+    /// Zero Write and Trim finished.
+    FreeSpaceDone {
         bytes: u64,
         errors: usize,
     },
@@ -274,7 +274,7 @@ impl App {
             | AppMsg::Themes(_)
             | AppMsg::CleanItems { .. }
             | AppMsg::CleanDone { .. }
-            | AppMsg::EvidenceDone { .. }
+            | AppMsg::FreeSpaceDone { .. }
             | AppMsg::UnrecoverableDone { .. }
             | AppMsg::ToolDone { .. }
             | AppMsg::ShellOpened { .. }

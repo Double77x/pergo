@@ -1,9 +1,10 @@
-//! Cleaner, evidence eraser, and unrecoverable delete workers.
+//! Cleaner, free-space, unrecoverable delete, and Windows tool workers.
 
-use crate::base::model::{CleanItem, UnrecoverableItem};
-use crate::base::util;
+use super::send_output;
+use crate::base::model::{CleanItem, FreeSpaceTarget, UnrecoverableItem};
 use crate::cleanup::cleaner::{self, CleanKind};
-use crate::cleanup::{evidence, unrecoverable};
+use crate::cleanup::{free_space, unrecoverable};
+use crate::system::tools::{self, TOOLS};
 use crate::tui::app::AppMsg;
 use std::sync::mpsc::Sender;
 
@@ -22,15 +23,8 @@ pub(in crate::gui) fn spawn_cleaner_clean(
     items: Vec<CleanItem>,
 ) {
     std::thread::spawn(move || {
-        let mut line = |text: String| {
-            let _ = tx.send(AppMsg::UpdateProgress(format!("    {text}")));
-        };
+        let mut line = |text: String| send_output(&tx, &text);
         let (removed, errors) = cleaner::clean(&items, &mut line);
-        let _ = tx.send(AppMsg::UpdateProgress(format!(
-            "    ok: {} removed, {} errors",
-            util::format_count(removed),
-            util::format_count(errors)
-        )));
         let _ = tx.send(AppMsg::CleanDone {
             kind,
             removed,
@@ -43,16 +37,14 @@ pub(in crate::gui) fn spawn_cleaner_clean(
     });
 }
 
-/// Erase free space on the selected drives on a background thread.
-pub(in crate::gui) fn spawn_evidence_erase(tx: Sender<AppMsg>, roots: Vec<String>) {
+/// Run Zero Write and Trim on the selected drives on a background thread.
+pub(in crate::gui) fn spawn_free_space(tx: Sender<AppMsg>, targets: Vec<FreeSpaceTarget>) {
     std::thread::spawn(move || {
-        let mut line = |text: String| {
-            let _ = tx.send(AppMsg::UpdateProgress(format!("    {text}")));
-        };
-        let (bytes, errors) = evidence::erase_free_space(&roots, &mut line);
-        let _ = tx.send(AppMsg::EvidenceDone { bytes, errors });
+        let mut line = |text: String| send_output(&tx, &text);
+        let (bytes, errors) = free_space::run_targets(&targets, &mut line);
+        let _ = tx.send(AppMsg::FreeSpaceDone { bytes, errors });
         let _ = tx.send(AppMsg::UpdateFinished {
-            ok: 0,
+            ok: targets.len().saturating_sub(errors),
             fail: errors,
         });
     });
@@ -64,11 +56,88 @@ pub(in crate::gui) fn spawn_unrecoverable_delete(
     items: Vec<UnrecoverableItem>,
 ) {
     std::thread::spawn(move || {
+        let mut index = 0usize;
         let mut line = |text: String| {
-            let _ = tx.send(AppMsg::UpdateProgress(format!("    {text}")));
+            let lead = text.trim();
+            if lead == "ok" {
+                if let Some(item) = items.get(index) {
+                    let _ = tx.send(AppMsg::UpdateProgress(format!("Deleted {}", item.path)));
+                }
+                index += 1;
+                return;
+            }
+            if let Some(rest) = lead.strip_prefix("FAIL ") {
+                let path = items.get(index).map_or("item", |item| item.path.as_str());
+                let _ = tx.send(AppMsg::UpdateProgress(format!(
+                    "Failed to delete {path}: {rest}"
+                )));
+                index += 1;
+                return;
+            }
+            let _ = tx.send(AppMsg::UpdateProgress(text));
         };
         let (ok, fail) = unrecoverable::delete_forever(&items, &mut line);
         let _ = tx.send(AppMsg::UnrecoverableDone { ok, fail });
+        let _ = tx.send(AppMsg::UpdateFinished { ok, fail });
+    });
+}
+
+/// Launch one GUI Windows tool on a background thread. `ShellExecuteW` can
+/// pump Windows messages and re-enter the GPUI window handler, so it must not
+/// run on the UI thread.
+pub(in crate::gui) fn spawn_launch_tool(tx: Sender<AppMsg>, index: usize) {
+    let Some(tool) = TOOLS.get(index) else {
+        return;
+    };
+    let label = tool.name.to_string();
+    std::thread::spawn(move || {
+        let error = tools::launch(tool).err();
+        let _ = tx.send(AppMsg::ShellOpened { label, error });
+    });
+}
+
+/// Open a Windows shell target on a background thread and report its result to
+/// the log with `label`.
+pub(in crate::gui) fn spawn_shell_open(
+    tx: Sender<AppMsg>,
+    label: String,
+    target: String,
+    params: String,
+) {
+    std::thread::spawn(move || {
+        let error = crate::base::util::shell_open(&target, &params).err();
+        let _ = tx.send(AppMsg::ShellOpened { label, error });
+    });
+}
+
+/// Run one in-app Windows tool on a background thread and stream its output
+/// to the log.
+pub(in crate::gui) fn spawn_system_tool(tx: Sender<AppMsg>, index: usize) {
+    std::thread::spawn(move || {
+        let Some(tool) = TOOLS.get(index) else {
+            return;
+        };
+        let name = tool.name.to_string();
+        let mut line = |text: String| send_output(&tx, &text);
+        let result = tools::run_in_app(tool, &mut line);
+        let (ok, fail) = match result {
+            Ok(()) => {
+                let _ = tx.send(AppMsg::ToolDone {
+                    name,
+                    ok: true,
+                    error: None,
+                });
+                (1, 0)
+            }
+            Err(error) => {
+                let _ = tx.send(AppMsg::ToolDone {
+                    name,
+                    ok: false,
+                    error: Some(error),
+                });
+                (0, 1)
+            }
+        };
         let _ = tx.send(AppMsg::UpdateFinished { ok, fail });
     });
 }

@@ -578,17 +578,88 @@ pub struct CleanItem {
     pub action: CleanAction,
 }
 
-/// One fixed drive shown in Evidence Remover.
+/// Type of storage behind a drive in Zero Write and Trim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DriveKind {
+    /// Hard disk drive.
+    Hdd,
+    /// Solid-state drive or flash storage.
+    SolidState,
+    /// Windows did not report a seek penalty, so the type is unknown.
+    Unknown,
+}
+
+impl DriveKind {
+    /// Label shown in the Zero Write and Trim drive list.
+    pub fn label(self, removable: bool) -> &'static str {
+        match self {
+            Self::Hdd => "Hard disk",
+            Self::SolidState if removable => "USB flash or SSD",
+            Self::SolidState => "SSD",
+            Self::Unknown => "Unknown drive",
+        }
+    }
+}
+
+/// Free-space action for one drive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FreeSpaceMethod {
+    /// Overwrite free space with zeros for one to three passes.
+    ZeroWrite {
+        /// Number of zero-write passes.
+        passes: u8,
+    },
+    /// Send Trim or UNMAP hints for free space.
+    Trim,
+}
+
+impl FreeSpaceMethod {
+    /// Name of the action, such as `Zero write` or `Trim`.
+    pub fn action_label(self) -> &'static str {
+        match self {
+            Self::ZeroWrite { .. } => "Zero write",
+            Self::Trim => "Trim",
+        }
+    }
+
+    /// Short label with passes for zero write.
+    pub fn label(self) -> String {
+        match self {
+            Self::ZeroWrite { passes: 1 } => "Zero write · 1 pass".to_string(),
+            Self::ZeroWrite { passes } => format!("Zero write · {passes} passes"),
+            Self::Trim => "Trim".to_string(),
+        }
+    }
+}
+
+/// One local drive shown in Zero Write and Trim.
 #[derive(Clone, Debug)]
-pub struct EvidenceDrive {
+pub struct FreeSpaceDrive {
     /// Drive root such as `C:\`.
     pub root: String,
     /// Free space in bytes.
     pub free_bytes: u64,
     /// Total size in bytes.
     pub total_bytes: u64,
-    /// Selected for erasing free space.
+    /// True for removable drives such as USB sticks and external drives.
+    pub removable: bool,
+    /// Detected drive type.
+    pub kind: DriveKind,
+    /// True when Windows reports Trim support for this drive and file system.
+    pub trim_supported: bool,
+    /// Selected for a free-space action.
     pub selected: bool,
+}
+
+/// One drive action queued for Zero Write and Trim.
+#[derive(Clone, Debug)]
+pub struct FreeSpaceTarget {
+    /// Drive root such as `C:\`.
+    pub root: String,
+    /// Action to run on the drive.
+    pub method: FreeSpaceMethod,
+    /// True for removable drives, used for the zero-write time estimate.
+    pub removable: bool,
 }
 
 /// One file or folder queued for unrecoverable delete.

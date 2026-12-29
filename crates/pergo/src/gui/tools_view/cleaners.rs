@@ -1,9 +1,9 @@
-//! Tools tab views: cleaner pages, Evidence remover, and Unrecoverable delete.
+//! Tools tab views: cleaner pages and Unrecoverable delete.
 
 use super::super::PergoApp;
 use super::{card, kind_key, toolbar};
 use crate::base::util;
-use crate::cleanup::{cleaner::CleanKind, evidence};
+use crate::cleanup::cleaner::CleanKind;
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{selected_pill, toolbar_group, truncated_text};
 use gpui_kit::assets::IconName as AssetIconName;
@@ -183,136 +183,6 @@ impl PergoApp {
         card(toolbar, list)
     }
 
-    pub(super) fn render_evidence(&self, cx: &mut Context<Self>) -> Div {
-        let selected = self.evidence_drives.iter().filter(|d| d.selected).count();
-        let selected_free: u64 = self
-            .evidence_drives
-            .iter()
-            .filter(|d| d.selected)
-            .map(|d| d.free_bytes)
-            .sum();
-        let busy = self.is_busy();
-        let toolbar = toolbar("Evidence remover")
-            .child(div().flex_1().min_w_0())
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(12.))
-                    .text_color(theme::text_subtle())
-                    .child(format!(
-                        "{selected} selected ({})",
-                        util::format_bytes(selected_free)
-                    )),
-            )
-            .child(
-                theme::button_with_icon(
-                    "evidence-refresh",
-                    AssetIconName::RefreshCw,
-                    "Refresh",
-                    if busy {
-                        ButtonKind::Disabled
-                    } else {
-                        ButtonKind::Standard
-                    },
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if !this.is_busy() {
-                        this.evidence_drives = evidence::drives();
-                        this.evidence_scanned = true;
-                        cx.notify();
-                    }
-                })),
-            )
-            .child(
-                theme::button_with_icon(
-                    "evidence-erase",
-                    if busy {
-                        AssetIconName::ListPlus
-                    } else {
-                        AssetIconName::Eraser
-                    },
-                    if busy {
-                        "Queue erase"
-                    } else {
-                        "Erase free space"
-                    },
-                    if selected == 0 {
-                        ButtonKind::Disabled
-                    } else if busy {
-                        ButtonKind::Standard
-                    } else {
-                        ButtonKind::Danger
-                    },
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.start_evidence_erase(cx);
-                })),
-            );
-        let mut list = div()
-            .id("evidence-list")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scrollbar()
-            .px(px(8.))
-            .py(theme::GAP_XS)
-            .flex()
-            .flex_col()
-            .gap(theme::ROW_GAP);
-        if self.evidence_drives.is_empty() {
-            list = list.child(crate::ui::widgets::empty_state(
-                IconName::HardDrive,
-                "No fixed drives found",
-                "Refresh to list the drives again.",
-            ));
-        }
-        for (i, drive) in self.evidence_drives.iter().enumerate() {
-            list = list.child(
-                div()
-                    .id(("evidence-row", i))
-                    .h(theme::H_ROW)
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(theme::GAP_SM)
-                    .px(theme::ROW_PAD_L)
-                    .rounded(theme::R_8)
-                    .cursor_pointer()
-                    .when(drive.selected, |s| s.bg(theme::list_selection()))
-                    .hover(move |s| {
-                        s.bg(if drive.selected {
-                            theme::list_selection()
-                        } else {
-                            theme::wash()
-                        })
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(entry) = this.evidence_drives.get_mut(i) {
-                            entry.selected = !entry.selected;
-                        }
-                        cx.notify();
-                    }))
-                    .child(theme::checkbox(("evidence-cb", i), drive.selected))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(60.))
-                            .text_size(px(14.))
-                            .text_color(theme::text())
-                            .child(drive.root.clone()),
-                    )
-                    .child(div().flex_1().min_w_0().child(truncated_text(
-                        ("evidence-free", i),
-                        format!(
-                            "{} free of {}",
-                            util::format_bytes(drive.free_bytes),
-                            util::format_bytes(drive.total_bytes)
-                        ),
-                    ))),
-            );
-        }
-        card(toolbar, list)
-    }
-
     pub(super) fn render_unrecoverable(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.is_busy();
         let count = self.unrecoverable.len();
@@ -332,8 +202,7 @@ impl PergoApp {
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
                     if !this.is_busy() {
-                        this.add_unrecoverable_files(window);
-                        cx.notify();
+                        this.add_unrecoverable_files(window, cx);
                     }
                 }))
                 .into_any_element(),
@@ -345,8 +214,7 @@ impl PergoApp {
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
                     if !this.is_busy() {
-                        this.add_unrecoverable_folder(window);
-                        cx.notify();
+                        this.add_unrecoverable_folder(window, cx);
                     }
                 }))
                 .into_any_element(),
@@ -388,7 +256,7 @@ impl PergoApp {
             .gap(theme::ROW_GAP);
         if self.unrecoverable.is_empty() {
             list = list.child(crate::ui::widgets::empty_state(
-                IconName::Delete,
+                AssetIconName::Trash,
                 "No files queued",
                 "Add files or folders to delete permanently.",
             ));

@@ -164,13 +164,21 @@ impl PergoApp {
             QueuedKind::CleanerClean { kind, items } => {
                 self.start_cleaner_clean_items(kind, items, cx);
             }
-            QueuedKind::EvidenceErase(roots) => {
-                self.start_evidence_erase_roots(roots, cx);
+            QueuedKind::FreeSpace(targets) => {
+                self.start_free_space_targets(targets, cx);
             }
             QueuedKind::LeftoverDelete(items) => self.do_leftover_delete(items, cx),
             QueuedKind::UnrecoverableDelete(items) => {
                 self.start_unrecoverable_delete_items(items, cx);
             }
+            QueuedKind::Tool(index) => {
+                self.start_tool(index, cx);
+            }
         }
     }
 }
+
+/// Flush the buffered session log when the app goes away, so the last lines
+/// of a session are not lost with the buffer.
+impl Drop for PergoApp {
+    fn drop(&mut self) {

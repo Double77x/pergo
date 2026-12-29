@@ -26,6 +26,6 @@ pub(super) use scans::{
     spawn_leftover_delete, spawn_leftover_scan, spawn_leftover_scan_items, spawn_theme_scan,
 };
 pub(super) use tools::{
-    spawn_cleaner_clean, spawn_cleaner_scan, spawn_evidence_erase, spawn_launch_tool,
-    spawn_shell_open, spawn_system_tool, spawn_unrecoverable_delete,
+    spawn_cleaner_clean, spawn_cleaner_scan, spawn_free_space, spawn_launch_tool, spawn_shell_open,
+    spawn_system_tool, spawn_unrecoverable_delete,
 };

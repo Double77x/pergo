@@ -6,8 +6,8 @@
 
 use crate::base::config::{Config, DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE};
 use crate::base::model::{
-    AutorunEntry, BackupEntry, BrokenEntry, CleanItem, EvidenceDrive, InstalledItem, JunkCategory,
-    JunkGroup, LeftoverItem, Package, UnrecoverableItem, WindowInfo,
+    AutorunEntry, BackupEntry, BrokenEntry, CleanItem, FreeSpaceDrive, FreeSpaceTarget,
+    InstalledItem, JunkCategory, JunkGroup, LeftoverItem, Package, UnrecoverableItem, WindowInfo,
 };
 use crate::cleanup::cleaner::CleanKind;
 use crate::sources::cache::UninstallRecord;
@@ -86,16 +86,18 @@ pub(super) enum Modal {
     ClearAppCache,
     ClearUninstalls,
     Uninstall(Package),
-    ClearCaches,
+    ClearCaches {
+        names: Vec<String>,
+        groups: Vec<JunkGroup>,
+    },
     Install(InstallCandidate),
     UninstallInstalled(Vec<InstalledItem>),
-    RemoveEntry(Box<InstalledItem>),
     LeftoverDelete,
     AutorunRemove(Vec<AutorunEntry>),
     Backups,
     Hunter,
     CleanerConfirm(CleanKind),
-    EvidenceConfirm,
+    FreeSpaceConfirm,
     UnrecoverableConfirm,
     BrokenEntriesDelete,
 }
@@ -160,11 +162,14 @@ impl QueuedAction {
                     },
                 })
                 .collect(),
-            QueuedKind::EvidenceErase(roots) if roots.len() > 1 => roots
+            QueuedKind::FreeSpace(targets) if targets.len() > 1 => targets
                 .into_iter()
-                .map(|root| QueuedAction {
-                    label: format!("Erase free space · {root}"),
-                    kind: QueuedKind::EvidenceErase(vec![root]),
+                .map(|target| {
+                    let label = format!("{} {}", target.method.action_label(), target.root);
+                    QueuedAction {
+                        label,
+                        kind: QueuedKind::FreeSpace(vec![target]),
+                    }
                 })
                 .collect(),
             QueuedKind::LeftoverDelete(items) if items.len() > 1 => items
@@ -200,9 +205,10 @@ pub(super) enum QueuedKind {
         kind: CleanKind,
         items: Vec<CleanItem>,
     },
-    EvidenceErase(Vec<String>),
+    FreeSpace(Vec<FreeSpaceTarget>),
     LeftoverDelete(Vec<LeftoverItem>),
     UnrecoverableDelete(Vec<UnrecoverableItem>),
+    Tool(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -214,8 +220,22 @@ pub(super) enum JobKind {
     Install,
     LeftoverDelete,
     Cleaner,
-    Evidence,
+    FreeSpace,
     Unrecoverable,
+    Tool,
+}
+
+impl JobKind {
+    /// Present-tense verb for status and log header lines, for example
+    /// `Updating`.
+    pub(super) fn present_participle(self) -> &'static str {
+        match self {
+            Self::Upgrade => "Updating",
+            Self::Uninstall => "Uninstalling",
+            Self::Cache | Self::Cleaner => "Cleaning",
+            Self::FreeSpace | Self::Tool => "Running",
+        }
+    }
 }
 
 /// One package in the running job, with its own progress state.
@@ -298,7 +318,7 @@ pub(super) enum ToolPage {
     Browsers,
     Office,
     Windows,
-    Evidence,
+    FreeSpace,
     Unrecoverable,
     BrokenEntries,
 }
@@ -309,7 +329,7 @@ impl ToolPage {
         Self::Browsers,
         Self::Office,
         Self::Windows,
-        Self::Evidence,
+        Self::FreeSpace,
         Self::Unrecoverable,
         Self::BrokenEntries,
     ];
@@ -320,7 +340,7 @@ impl ToolPage {
             Self::Browsers => "tool-browsers",
             Self::Office => "tool-office",
             Self::Windows => "tool-windows",
-            Self::Evidence => "tool-evidence",
+            Self::FreeSpace => "tool-free-space",
             Self::Unrecoverable => "tool-unrecoverable",
             Self::BrokenEntries => "tool-broken-entries",
         }
@@ -332,7 +352,7 @@ impl ToolPage {
             Self::Browsers => "Browsers cleaner",
             Self::Office => "Office cleaner",
             Self::Windows => "Windows cleaner",
-            Self::Evidence => "Evidence remover",
+            Self::FreeSpace => "Zero Write and Trim",
             Self::Unrecoverable => "Unrecoverable delete",
             Self::BrokenEntries => "Broken entries",
         }
@@ -488,8 +508,9 @@ pub struct PergoApp {
     office_scanned: bool,
     windows_items: Vec<CleanItem>,
     windows_scanned: bool,
-    evidence_drives: Vec<EvidenceDrive>,
-    evidence_scanned: bool,
+    free_space_drives: Vec<FreeSpaceDrive>,
+    free_space_scanned: bool,
+    free_space_passes: u8,
     unrecoverable: Vec<UnrecoverableItem>,
     broken_entries: Vec<BrokenEntry>,
     broken_scanned: bool,
