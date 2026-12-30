@@ -641,18 +641,63 @@ impl PergoApp {
                         .flex_col()
                         .gap(theme::GAP_XS)
                         .child(Slider::new(&self.font_size_slider).w_full())
-                        .child(
-                            div().flex().justify_between().children(
-                                ["80%", "90%", "100%", "110%", "120%", "130%"]
-                                    .into_iter()
-                                    .map(|label| {
-                                        div()
-                                            .text_size(theme::FS_12)
-                                            .text_color(theme::text_subtle())
-                                            .child(label)
-                                    }),
-                            ),
-                        ),
+                        .child({
+                            // Ticks at every stop (80..130 by 10, matching the
+                            // slider's step). Labelled stops get taller ticks.
+                            // Centers follow the slider geometry: the thumb
+                            // center sits at (value - 80) / 50 of the 208px
+                            // track width, extremes included.
+                            let center = |value: f32| 208. * (value - 80.) / 50.;
+                            div().relative().w_full().h(px(6.)).children(
+                                [80., 90., 100., 110., 120., 130.].into_iter().map(|value| {
+                                    let labelled = matches!(value as u32, 80 | 100 | 130);
+                                    div()
+                                        .absolute()
+                                        .top(px(0.))
+                                        .left(px(center(value) - 0.5))
+                                        .w(px(1.))
+                                        .h(px(if labelled { 6. } else { 4. }))
+                                        .bg(theme::text_subtle())
+                                }),
+                            )
+                        })
+                        .child({
+                            // Only the extremes and the 100% default are
+                            // labelled. The 100% label centers on its tick;
+                            // the extreme labels align to the track ends so
+                            // they never spill outside the settings row.
+                            let center = |value: f32| 208. * (value - 80.) / 50.;
+                            div()
+                                .relative()
+                                .w_full()
+                                .h(px(16.) * theme::font_scale())
+                                .children(
+                                    [(80., "80%"), (100., "100%"), (130., "130%")]
+                                        .into_iter()
+                                        .enumerate()
+                                        .map(|(index, (value, label))| {
+                                            let base = div()
+                                                .absolute()
+                                                .top(px(0.))
+                                                .w(px(40.))
+                                                .text_size(theme::FS_12)
+                                                .text_color(theme::text_subtle());
+                                            match index {
+                                                0 => base.left(px(0.)).child(label),
+                                                1 => base
+                                                    .left(px(center(value) - 20.))
+                                                    .flex()
+                                                    .justify_center()
+                                                    .child(label),
+                                                _ => base
+                                                    .left(px(208. - 40.))
+                                                    .flex()
+                                                    .justify_end()
+                                                    .child(label),
+                                            }
+                                        }),
+                                )
+                        }),
                 )
                 .child(
                     div()

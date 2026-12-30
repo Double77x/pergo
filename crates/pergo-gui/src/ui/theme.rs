@@ -644,6 +644,11 @@ fn apply_colors(cx: &mut App, p: &Palette) {
         c.table_head_foreground = hsla(p.ink, 0.58);
         c.table_row_border = hsla(p.ink, 0.08);
         c.table_even = hsla(p.card, 0.);
+        // Slider fill follows the accent; the thumb is a card-surface disc
+        // on it, so it stays visible in every theme (the gpui-kit defaults
+        // are a near-black thumb in light themes).
+        theme.tokens.slider_bar = hsla(p.signal, 1.).into();
+        theme.tokens.slider_thumb = hsla(p.card, 1.).into();
     });
 }
 
