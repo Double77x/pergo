@@ -2,15 +2,13 @@
 
 use super::{PergoApp, section};
 use crate::ui::theme;
-use gpui_kit::assets::IconName as AssetIconName;
-use gpui_kit::component::Icon;
-use gpui_kit::component::input::Input;
+use crate::ui::widgets::search_box;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::*;
 
-const HELP_SECTIONS: [(&str, &[(&str, &str)]); 8] = [
+const HELP_SECTIONS: [(&str, &[(&str, &str)]); 11] = [
     (
         "Updates",
         &[
@@ -24,11 +22,11 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 8] = [
             ),
             (
                 "Update",
-                "Press Update selected to update packages one at a time and watch the log.",
+                "Press Update selected to update packages one at a time and watch the log. Packages waiting behind a running job carry a numbered queue badge, and their rows deselect when queued.",
             ),
             (
                 "Logs",
-                "The log keeps every action in the session, so queued actions add to it. Each run starts with a coloured marker, a divider, and two blank lines. Errors show in red and finished steps in green. Turn on Auto-save logs in Settings > General to save each session in the logs folder.",
+                "The log keeps every action in the session, so queued actions add to it. Each run starts with a coloured marker, a divider, and two blank lines. Errors show in red and finished steps in green. Scroll up in the log to pause auto-scroll. The Latest button, scrolling back to the bottom, or ten quiet seconds resumes it. Clear empties the session log. Turn on Auto-save logs in Settings > General to save each session in the logs folder.",
             ),
             (
                 "Search",
@@ -62,6 +60,48 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 8] = [
             (
                 "Leftovers later",
                 "Programs you uninstall with Pergo stay in Settings under Uninstalled. Scan leftovers later for one program or all of them.",
+            ),
+        ],
+    ),
+    (
+        "Install",
+        &[
+            (
+                "Search",
+                "Type in the search box to search the enabled package managers. Search starts on its own after a short pause. Enter or the Search pill inside the box runs it immediately. Results stream in as each source answers, then fill in download counts and dates in the background.",
+            ),
+            (
+                "Installed results",
+                "A result that is already installed on this machine greys out its Install button. Update it from the Updates tab instead.",
+            ),
+            (
+                "Install",
+                "Select a result, check the details pane, then press Install and confirm. Installs always use the exact version shown, with no version ranges, and queue behind any running job.",
+            ),
+        ],
+    ),
+    (
+        "Runtimes",
+        &[
+            (
+                "Managers",
+                "The Runtimes tab lists installed versions under rustup, the Python Install Manager (py), uv, pyenv-win, fnm, and nvm-windows found on this machine. Only managers present are listed. Install managers in the sidebar installs a missing one through winget.",
+            ),
+            (
+                "Install a version",
+                "Install version opens a picker grouped by channel or series (Suggested, LTS, Stable, and Pre-release for Node, and per-series for Python), prefiltered to this machine's architecture. Type a version name to install one that is not listed.",
+            ),
+            (
+                "Set default",
+                "Select a version and press Set default. Rustup applies it at once. uv pins it globally, pyenv-win sets its global version, and nvm-windows switches its symlink, which needs administrator rights or developer mode. fnm only affects shells that have its activation hook, and the tab warns when yours is missing. The Python Install Manager picks its own default (its newest managed runtime), so its rows show a Default badge only.",
+            ),
+            (
+                "Not managed rows",
+                "Rows marked not managed by PyManager are installs owned by other tools, for example uv or the legacy Python installer. PyManager cannot remove them. Remove those through the owning tool or the Installed tab.",
+            ),
+            (
+                "Uninstall",
+                "Select versions and press Uninstall, then confirm. The rows deselect at once and carry a queue badge while the removal runs. Removing a default or in-use version can break projects that pin it. New shells then fall back to the manager's own choice.",
             ),
         ],
     ),
@@ -153,7 +193,24 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 8] = [
             ),
             (
                 "Command line",
-                "pergo --list-program prints installed items as tab separated lines. pergo --help shows all options.",
+                "pergo --list-programs prints installed programs and Store apps as tab separated lines. pergo --help shows all options.",
+            ),
+            (
+                "Self update",
+                "Pergo can check GitHub Releases at startup for a newer version and offer it in a toast. Settings > Updates shows the latest version and its changelog, with Update now to download and install it. Turn off Check for updates at startup to stop the automatic check.",
+            ),
+        ],
+    ),
+    (
+        "Sources",
+        &[
+            (
+                "Managers",
+                "Settings > Sources enables each source: winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, and Cargo, plus Registry programs and MS Store for the Installed list. Disabled sources are not scanned.",
+            ),
+            (
+                "Supply chain",
+                "Settings > Sources > Supply chain applies a minimum release age as each manager's own global cooldown: set the days per manager, then Apply. npm counts days, pnpm and Yarn count minutes, Bun counts seconds, uv takes a duration like 7 days, and pip and Deno take day counts. Each row shows the detected version and whether the setting is active. Remove takes it back out. Newer manager versions are required, as shown on each row.",
             ),
         ],
     ),
@@ -163,6 +220,10 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 8] = [
             (
                 "Appearance",
                 "Open Settings to change the theme from installed VS Code themes or a theme file, or to pick a font.",
+            ),
+            (
+                "Font size",
+                "The Font row expands in place to pick any installed font, with each row previewing itself. The font size slider (or typing a percent) scales all interface text from 80% to 130%. 100% is the default.",
             ),
             (
                 "Glass backdrop",
@@ -192,15 +253,16 @@ fn filtered_help_sections(query: &str) -> Vec<(&'static str, Vec<(&'static str, 
     let needle = query.trim().to_lowercase();
     let mut out = Vec::new();
     for (label, items) in HELP_SECTIONS {
-        let section_matches = !needle.is_empty() && label.to_lowercase().contains(&needle);
+        let section_matches =
+            !needle.is_empty() && super::super::table::contains_ci(label, &needle);
         let rows: Vec<(&'static str, &'static str)> = items
             .iter()
             .copied()
             .filter(|(title, detail)| {
                 needle.is_empty()
                     || section_matches
-                    || title.to_lowercase().contains(&needle)
-                    || detail.to_lowercase().contains(&needle)
+                    || super::super::table::contains_ci(title, &needle)
+                    || super::super::table::contains_ci(detail, &needle)
             })
             .collect();
         if !rows.is_empty() {
@@ -220,50 +282,20 @@ fn help_row(title: &'static str, detail: &'static str, divider: bool) -> Div {
         .when(divider, |s| s.border_b_1().border_color(theme::line()))
         .child(
             div()
-                .text_size(px(13.))
+                .text_size(rems(0.8125))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text())
                 .child(title),
         )
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(rems(0.75))
                 .text_color(theme::text_muted())
                 .child(detail),
         )
 }
 
 impl PergoApp {
-    fn help_search_box(&self) -> Div {
-        div()
-            .h(theme::H_CTL)
-            .w_full()
-            .flex_none()
-            .px(theme::GAP_MD)
-            .flex()
-            .items_center()
-            .gap(theme::GAP_SM)
-            .rounded(theme::R_8)
-            .bg(theme::wash())
-            .border_1()
-            .border_color(theme::line())
-            .child(
-                Icon::new(AssetIconName::Search)
-                    .size(px(14.))
-                    .flex_none()
-                    .text_color(theme::text_subtle()),
-            )
-            .child(
-                Input::new(&self.help_filter)
-                    .appearance(false)
-                    .bordered(false)
-                    .h_full()
-                    .px(px(0.))
-                    .cleanable(true)
-                    .text_size(px(13.)),
-            )
-    }
-
     pub(super) fn render_settings_help(&self) -> Div {
         let query = self.help_query.trim();
         let mut sections = Vec::new();
@@ -280,17 +312,17 @@ impl PergoApp {
                             .py(theme::GAP_SM)
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(rems(0.8125))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme::text())
                                     .child(format!("Pergo {}", env!("CARGO_PKG_VERSION"))),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(rems(0.75))
                                     .text_color(theme::text_muted())
                                     .child(
-                                        "Native Windows package updater and cleanup tool for Winget, Scoop, Chocolatey, uv, npm, pnpm, and pip.",
+                                        "Native Windows package updater and cleanup tool for thirteen package managers, installed programs, caches, autorun, and tools.",
                                     ),
                             )
                             .into_any_element(),
@@ -310,13 +342,13 @@ impl PergoApp {
             .flex()
             .flex_col()
             .gap(theme::GAP_MD)
-            .child(self.help_search_box());
+            .child(search_box(&self.help_filter, !self.help_query.is_empty()));
         if sections.is_empty() {
             page = page.child(
                 div()
                     .px(theme::LIST_ROW_PAD)
                     .py(theme::GAP_MD)
-                    .text_size(px(13.))
+                    .text_size(rems(0.8125))
                     .text_color(theme::text_subtle())
                     .child("No help topics match. Try another word."),
             );
@@ -334,7 +366,7 @@ mod tests {
     #[test]
     fn help_search_filters_by_title_detail_and_section() {
         let all = filtered_help_sections("");
-        assert_eq!(all.len(), 8);
+        assert_eq!(all.len(), 11);
         let mica = filtered_help_sections("mica");
         assert_eq!(mica.len(), 1);
         assert_eq!(mica[0].0, "Appearance");

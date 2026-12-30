@@ -103,9 +103,12 @@ fn entry_is_light(entry: &ThemeEntry) -> Option<bool> {
         return Some(luminance(ground) > 0.55);
     }
     let lower = entry.name.to_lowercase();
-    if lower.split_whitespace().any(|w| w == "light") {
+    if lower
+        .split_whitespace()
+        .any(|w| w == "light" || w == "dawn")
+    {
         Some(true)
-    } else if lower.split_whitespace().any(|w| w == "dark") {
+    } else if lower.split_whitespace().any(|w| w == "dark" || w == "moon") {
         Some(false)
     } else {
         None
@@ -130,7 +133,17 @@ fn variant_counterpart(word: &str) -> Option<&'static str> {
 }
 
 fn is_variant_word(word: &str) -> bool {
-    variant_counterpart(word).is_some()
+    variant_counterpart(word).is_some() || word.eq_ignore_ascii_case("dawn")
+}
+
+/// Rosé Pine-style asymmetric pair: `<family> Dawn` is the light variant
+/// of the bare family name, which carries no variant word to swap.
+fn dawn_counterpart(name: &str) -> String {
+    let lower = name.to_lowercase();
+    match lower.strip_suffix(" dawn") {
+        Some(_) => name[..name.len() - " dawn".len()].to_lowercase(),
+        None => format!("{lower} dawn"),
+    }
 }
 
 fn counterpart_name(name: &str) -> Option<String> {
@@ -185,14 +198,20 @@ pub fn theme_groups(entries: &[ThemeEntry]) -> Vec<ThemeGroup> {
             other: Vec::new(),
         };
         place_entry(&mut group, entry.clone());
-        if let Some(want) = counterpart_name(&entry.name)
-            && let Some((j, partner)) = entries
+        let wants = [
+            counterpart_name(&entry.name),
+            Some(dawn_counterpart(&entry.name)),
+        ];
+        for want in wants.into_iter().flatten() {
+            if let Some((j, partner)) = entries
                 .iter()
                 .enumerate()
                 .find(|(j, e)| !used[*j] && e.name.to_lowercase() == want)
-        {
-            used[j] = true;
-            place_entry(&mut group, partner.clone());
+            {
+                used[j] = true;
+                place_entry(&mut group, partner.clone());
+                break;
+            }
         }
         groups.push(group);
     }
@@ -1315,6 +1334,10 @@ mod tests {
             entry("Light Modern", 0x00ff_ffff),
             entry("Catppuccin Latte", 0x00ef_f1f5),
             entry("Catppuccin Mocha", 0x001e_1e2e),
+            entry("Catppuccin Frappé", 0x0030_3446),
+            entry("Catppuccin Macchiato", 0x0024_273a),
+            entry("Rosé Pine", 0x0019_1724),
+            entry("Rosé Pine Dawn", 0x00fa_f4ed),
             entry("Moonlight", 0x0022_2436),
             entry("Solo Light", 0x00ff_ffff),
         ];
@@ -1337,6 +1360,30 @@ mod tests {
         assert_eq!(
             catppuccin.dark.as_ref().map(|e| e.name.as_str()),
             Some("Catppuccin Mocha")
+        );
+        // The extra Catppuccin flavours are dark-only cards of their own:
+        // pairing them into the Latte/Mocha card would make one flavour
+        // silently overwrite the others when the card is picked.
+        for flavour in ["Frappé", "Macchiato"] {
+            let label = format!("Catppuccin {flavour}");
+            let group = groups
+                .iter()
+                .find(|g| g.label == label)
+                .unwrap_or_else(|| panic!("expected a {label} group: {groups:?}"));
+            assert!(group.dark.is_some() && group.light.is_none(), "{label}");
+        }
+        // Rosé Pine Dawn is the light variant of the bare Rosé Pine name.
+        let rose_pine = groups
+            .iter()
+            .find(|g| g.label == "Rosé Pine")
+            .unwrap_or_else(|| panic!("expected a Rosé Pine pair group: {groups:?}"));
+        assert_eq!(
+            rose_pine.light.as_ref().map(|e| e.name.as_str()),
+            Some("Rosé Pine Dawn")
+        );
+        assert_eq!(
+            rose_pine.dark.as_ref().map(|e| e.name.as_str()),
+            Some("Rosé Pine")
         );
         assert!(
             groups
@@ -1405,7 +1452,7 @@ mod tests {
             assert_eq!(entry.swatch, Some((p.ground, p.signal)), "{}", entry.name);
             let expect_light = matches!(
                 entry.name.as_str(),
-                "Catppuccin Latte" | "Gruvbox Light" | "Solarized Light"
+                "Catppuccin Latte" | "Gruvbox Light" | "Solarized Light" | "Rosé Pine Dawn"
             );
             assert_eq!(p.is_light(), expect_light, "{}", entry.name);
             assert_eq!(
@@ -1418,7 +1465,7 @@ mod tests {
         // The paired families (Catppuccin by flavour name, the others by
         // Light/Dark) group into one card each with both variants.
         let groups = super::theme_groups(&entries);
-        for label in ["Catppuccin", "Gruvbox", "Solarized"] {
+        for label in ["Catppuccin", "Gruvbox", "Solarized", "Rosé Pine"] {
             let group = groups
                 .iter()
                 .find(|g| g.label == label)
@@ -1428,11 +1475,23 @@ mod tests {
                 "{label} pair"
             );
         }
+        for label in ["Catppuccin Frappé", "Catppuccin Macchiato"] {
+            let group = groups
+                .iter()
+                .find(|g| g.label == label)
+                .unwrap_or_else(|| panic!("missing {label} card"));
+            assert!(
+                group.dark.is_some() && group.light.is_none() && group.other.is_empty(),
+                "{label} stands alone as a dark-only card"
+            );
+        }
         // Official background colours survive the readability tuning.
         for (id, ground) in [
             ("nord", 0x002e_3440),
             ("catppuccin-mocha", 0x001e_1e2e),
             ("catppuccin-latte", 0x00ef_f1f5),
+            ("catppuccin-frappe", 0x0030_3446),
+            ("catppuccin-macchiato", 0x0024_273a),
             ("dracula", 0x0028_2a36),
             ("gruvbox-dark", 0x0028_2828),
             ("gruvbox-light", 0x00fb_f1c7),
@@ -1440,6 +1499,7 @@ mod tests {
             ("solarized-light", 0x00fd_f6e3),
             ("tokyo-night", 0x001a_1b26),
             ("rose-pine", 0x0019_1724),
+            ("rose-pine-dawn", 0x00fa_f4ed),
             ("one-dark", 0x0028_2c34),
         ] {
             let loaded = load_theme(Path::new(&format!("builtin:{id}")))

@@ -1,5 +1,5 @@
 use crate::base::model::{InstalledItem, Package};
-use crate::managers::{PackageManager, command, json_slice, metadata, run_checked};
+use crate::managers::{PackageManager, command, json_slice, metadata, pin_at, run_checked};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -162,24 +162,11 @@ impl PackageManager for Pnpm {
         cmd.args(CLEAR_CACHE_ARGS);
         run_checked(&mut cmd, out).map(|()| true)
     }
-    fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        if is_self(pkg) {
-            return self_update(&pkg.available, out);
-        }
-        let spec = format!("{}@{}", pkg.id, pkg.available);
-        let mut cmd = command("pnpm");
-        cmd.args(["add", "-g", &spec]);
-        run_checked(&mut cmd, out)
-    }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         if is_self(pkg) {
             return self_update(&pkg.available, out);
         }
-        let spec = if pkg.available.trim().is_empty() {
-            pkg.id.clone()
-        } else {
-            format!("{}@{}", pkg.id, pkg.available.trim())
-        };
+        let spec = pin_at(&pkg.id, &pkg.available);
         let mut cmd = command("pnpm");
         cmd.args(["add", "-g", &spec]);
         run_checked(&mut cmd, out)

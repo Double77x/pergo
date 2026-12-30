@@ -24,11 +24,11 @@ impl PergoApp {
             .iter()
             .filter(|record| {
                 let item = &record.item;
-                item.name.to_lowercase().contains(&query)
-                    || item.id.to_lowercase().contains(&query)
-                    || item.publisher.to_lowercase().contains(&query)
-                    || item.source.to_lowercase().contains(&query)
-                    || source_label(&item.source).to_lowercase().contains(&query)
+                super::super::table::contains_ci(&item.name, &query)
+                    || super::super::table::contains_ci(&item.id, &query)
+                    || super::super::table::contains_ci(&item.publisher, &query)
+                    || super::super::table::contains_ci(&item.source, &query)
+                    || super::super::table::contains_ci(&source_label(&item.source), &query)
             })
             .cloned()
             .collect()
@@ -55,7 +55,12 @@ impl PergoApp {
             .flex()
             .items_center()
             .gap(theme::GAP_SM)
-            .child(Self::search_field(&self.uninstalled_filter, 64.0))
+            .child(crate::ui::widgets::search_field(
+                &self.uninstalled_filter,
+                64.0,
+                !self.uninstalled_query.is_empty(),
+                None,
+            ))
             .child(
                 theme::button_with_icon(
                     "uninstalled-scan-all",
@@ -152,14 +157,14 @@ impl PergoApp {
                                 .gap(theme::GAP_XS)
                                 .child(
                                     truncated_text(("uninstalled-name", idx), item.name.clone())
-                                        .line_height(px(18.))
-                                        .text_size(px(13.))
+                                        .line_height(rems(1.125))
+                                        .text_size(rems(0.8125))
                                         .text_color(theme::text()),
                                 )
                                 .child(
                                     truncated_text(("uninstalled-meta", idx), meta)
-                                        .line_height(px(18.))
-                                        .text_size(px(12.))
+                                        .line_height(rems(1.125))
+                                        .text_size(rems(0.75))
                                         .text_color(theme::text_subtle()),
                                 ),
                         )
@@ -205,7 +210,7 @@ impl PergoApp {
             .gap(theme::GAP_LG)
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(rems(0.8125))
                     .text_color(theme::text_muted())
                     .child(
                         "Programs you uninstall with Pergo stay here. Scan for leftovers if you skipped cleanup.",

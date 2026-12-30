@@ -126,6 +126,11 @@ pub struct Config {
     /// Font family for the GUI. `None` uses the built-in default.
     #[serde(default)]
     pub font_family: Option<String>,
+    /// Interface font size as a percentage of the default (100). Scales
+    /// the window rem size, so the three rem text tiers (12, 13 and 15 px
+    /// at 100) grow and shrink together. Clamped to 80..=130 on load.
+    #[serde(default = "default_font_scale_percent")]
+    pub font_scale_percent: u32,
     /// Packages hidden from the Upgrades list, kept out of updates.
     #[serde(default)]
     pub hidden_packages: Vec<HiddenPackage>,
@@ -145,6 +150,11 @@ pub struct Config {
     /// `0` turns the policy off.
     #[serde(default)]
     pub min_release_age_days: u32,
+    /// Last-set per-manager supply-chain cooldown days, parallel to
+    /// `sources::supply_chain::POLICIES`. Empty means none set yet, so
+    /// the settings inputs seed from `min_release_age_days`.
+    #[serde(default)]
+    pub supply_chain_days: Vec<u32>,
     /// Check GitHub Releases for a newer Pergo version at startup.
     #[serde(default = "default_check_updates")]
     pub check_updates_on_start: bool,
@@ -210,6 +220,10 @@ fn default_log_retention_days() -> u32 {
     5
 }
 
+fn default_font_scale_percent() -> u32 {
+    100
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -220,7 +234,12 @@ impl Default for Config {
                 "uv".to_string(),
                 "npm".to_string(),
                 "pnpm".to_string(),
+                "yarn".to_string(),
+                "bun".to_string(),
                 "pip".to_string(),
+                "pipx".to_string(),
+                "uvtool".to_string(),
+                "dotnet".to_string(),
                 "cargo".to_string(),
                 "programs".to_string(),
                 "ms_store".to_string(),
@@ -237,12 +256,14 @@ impl Default for Config {
             backdrop: BackdropMaterial::Acrylic,
             glass_opacity: None,
             font_family: None,
+            font_scale_percent: 100,
             hidden_packages: Vec::new(),
             extra_columns: Vec::new(),
             column_widths: BTreeMap::new(),
             column_order: BTreeMap::new(),
             hidden_columns: Vec::new(),
             min_release_age_days: 0,
+            supply_chain_days: Vec::new(),
             check_updates_on_start: true,
             show_preview: true,
             confirm_before_uninstall: true,
@@ -308,6 +329,13 @@ impl Config {
     /// Clamp values and normalize manager names.
     pub fn normalize(&mut self) {
         self.min_release_age_days = self.min_release_age_days.min(MAX_RELEASE_AGE_DAYS);
+        self.font_scale_percent = match self.font_scale_percent {
+            0 => 100,
+            value => value.clamp(80, 130),
+        };
+        for days in &mut self.supply_chain_days {
+            *days = (*days).min(MAX_RELEASE_AGE_DAYS);
+        }
         self.backup_retention_days = self.backup_retention_days.min(MAX_BACKUP_RETENTION_DAYS);
         self.log_retention_days = self.log_retention_days.min(MAX_LOG_RETENTION_DAYS);
         self.window_size = self.saved_window_size();
@@ -318,6 +346,8 @@ impl Config {
                 "Winget" | "winget" => "winget".to_string(),
                 "Scoop" | "scoop" => "scoop".to_string(),
                 "Chocolatey" | "choco" | "chocolatey" => "choco".to_string(),
+                ".NET" | "dotnet" => "dotnet".to_string(),
+                "uv tool" | "uv-tool" | "uvtool" => "uvtool".to_string(),
                 other => other.to_lowercase(),
             })
             .collect();
@@ -530,7 +560,9 @@ mod tests {
         let old = r#"{"enabled_managers":["winget"],"auto_select":"none","confirm_before_update":true,"stop_on_error":false}"#;
         let parsed = serde_json::from_str::<Config>(old);
         assert!(parsed.is_ok());
-        assert!(parsed.is_ok_and(|c| c.run_as_admin && c.min_release_age_days == 0));
+        assert!(parsed.is_ok_and(|c| c.run_as_admin
+            && c.min_release_age_days == 0
+            && c.supply_chain_days.is_empty()));
     }
 
     #[test]
@@ -585,11 +617,55 @@ mod tests {
     fn release_age_policy_roundtrip() {
         let config = Config {
             min_release_age_days: 7,
+            supply_chain_days: vec![4, 0, 30],
             ..Config::default()
         };
         let text = serde_json::to_string(&config).unwrap_or_default();
         let loaded: Config = serde_json::from_str(&text).unwrap_or_default();
         assert_eq!(loaded.min_release_age_days, 7);
+        assert_eq!(loaded.supply_chain_days, vec![4, 0, 30]);
+    }
+
+    #[test]
+    fn supply_chain_days_clamped_on_normalize() {
+        let mut config = Config {
+            supply_chain_days: vec![4, 99_999],
+            ..Config::default()
+        };
+        config.normalize();
+        assert_eq!(
+            config.supply_chain_days,
+            vec![4, super::MAX_RELEASE_AGE_DAYS]
+        );
+    }
+
+    #[test]
+    fn font_scale_roundtrip_and_clamp() {
+        let config = Config {
+            font_scale_percent: 120,
+            ..Config::default()
+        };
+        let text = serde_json::to_string(&config).unwrap_or_default();
+        let loaded: Config = serde_json::from_str(&text).unwrap_or_default();
+        assert_eq!(loaded.font_scale_percent, 120);
+
+        let mut config = Config {
+            font_scale_percent: 500,
+            ..Config::default()
+        };
+        config.normalize();
+        assert_eq!(config.font_scale_percent, 130);
+
+        let mut config = Config {
+            font_scale_percent: 0,
+            ..Config::default()
+        };
+        config.normalize();
+        assert_eq!(config.font_scale_percent, 100);
+
+        let old = r#"{"enabled_managers":["winget"],"auto_select":"none","confirm_before_update":true,"stop_on_error":false}"#;
+        let parsed: Config = serde_json::from_str(old).unwrap_or_default();
+        assert_eq!(parsed.font_scale_percent, 100);
     }
 
     #[test]

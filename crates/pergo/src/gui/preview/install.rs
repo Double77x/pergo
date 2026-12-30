@@ -28,6 +28,7 @@ impl PergoApp {
         let idle = self.install_ready();
         let installing = self.install_job_running();
         let dot = source_color(&candidate.source);
+        let installed = candidate.installed;
         let install_candidate = candidate.clone();
         let copy_id = candidate.id.clone();
         let actions = div()
@@ -38,10 +39,11 @@ impl PergoApp {
             .child(
                 theme::button(
                     "preview-install",
-                    "Install",
+                    if installed { "Installed" } else { "Install" },
                     // Queues behind a running job, like the row button;
-                    // disabled only while this install is running.
-                    if installing {
+                    // disabled while this install is running, and when
+                    // the package is already installed.
+                    if installed || installing {
                         ButtonKind::Disabled
                     } else if idle {
                         ButtonKind::Primary
@@ -49,9 +51,11 @@ impl PergoApp {
                         ButtonKind::Standard
                     },
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.request_install(install_candidate.clone(), cx);
-                })),
+                .when(!installed, |button| {
+                    button.on_click(cx.listener(move |this, _, _, cx| {
+                        this.request_install(install_candidate.clone(), cx);
+                    }))
+                }),
             )
             .child(toolbar_group(vec![
                 icon_button("preview-copy-id", IconName::Copy, "Copy ID", true)

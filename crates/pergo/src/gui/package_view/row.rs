@@ -217,7 +217,7 @@ impl PergoApp {
         match state {
             ItemState::Pending => cell.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(rems(0.75))
                     .text_color(theme::text_subtle())
                     .child("Queued"),
             ),
@@ -226,7 +226,7 @@ impl PergoApp {
                 cell.child(theme::progress(frac, px(76.))).child(
                     div()
                         .flex_none()
-                        .text_size(px(12.))
+                        .text_size(rems(0.75))
                         .text_color(theme::text_muted())
                         .child(util::format_percent(frac)),
                 )
@@ -242,7 +242,7 @@ impl PergoApp {
                 cell.child(theme::progress(frac, px(76.))).child(
                     div()
                         .flex_none()
-                        .text_size(px(12.))
+                        .text_size(rems(0.75))
                         .text_color(theme::text_muted())
                         .child(label),
                 )
@@ -255,13 +255,13 @@ impl PergoApp {
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(rems(0.75))
                         .text_color(theme::synced())
                         .child("Done"),
                 ),
             ItemState::Failed => cell.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(rems(0.75))
                     .text_color(theme::danger())
                     .child("Failed"),
             ),

@@ -2,12 +2,13 @@
 
 use crate::base::model::Package;
 use crate::base::util;
-use crate::managers::{command, json_slice, strip_ansi};
+use crate::managers::{command, curl_json, curl_text, json_slice, strip_ansi};
 use crate::sources::cache::{self, ReleaseCacheEntry};
 use crate::tui::app::AppMsg;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::thread;
@@ -156,27 +157,87 @@ pub fn lookup(source: &str, id: &str, available: &str) -> ReleaseInfo {
             add_choco_site(&mut info, id);
             info
         }
-        "scoop" => lookup_text({
-            let mut cmd = command("cmd");
-            cmd.args(["/c", "scoop", "info", id]);
-            cmd
-        }),
-        "npm" | "pnpm" => lookup_npm(id, available),
+        "scoop" => lookup_scoop(id),
+        "npm" | "pnpm" | "yarn" | "bun" => lookup_npm(id, available),
         "uv" if id == "uv-self" => ReleaseInfo::default(),
-        "pip" | "uv" => lookup_pypi(id, available),
+        "pip" | "uv" | "pipx" | "uvtool" => lookup_pypi(id, available),
+        "dotnet" => lookup_nuget(id, available),
+        "cargo" => lookup_cargo(id, available),
         _ => ReleaseInfo::default(),
     }
 }
 
-fn lookup_text(mut cmd: std::process::Command) -> ReleaseInfo {
-    let out = cmd.output().ok();
-    let Some(out) = out else {
-        return ReleaseInfo::default();
+fn lookup_text(cmd: std::process::Command) -> ReleaseInfo {
+    parse_key_values(&strip_ansi(&run_text(cmd)))
+}
+
+/// Run a metadata command and return its combined output text.
+fn run_text(mut cmd: std::process::Command) -> String {
+    let Some(out) = cmd.output().ok() else {
+        return String::new();
     };
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push('\n');
     text.push_str(&String::from_utf8_lossy(&out.stderr));
-    parse_key_values(&strip_ansi(&text))
+    text
+}
+
+/// Scoop metadata from `scoop info`, plus the creation date: the first
+/// commit that added the manifest to its bucket's git history. Scoop
+/// publishes no download counts, so downloads stays empty for this source.
+fn lookup_scoop(id: &str) -> ReleaseInfo {
+    let mut cmd = command("cmd");
+    cmd.args(["/c", "scoop", "info", id]);
+    let raw = run_text(cmd);
+    let text = strip_ansi(&raw);
+    let mut info = parse_key_values(&text);
+    if info.created.is_none() {
+        info.created = scoop_created(&text, id);
+    }
+    info
+}
+
+/// The bucket `scoop info` resolved a manifest from, from its `Source` line.
+fn scoop_info_bucket(text: &str) -> Option<String> {
+    text.lines()
+        .find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            (key.trim() == "Source").then(|| value.trim().to_string())
+        })
+        .filter(|bucket| !bucket.is_empty())
+}
+
+/// Local clone of one Scoop bucket, when it is present on disk.
+fn scoop_bucket_repo(bucket: &str) -> Option<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(root) = util::env_path("SCOOP") {
+        roots.push(root);
+    }
+    if let Some(profile) = util::env_path("USERPROFILE") {
+        roots.push(profile.join("scoop"));
+    }
+    roots.push(PathBuf::from(r"C:\ProgramData\scoop"));
+    roots
+        .into_iter()
+        .map(|root| root.join("buckets").join(bucket))
+        .find(|repo| repo.is_dir())
+}
+
+/// Date the manifest first entered its bucket, from local git history.
+fn scoop_created(info_text: &str, id: &str) -> Option<String> {
+    let repo = scoop_bucket_repo(&scoop_info_bucket(info_text)?)?;
+    let mut cmd = command("git");
+    cmd.arg("-C").arg(&repo).args([
+        "log",
+        "--reverse",
+        "--diff-filter=A",
+        "--format=%cs",
+        "--",
+        &format!("bucket/{id}.json"),
+    ]);
+    run_text(cmd)
+        .lines()
+        .find_map(|line| normalize_date(line.trim()))
 }
 
 /// Read package metadata from the npm registry. Public registry data matches
@@ -201,10 +262,180 @@ fn lookup_pypi(id: &str, version: &str) -> ReleaseInfo {
     info
 }
 
-fn curl_text(url: &str) -> Option<String> {
-    let mut cmd = command("curl.exe");
-    cmd.args(["-s", "-L", "--max-time", "12", url]);
-    run_stdout(&mut cmd)
+/// crates.io metadata for one crate version: total downloads, crate
+/// creation date, and the requested version's publish date.
+fn lookup_cargo(id: &str, version: &str) -> ReleaseInfo {
+    let url = format!("https://crates.io/api/v1/crates/{id}");
+    let owners_url = format!("https://crates.io/api/v1/crates/{id}/owners");
+    // The crate record and its owners are independent fetches.
+    let (value, owners) = thread::scope(|scope| {
+        let owners = scope.spawn(|| curl_json(&owners_url).unwrap_or(Value::Null));
+        let value = curl_json(&url);
+        let owners = owners.join().ok().unwrap_or(Value::Null);
+        (value, owners)
+    });
+    let Some(value) = value else {
+        return ReleaseInfo::default();
+    };
+    parse_cargo_info(&value, &owners, version)
+}
+
+fn parse_cargo_info(value: &Value, owners: &Value, version: &str) -> ReleaseInfo {
+    let mut info = ReleaseInfo::default();
+    let Some(krate) = value.get("crate") else {
+        return info;
+    };
+    if let Some(n) = krate.get("downloads").and_then(Value::as_u64) {
+        info.downloads = Some(format!("{} total", format_compact(n)));
+    }
+    info.created = krate
+        .get("created_at")
+        .and_then(Value::as_str)
+        .and_then(normalize_date);
+    info.description = krate
+        .get("description")
+        .and_then(Value::as_str)
+        .and_then(clean_value);
+    info.homepage = krate
+        .get("homepage")
+        .and_then(Value::as_str)
+        .and_then(clean_value);
+    info.publisher = owners
+        .get("users")
+        .and_then(Value::as_array)
+        .and_then(|users| users.first())
+        .and_then(|u| {
+            u.get("name")
+                .and_then(Value::as_str)
+                .or_else(|| u.get("login").and_then(Value::as_str))
+        })
+        .and_then(clean_value);
+    let wanted = version.trim_start_matches('v');
+    info.release_date = value
+        .get("versions")
+        .and_then(Value::as_array)
+        .and_then(|versions| {
+            versions.iter().find(|v| {
+                v.get("num")
+                    .and_then(Value::as_str)
+                    .is_some_and(|num| num.trim_start_matches('v') == wanted)
+            })
+        })
+        .and_then(|v| v.get("created_at"))
+        .and_then(Value::as_str)
+        .and_then(normalize_date);
+    info
+}
+
+/// `NuGet` metadata for one package version: total downloads and publisher
+/// from the search API, publish dates from the registration catalog.
+fn lookup_nuget(id: &str, version: &str) -> ReleaseInfo {
+    let mut info = ReleaseInfo::default();
+    let lower = id.to_lowercase();
+    let search_url = format!(
+        "https://azuresearch-usnc.nuget.org/query?q=packageid:{}&prerelease=true&take=1",
+        crate::sources::catalog::url_encode(&lower)
+    );
+    let index_url = format!("https://api.nuget.org/v3/registration5-semver1/{lower}/index.json");
+    // Search (downloads and publisher) and the registration index (dates)
+    // are independent fetches, so they run at the same time.
+    let (value, index) = thread::scope(|scope| {
+        let index = scope.spawn(|| curl_json(&index_url));
+        let value = curl_json(&search_url);
+        (value, index.join().ok().flatten())
+    });
+    if let Some(value) = value
+        && let Some(pkg) = value
+            .get("data")
+            .and_then(Value::as_array)
+            .and_then(|data| data.first())
+    {
+        if let Some(n) = pkg.get("totalDownloads").and_then(Value::as_u64) {
+            info.downloads = Some(format!("{} total", format_compact(n)));
+        }
+        info.publisher = match pkg.get("owners") {
+            Some(Value::Array(owners)) => {
+                owners.first().and_then(Value::as_str).and_then(clean_value)
+            }
+            Some(other) => other.as_str().and_then(clean_value),
+            None => None,
+        };
+        info.homepage = pkg
+            .get("projectUrl")
+            .and_then(Value::as_str)
+            .and_then(clean_value);
+        info.description = pkg
+            .get("description")
+            .and_then(Value::as_str)
+            .and_then(clean_value)
+            .or_else(|| {
+                pkg.get("summary")
+                    .and_then(Value::as_str)
+                    .and_then(clean_value)
+            });
+    }
+    if let Some(index) = index {
+        let (first_leaf, target_leaf) = nuget_leaf_urls(&index, version);
+        let published = |leaf: &Option<String>| -> Option<String> {
+            let leaf = leaf.as_deref()?;
+            let entry = curl_json(leaf)?;
+            entry
+                .get("published")
+                .and_then(Value::as_str)
+                .and_then(normalize_date)
+        };
+        // The first-version and target-version leaves are independent.
+        let (created, released) = thread::scope(|scope| {
+            let created = scope.spawn(|| published(&first_leaf));
+            let released = published(&target_leaf);
+            (created.join().ok().flatten(), released)
+        });
+        info.created = created;
+        info.release_date = released;
+    }
+    info
+}
+
+/// The catalog-entry URLs of a package's first registered version and of
+/// `version` in a `NuGet` registration index. Pages carry their leaves
+/// inline or reference them by page URL, which is fetched on demand.
+fn nuget_leaf_urls(index: &Value, version: &str) -> (Option<String>, Option<String>) {
+    let mut first = None;
+    let mut target = None;
+    let wanted = format!("/{}.json", version.trim_start_matches('v').to_lowercase());
+    let Some(pages) = index.get("items").and_then(Value::as_array) else {
+        return (None, None);
+    };
+    for page in pages {
+        let leaves = if let Some(items) = page.get("items").and_then(Value::as_array) {
+            items.clone()
+        } else {
+            let Some(page_url) = page.get("@id").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(fetched) =
+                curl_json(page_url).and_then(|v| v.get("items").and_then(Value::as_array).cloned())
+            else {
+                continue;
+            };
+            fetched
+        };
+        for leaf in &leaves {
+            let Some(entry_url) = leaf.get("catalogEntry").and_then(Value::as_str) else {
+                continue;
+            };
+            if first.is_none() {
+                first = Some(entry_url.to_string());
+            }
+            if entry_url.to_lowercase().ends_with(&wanted) {
+                target = Some(entry_url.to_string());
+            }
+        }
+        if target.is_some() {
+            break;
+        }
+    }
+    (first, target)
 }
 
 /// Last-month download count from the public pypistats.org API, for example
@@ -217,11 +448,11 @@ pub(crate) fn pypistats_downloads(id: &str) -> Option<String> {
 fn parse_pypistats(text: &str) -> Option<String> {
     let value: Value = serde_json::from_str(text.trim()).ok()?;
     let month = value.get("data")?.get("last_month")?.as_u64()?;
-    Some(format!("{}/mo", format_count(month)))
+    Some(format!("{}/mo", format_compact(month)))
 }
 
 /// Short text for a large count: `1_234_567` -> `1.2M`.
-pub(crate) fn format_count(n: u64) -> String {
+pub(crate) fn format_compact(n: u64) -> String {
     let f = n as f64;
     if n >= 1_000_000_000 {
         format!("{:.1}B", f / 1_000_000_000.0)
@@ -294,16 +525,11 @@ fn add_choco_site(info: &mut ReleaseInfo, id: &str) {
         && let Some(count) = xml_tag(&text, "d:DownloadCount").and_then(|v| v.parse::<u64>().ok())
         && count > 0
     {
-        info.downloads = Some(format!("{} total", format_count(count)));
+        info.downloads = Some(format!("{} total", format_compact(count)));
     }
     if want_created && let Some(text) = first {
         info.created = xml_tag(&text, "d:Created").and_then(|v| normalize_date(&v));
     }
-}
-
-fn run_stdout(cmd: &mut std::process::Command) -> Option<String> {
-    let out = cmd.output().ok()?;
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// Parse `key: value` lines printed by `winget show`, `choco info` and
@@ -332,6 +558,15 @@ fn parse_key_values(text: &str) -> ReleaseInfo {
                 }
                 "description" | "summary" if info.description.is_none() => {
                     info.description = clean_value(value);
+                }
+                // Chocolatey prints the package-wide total on the same pipe
+                // separated line as the published date.
+                "number of downloads" if info.downloads.is_none() => {
+                    info.downloads = value
+                        .replace(',', "")
+                        .parse::<u64>()
+                        .ok()
+                        .map(|n| format!("{} total", format_compact(n)));
                 }
                 _ => {}
             }
@@ -528,10 +763,12 @@ pub fn days_old(ymd: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::{
-        days_from_civil, days_old, format_count, is_too_new, lookup_items, normalize_date,
-        parse_key_values, parse_npm_like, parse_pypi, parse_pypistats, today_days, xml_tag,
+        days_from_civil, days_old, format_compact, is_too_new, lookup_items, normalize_date,
+        nuget_leaf_urls, parse_cargo_info, parse_key_values, parse_npm_like, parse_pypi,
+        parse_pypistats, scoop_info_bucket, today_days, xml_tag,
     };
     use crate::base::model::Package;
+    use serde_json::Value;
 
     #[test]
     fn lookup_items_skip_empty_and_duplicates() {
@@ -601,9 +838,10 @@ mod tests {
         );
         assert!(info.description.is_some());
 
-        let choco = " Title: Useful Tool | Published: 19/12/2026\n Software Site: https://chocolatey.org/packages/foo\n Summary: A useful tool\n";
+        let choco = " Title: Useful Tool | Published: 19/12/2026 | Number of Downloads: 20185771 | Downloads for this version: 42\n Software Site: https://chocolatey.org/packages/foo\n Summary: A useful tool\n";
         let info = parse_key_values(choco);
         assert_eq!(info.release_date, Some("2026-12-19".to_string()));
+        assert_eq!(info.downloads, Some("20.2M total".to_string()));
         assert_eq!(info.description, Some("A useful tool".to_string()));
         assert_eq!(
             info.homepage,
@@ -615,6 +853,15 @@ mod tests {
         assert_eq!(info.release_date, Some("2026-12-20".to_string()));
         assert_eq!(info.description, Some("Fast tool".to_string()));
         assert_eq!(info.homepage, Some("https://example.com/tool".to_string()));
+    }
+
+    #[test]
+    fn reads_scoop_info_bucket() {
+        let text =
+            "Name        : supabase\nSource      : main\nWebsite     : https://supabase.com\n";
+        assert_eq!(scoop_info_bucket(text).as_deref(), Some("main"));
+        assert_eq!(scoop_info_bucket("Name : x\n"), None);
+        assert_eq!(scoop_info_bucket("Source :\n"), None);
     }
 
     #[test]
@@ -633,6 +880,40 @@ mod tests {
     }
 
     #[test]
+    fn parses_cargo_metadata() {
+        let value: Value = serde_json::from_str(
+            r#"{"crate":{"downloads":20185771,"created_at":"2016-08-03T23:21:42Z","description":"Fast search","homepage":"https://example.com"},"versions":[{"num":"14.1.0","created_at":"2024-02-19T12:00:00Z"},{"num":"0.1.0","created_at":"2016-08-03T23:21:42Z"}]}"#,
+        )
+        .unwrap_or_default();
+        let owners: Value =
+            serde_json::from_str(r#"{"users":[{"name":"BurntSushi","login":"BurntSushi"}]}"#)
+                .unwrap_or_default();
+        let info = parse_cargo_info(&value, &owners, "14.1.0");
+        assert_eq!(info.downloads, Some("20.2M total".to_string()));
+        assert_eq!(info.created, Some("2016-08-03".to_string()));
+        assert_eq!(info.release_date, Some("2024-02-19".to_string()));
+        assert_eq!(info.publisher, Some("BurntSushi".to_string()));
+    }
+
+    #[test]
+    fn finds_nuget_catalog_leaves() {
+        let index: Value = serde_json::from_str(
+            r#"{"items":[{"items":[{"catalogEntry":"https://api.nuget.org/v3/catalog0/data/1.0.0.json"},{"catalogEntry":"https://api.nuget.org/v3/catalog0/data/8.0.0.json"}]}]}"#,
+        )
+        .unwrap_or_default();
+        let (first, target) = nuget_leaf_urls(&index, "8.0.0");
+        assert_eq!(
+            first.as_deref(),
+            Some("https://api.nuget.org/v3/catalog0/data/1.0.0.json")
+        );
+        assert_eq!(
+            target.as_deref(),
+            Some("https://api.nuget.org/v3/catalog0/data/8.0.0.json")
+        );
+        assert_eq!(nuget_leaf_urls(&index, "9.9.9").1, None);
+    }
+
+    #[test]
     fn parses_pypi_metadata() {
         let pypi = r#"{"info":{"summary":"Requests","home_page":"https://requests.readthedocs.io","author":"Kenneth Reitz"},"releases":{"0.1.0":[{"upload_time_iso_8601":"2011-02-14T08:00:00Z"}],"2.32.0":[{"upload_time_iso_8601":"2026-12-20T09:00:00Z"}]}}"#;
         let info = parse_pypi(pypi, "2.32.0");
@@ -648,11 +929,11 @@ mod tests {
 
     #[test]
     fn formats_download_counts() {
-        assert_eq!(format_count(999), "999");
-        assert_eq!(format_count(12_345), "12.3K");
-        assert_eq!(format_count(1_234_567), "1.2M");
-        assert_eq!(format_count(20_185_771), "20.2M");
-        assert_eq!(format_count(2_018_577_100), "2.0B");
+        assert_eq!(format_compact(999), "999");
+        assert_eq!(format_compact(12_345), "12.3K");
+        assert_eq!(format_compact(1_234_567), "1.2M");
+        assert_eq!(format_compact(20_185_771), "20.2M");
+        assert_eq!(format_compact(2_018_577_100), "2.0B");
         let stats = r#"{"data":{"last_day":1,"last_month":33360119,"last_week":2}}"#;
         assert_eq!(parse_pypistats(stats), Some("33.4M/mo".to_string()));
         assert_eq!(parse_pypistats("not json"), None);

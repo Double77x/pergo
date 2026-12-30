@@ -131,14 +131,14 @@ impl PergoApp {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(theme::text())
                         .child("Version"),
                 )
                 .child(
                     div()
                         .flex_none()
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(theme::text_muted())
                         .child(current),
                 )
@@ -149,6 +149,7 @@ impl PergoApp {
                 ("upd-startup", 0),
                 ("upd-startup-cb", 0),
                 "Check for updates at startup",
+                "",
                 self.config.check_updates_on_start,
                 true,
             )
@@ -215,13 +216,13 @@ impl PergoApp {
                         .gap(theme::GAP_XS)
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(rems(0.8125))
                                 .text_color(theme::text())
                                 .child(status_title),
                         )
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(rems(0.75))
                                 .text_color(theme::text_muted())
                                 .child(status_detail),
                         ),
@@ -264,13 +265,13 @@ impl PergoApp {
                             .gap(theme::GAP_XS)
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(rems(0.8125))
                                     .text_color(theme::text())
                                     .child("Get the update"),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(rems(0.75))
                                     .text_color(theme::text_muted())
                                     .child(detail),
                             ),

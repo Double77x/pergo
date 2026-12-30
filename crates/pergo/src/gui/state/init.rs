@@ -11,8 +11,9 @@ use crate::base::util;
 use crate::sources::{cache, update};
 use crate::tui::app::Mode;
 use crate::ui::backdrop;
-use crate::ui::themes;
+use crate::ui::{theme, themes};
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::slider::{SliderEvent, SliderState};
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
@@ -60,8 +61,9 @@ impl PergoApp {
                 cx.notify();
             }
         });
-        let install_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search packages to install"));
+        let install_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Search enabled package managers to install")
+        });
         let install_sub = cx.subscribe_in(
             &install_input,
             window,
@@ -85,6 +87,41 @@ impl PergoApp {
                 }
             },
         );
+        let font_size_slider = cx.new(|_| {
+            SliderState::new()
+                .min(80.)
+                .max(130.)
+                .step(10.)
+                .default_value(config.font_scale_percent as f32)
+        });
+        let font_slider_sub = cx.subscribe_in(
+            &font_size_slider,
+            window,
+            |this: &mut Self, _state, event, window, cx| {
+                let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+                let percent = value.start().round().clamp(80., 130.) as u32;
+                if percent != this.config.font_scale_percent {
+                    this.config.font_scale_percent = percent;
+                    this.config.save();
+                    theme::set_font_scale(window, cx, percent);
+                    this.sync_font_scale_input(window, cx);
+                    cx.notify();
+                }
+            },
+        );
+        let runtime_install_filter = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Version, e.g. 3.13, latest, or lts")
+        });
+        let runtime_install_sub = cx.subscribe_in(
+            &runtime_install_filter,
+            window,
+            |this: &mut Self, state, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.runtime_install_query = state.read(cx).value().to_string();
+                    cx.notify();
+                }
+            },
+        );
         let glass_input = cx.new(|cx| {
             let mut state = InputState::new(window, cx);
             state.set_value(
@@ -103,6 +140,25 @@ impl PergoApp {
                     InputEvent::Change => this.on_glass_text_changed(&text, false, window, cx),
                     InputEvent::PressEnter { .. } | InputEvent::Blur => {
                         this.on_glass_text_changed(&text, true, window, cx);
+                    }
+                    InputEvent::Focus => {}
+                }
+            },
+        );
+        let font_scale_input = cx.new(|cx| {
+            let mut state = InputState::new(window, cx);
+            state.set_value(config.font_scale_percent.to_string(), window, cx);
+            state
+        });
+        let font_scale_sub = cx.subscribe_in(
+            &font_scale_input,
+            window,
+            |this: &mut Self, state, event, window, cx| {
+                let text = state.read(cx).value().to_string();
+                match event {
+                    InputEvent::Change => this.on_font_scale_text_changed(&text, false, window, cx),
+                    InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                        this.on_font_scale_text_changed(&text, true, window, cx);
                     }
                     InputEvent::Focus => {}
                 }
@@ -157,6 +213,59 @@ impl PergoApp {
                     .to_string(),
             ));
         }
+        // Per-manager supply-chain day inputs, seeded from the last-set
+        // per-manager values when saved, otherwise from the global
+        // minimum release age; typing updates the parallel days vector.
+        let initial_age_days = config.min_release_age_days;
+        let saved_supply_chain_days = config.supply_chain_days.clone();
+        let mut supply_chain_inputs = Vec::new();
+        let mut supply_chain_subs = Vec::new();
+        let mut supply_chain_days_vec = Vec::new();
+        for (idx, _) in crate::sources::supply_chain::POLICIES.iter().enumerate() {
+            let seeded_days = saved_supply_chain_days
+                .get(idx)
+                .copied()
+                .unwrap_or(initial_age_days);
+            let input = cx.new(|cx| {
+                let mut state = InputState::new(window, cx).placeholder("0");
+                state.set_value(seeded_days.to_string(), window, cx);
+                state
+            });
+            let sub = cx.subscribe_in(
+                &input,
+                window,
+                move |this: &mut Self, state, event, _, cx| match event {
+                    InputEvent::Change => {
+                        let text = state.read(cx).value().to_string();
+                        let days = text
+                            .trim()
+                            .parse::<u32>()
+                            .unwrap_or(0)
+                            .min(crate::base::config::MAX_RELEASE_AGE_DAYS);
+                        if let Some(slot) = this.supply_chain_days.get_mut(idx) {
+                            *slot = days;
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                        let text = state.read(cx).value().to_string();
+                        let days = text
+                            .trim()
+                            .parse::<u32>()
+                            .unwrap_or(0)
+                            .min(crate::base::config::MAX_RELEASE_AGE_DAYS);
+                        if let Some(slot) = this.supply_chain_days.get_mut(idx) {
+                            *slot = days;
+                        }
+                        this.persist_supply_chain_days();
+                    }
+                    InputEvent::Focus => {}
+                },
+            );
+            supply_chain_inputs.push(input);
+            supply_chain_subs.push(sub);
+            supply_chain_days_vec.push(seeded_days);
+        }
         let mut app = Self {
             packages: Vec::new(),
             packages_generation: 0,
@@ -210,10 +319,13 @@ impl PergoApp {
             hidden_view: false,
             uninstalled,
             log_scroll: ScrollHandle::new(),
+            log_follow: true,
+            log_last_activity: Instant::now(),
             updates_scroll: TableScroll::default(),
             installed_scroll: TableScroll::default(),
             leftovers_scroll: TableScroll::default(),
             autorun_scroll: TableScroll::default(),
+            runtimes_scroll: TableScroll::default(),
             caches_scroll: TableScroll::default(),
             install_scroll: TableScroll::default(),
             log_focus: cx.focus_handle(),
@@ -231,8 +343,12 @@ impl PergoApp {
             modal: None,
             settings_page: settings::SettingsPage::default(),
             fonts: Vec::new(),
+            fonts_loading: false,
             font_filter,
             font_query: String::new(),
+            font_expanded: false,
+            font_size_slider,
+            font_scale_input,
             themes: Vec::new(),
             themes_loading: false,
             themes_loaded: false,
@@ -247,6 +363,12 @@ impl PergoApp {
             uninstalled_filter,
             uninstalled_query: String::new(),
             package_info: HashMap::new(),
+            supply_chain_cache: std::cell::RefCell::new(None),
+            supply_chain_inputs,
+            supply_chain_days: supply_chain_days_vec,
+            supply_chain_probing: false,
+            supply_chain_busy: false,
+            data_moving: false,
             info_pending: HashSet::new(),
             resize_origin: None,
             sort: None,
@@ -276,6 +398,17 @@ impl PergoApp {
             autorun: Vec::new(),
             autorun_filter: AutorunFilter::All,
             autorun_loaded: false,
+            runtimes: Vec::new(),
+            runtimes_loaded: false,
+            runtimes_loading: false,
+            runtimes_pending: 0,
+            runtime_tool: String::new(),
+            runtime_install_filter,
+            runtime_install_query: String::new(),
+            runtime_available: Vec::new(),
+            runtime_available_loading: false,
+            runtime_action_busy: false,
+            runtime_pending_uninstall: Vec::new(),
             tool_page: ToolPage::WindowsTools,
             browser_items: Vec::new(),
             browser_scanned: false,
@@ -297,17 +430,24 @@ impl PergoApp {
             busy_started: None,
             window_size_seq: 0,
             window_size_dirty: false,
-            _subscriptions: vec![
-                sub,
-                font_sub,
-                install_sub,
-                theme_sub,
-                help_sub,
-                glass_sub,
-                uninstalled_sub,
-                window_bounds_sub,
-                quit_sub,
-            ],
+            _subscriptions: {
+                let mut subs = vec![
+                    sub,
+                    font_sub,
+                    font_slider_sub,
+                    font_scale_sub,
+                    runtime_install_sub,
+                    install_sub,
+                    theme_sub,
+                    help_sub,
+                    glass_sub,
+                    uninstalled_sub,
+                    window_bounds_sub,
+                    quit_sub,
+                ];
+                subs.extend(supply_chain_subs);
+                subs
+            },
         };
         if app.config.auto_save_logs {
             app.start_auto_log();

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>Pergo · Windows package updater and cleanup tool</title>
-<meta name="description" content="Pergo updates, uninstalls, and cleans Windows software from one native window. One portable exe for winget, Scoop, Chocolatey, npm, pnpm, pip, and uv, plus installed programs, caches, autorun, and tools.">
+<meta name="description" content="Pergo updates, uninstalls, and cleans Windows software from one native window. One portable exe for winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, and Cargo, plus installed programs, caches, autorun, and tools.">
 <meta name="theme-color" content="#fbfbfb" id="theme-color">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Pergo · Windows package updater and cleanup tool">
@@ -55,6 +55,7 @@
   <symbol id="i-x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></symbol>
   <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></symbol>
   <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8.2 12 3 3 8.2l9 5.2 9-5.2ZM3 8.2v7.6l9 5.2 9-5.2V8.2M12 13.4V21"/></symbol>
   <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M11 3.5 12.7 8l4.5 1.7-4.5 1.7L11 15.9l-1.7-4.5L4.8 9.7 9.3 8 11 3.5ZM18.5 14l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2ZM5 16l.6 1.6 1.6.6-1.6.6L5 20.4l-.6-1.6-1.6-.6 1.6-.6L5 16Z"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 20 6v6c0 4.3-3.2 7.5-8 9-4.8-1.5-8-4.7-8-9V6l8-3Z"/><path d="m9 12 2.2 2.2L15.2 10"/></symbol>
@@ -81,6 +82,7 @@
       <span>Pergo</span>
     </a>
     <nav class="nav" id="site-nav" aria-label="Sections">
+      <a href="#managers">Managers</a>
       <a href="#features">Features</a>
       <a href="#app">Across the app</a>
       <a href="#command-line">Command line</a>
@@ -135,7 +137,7 @@
     <div class="hero-copy">
       <h1 class="hero-title">Update, uninstall, and clean<br class="hero-break">
         Windows software.</h1>
-      <p class="hero-lead">Pergo brings seven package managers, installed programs, caches, autorun, and cleanup tools into one native window. One portable exe, no installer, no console windows.</p>
+      <p class="hero-lead">Pergo brings thirteen package managers, installed programs, caches, autorun, and cleanup tools into one native window. One portable exe, no installer, no console windows.</p>
       <div class="hero-actions">
         <a class="btn btn-primary btn-lg" href="https://github.com/Double77x/pergo/releases/latest/download/pergo.exe">
           <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
@@ -152,9 +154,9 @@
       <div class="cards" role="list" aria-label="Pergo benefits">
 
       <article class="hero-card" role="listitem" aria-labelledby="card-updates-title">
-        <div class="panel merge-panel" role="img" aria-label="Seven package managers merge their updates into one queue.">
+        <div class="panel merge-panel" role="img" aria-label="Thirteen package managers merge their updates into one queue.">
           <div class="merge-head" aria-hidden="true">
-            <span class="merge-pill">7 managers</span>
+            <span class="merge-pill">13 managers</span>
             <span class="merge-rule"></span>
             <span class="merge-dest">1 queue</span>
           </div>
@@ -189,13 +191,13 @@
         </div>
         <div class="card-copy">
           <h2 id="card-updates-title">Updates, one queue</h2>
-          <p>Seven package managers,<br>one clear update list.</p>
+          <p>Thirteen package managers,<br>one clear update list.</p>
           <span class="corner-icon" aria-hidden="true"><svg class="icon"><use href="#i-queue"></use></svg></span>
         </div>
       </article>
 
       <article class="hero-card" role="listitem" aria-labelledby="card-window-title">
-        <div class="panel window-panel" role="img" aria-label="Pergo desktop window with six tabs: Updates, Installed, Install, Caches, Autorun, and Tools. The Updates tab lists updates from winget, scoop, npm, and uv.">
+        <div class="panel window-panel" role="img" aria-label="Pergo desktop window with seven tabs: Updates, Installed, Install, Caches, Autorun, Tools, and Runtimes. The Updates tab lists updates from winget, scoop, npm, and uv.">
           <div class="app-window" aria-hidden="true">
             <div class="win-bar">
               <span class="win-brand"><img src="assets/pergo.svg" width="14" height="14" alt=""><span>Pergo</span></span>
@@ -209,6 +211,7 @@
                 <span class="win-tab"><svg class="icon"><use href="#i-sparkles"></use></svg><span>Caches</span></span>
                 <span class="win-tab"><svg class="icon"><use href="#i-zap"></use></svg><span>Autorun</span></span>
                 <span class="win-tab"><svg class="icon"><use href="#i-grid"></use></svg><span>Tools</span></span>
+                <span class="win-tab"><svg class="icon"><use href="#i-layers"></use></svg><span>Runtimes</span></span>
                 <div class="win-tabs-foot">
                   <span class="win-tab win-util"><svg class="icon"><use href="#i-folder"></use></svg><span>Backups</span></span>
                 </div>
@@ -316,21 +319,21 @@
     <ul class="stats">
       <li class="stat">
         <span class="stat-icon" aria-hidden="true"><svg class="icon"><use href="#i-box"></use></svg></span>
-        <span class="stat-value">7</span>
+        <span class="stat-value">13</span>
         <span class="stat-title">package managers</span>
-        <span class="stat-note">winget, scoop, choco, npm, pnpm, pip, uv</span>
+        <span class="stat-note">winget, scoop, choco, npm, pnpm, yarn, bun, pip, uv, pipx, uv tool, .NET tools, Cargo</span>
       </li>
       <li class="stat">
         <span class="stat-icon" aria-hidden="true"><svg class="icon"><use href="#i-grid"></use></svg></span>
-        <span class="stat-value">9</span>
+        <span class="stat-value">15</span>
         <span class="stat-title">installed sources</span>
-        <span class="stat-note">the 7 managers plus Registry programs and Store apps</span>
+        <span class="stat-note">the 13 managers plus Registry programs and Store apps</span>
       </li>
       <li class="stat">
         <span class="stat-icon" aria-hidden="true"><svg class="icon"><use href="#i-columns"></use></svg></span>
-        <span class="stat-value">6</span>
+        <span class="stat-value">7</span>
         <span class="stat-title">tabs in one window</span>
-        <span class="stat-note">Updates, Installed, Install, Caches, Autorun, Tools</span>
+        <span class="stat-note">Updates, Installed, Install, Caches, Autorun, Tools, Runtimes</span>
       </li>
       <li class="stat">
         <span class="stat-icon" aria-hidden="true"><svg class="icon"><use href="#i-zap"></use></svg></span>
@@ -353,9 +356,9 @@
         <span class="why-icon" aria-hidden="true"><svg class="icon"><use href="#i-grid"></use></svg></span>
         <div>
           <h3>Everything in one window</h3>
-          <p>Winget, Scoop, Chocolatey, npm, pnpm, pip, and uv updates sit beside installed programs, new installs, caches, startup items, and cleanup tools.</p>
+          <p>Winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, and Cargo updates sit beside installed programs, new installs, caches, startup items, and cleanup tools.</p>
           <div class="manager-chips" aria-label="Supported package managers">
-            <span>winget</span><span>scoop</span><span>choco</span><span>npm</span><span>pnpm</span><span>pip</span><span>uv</span>
+            <span>winget</span><span>scoop</span><span>choco</span><span>npm</span><span>pnpm</span><span>yarn</span><span>bun</span><span>pip</span><span>uv</span><span>pipx</span><span>uv tool</span><span>.NET tools</span><span>Cargo</span>
           </div>
         </div>
       </article>
@@ -387,6 +390,31 @@
           <p>One <code>pergo.exe</code> with no installer and no console windows. Settings, themes, backups, and cache live in <code>%APPDATA%\pergo</code> by default, and the Installed list loads from a cache while a fresh scan runs.</p>
         </div>
       </article>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="managers" aria-labelledby="managers-title">
+  <div class="wrap">
+    <div class="section-head">
+      <h2 class="section-title" id="managers-title">Supported package managers</h2>
+      <p class="section-lead">Pergo drives each manager through its own CLI and installs exact versions only. Enable or disable any source in Settings &gt; Sources.</p>
+    </div>
+    <div class="feature-grid">
+      <article class="card card-hover feature-card"><div class="feature-copy"><h3>Winget</h3><p>System and user apps.</p><p class="fine">✓ Updates · ✓ Installed · ✓ Install · — Cache</p></div></article>
+      <article class="card card-hover feature-card"><div class="feature-copy"><h3>Scoop</h3><p>User-scope apps and tools from Scoop buckets. Scoop publishes no download counts, so that column stays empty.</p><p class="fine">✓ Updates · ✓ Installed · ✓ Install · ✓ Cache</p></div></article>
+      <article class="card card-hover feature-card"><div class="feature-copy"><h3>Chocolatey</h3><p>Community feed packages. When Pergo runs unelevated, one hidden elevated helper runs each job.</p><p class="fine">✓ Updates · ✓ Installed · ✓ Install · ✓ Cache</p></div></article>
+      <article class="card card-hover feature-card"><div class="feature-copy"><h3>npm</h3><p>Packages installed globally.</p><p class="fine">✓ Updates · ✓ Installed · ✓ Install · ✓ Cache</p></div></article>
+      <article class="card card-hover feature-card"><div class="feature-copy"><h3>pnpm</h3><p>Packages installed globally.</p><p class="fine">✓ Updates · ✓ Installed · ✓ Install · ✓ Cache</p></div></article>
+      <article class="card card-hover feature-card"><div class="feature-copy"><h3>Yarn</h3><p>Classic (1.x) global packages. Yarn Berry has no global installs.</p><p class="fine">✓ Updates · ✓ Installed · ✓ Install · ✓ Cache</p></div></article>
+      <article class="card card-hover feature-card"><div class="feature-copy"><h3>Bun</h3><p>Packages installed globally.</p><p class="fine">✓ Updates · ✓ Installed · ✓ Install · ✓ Cache</p></div></article>
+      <article class="card card-hover feature-card"><div class="feature-copy"><h3>pip</h3><p>Packages in the active Python environment.</p><p class="fine">✓ Updates · ✓ Installed · ✓ Install · ✓ Cache</p></div></article>
+      <article class="card card-hover feature-card"><div class="feature-copy"><h3>uv</h3><p><code>uv pip</code> packages, plus uv itself via <code>uv self update</code>.</p><p class="fine">✓ Updates · ✓ Installed · ✓ Install · ✓ Cache</p></div></article>
+      <article class="card card-hover feature-card"><div class="feature-copy"><h3>pipx</h3><p>Isolated CLI applications, each in its own environment. Shares pip's cache.</p><p class="fine">✓ Updates · ✓ Installed · ✓ Install · — Cache</p></div></article>
+      <article class="card card-hover feature-card"><div class="feature-copy"><h3>uv tool</h3><p>Isolated CLI applications installed with <code>uv tool</code>. Shares uv's cache.</p><p class="fine">✓ Updates · ✓ Installed · ✓ Install · — Cache</p></div></article>
+      <article class="card card-hover feature-card"><div class="feature-copy"><h3>.NET tools</h3><p>Global tools installed with <code>dotnet tool install -g</code>.</p><p class="fine">✓ Updates · ✓ Installed · ✓ Install · ✓ Cache</p></div></article>
+      <article class="card card-hover feature-card"><div class="feature-copy"><h3>Cargo</h3><p>Binaries installed with <code>cargo install</code>. Cargo has no cache-clean command, so Pergo deletes the crate cache folders directly.</p><p class="fine">✓ Updates · ✓ Installed · ✓ Install · ✓ Cache</p></div></article>
+      <article class="card card-hover feature-card"><div class="feature-copy"><h3>Registry programs &amp; MS Store</h3><p>Also Installed sources, for uninstall and leftover cleanup. They have no manager updates or installs.</p><p class="fine">— Updates · ✓ Installed · — Install · — Cache</p></div></article>
     </div>
   </div>
 </section>
@@ -433,7 +461,7 @@
         </figure>
         <div class="feature-copy">
           <h3>Install</h3>
-          <p>Search the enabled managers at once. Results stream in as each source answers, with a details card, release dates, downloads, and install after confirmation.</p>
+          <p>Search the enabled managers at once. Results stream in as each source answers, then fill in downloads, release dates, and creation dates in the background, with a details card and install after confirmation. Installs always pin the exact version shown — no <code>^</code> ranges.</p>
         </div>
       </article>
       <article class="card card-hover feature-card">
@@ -481,7 +509,7 @@
         </figure>
         <div class="feature-copy">
           <h3>Appearance</h3>
-          <p>Follow Windows or pick Light or Dark. Use a built-in theme (Nord, Catppuccin, Dracula, Gruvbox, Solarized, Tokyo Night, Rosé Pine, One Dark), add a theme file, or pick a VS Code theme already on the PC.</p>
+          <p>Follow Windows or pick Light or Dark. Use a built-in theme (Nord, Catppuccin, Dracula, Gruvbox, Solarized, Tokyo Night, Rosé Pine, One Dark), add a theme file, or pick a VS Code theme already on the PC, set the glass backdrop material and opacity, pick any installed font, and scale interface text from 80% to 130%.</p>
         </div>
       </article>
     </div>
@@ -492,20 +520,24 @@
   <div class="wrap">
     <div class="section-head">
       <h2 class="section-title" id="app-title">Across the app</h2>
-      <p class="section-lead">Shared behaviour that ties the six tabs together.</p>
+      <p class="section-lead">Shared behaviour that ties the seven tabs together.</p>
     </div>
     <div class="app-grid">
       <article class="card card-hover app-card app-card-featured">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-grid"></use></svg></span><h3>Installed</h3></div>
-        <p>One merged list from nine sources with app icons, duplicate removal, filters, sorting, and resizable columns. Uninstall, scan leftovers, open the install location, or remove a registry entry from the row menu.</p>
+        <p>One merged list from fifteen sources with app icons, duplicate removal, filters, sorting, and resizable columns. Uninstall, scan leftovers, open the install location, or remove a registry entry from the row menu. Programs you uninstall stay listed in Settings &gt; Uninstalled, so leftovers can be scanned later.</p>
+      </article>
+      <article class="card card-hover app-card">
+        <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-box"></use></svg></span><h3>Runtimes</h3></div>
+        <p>Installed versions under rustup, the Python Install Manager, uv, pyenv-win, fnm, and nvm-windows in one list, detected on your machine. Install another version (picker grouped by series or channel), uninstall one, or set the default (every manager except the Python Install Manager, which picks its own). Missing managers install through winget from the sidebar.</p>
       </article>
       <article class="card card-hover app-card app-card-wide">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-columns"></use></svg></span><h3>Tables and details</h3></div>
-        <p>Every table has sortable headers, resizable columns, a Columns menu, a filter box, and a group toggle. Updates, Installed, and Install add a details pane beside the list. Column layout is saved per view.</p>
+        <p>Every table has sortable headers, resizable columns, a Columns menu, a filter box, and a group toggle. Updates, Installed, Caches, and Install add a details pane beside the list. Column layout is saved per view.</p>
       </article>
       <article class="card card-hover app-card">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-queue"></use></svg></span><h3>Queue and stop</h3></div>
-        <p>Start another action while a job runs and it waits in a queue. Pause, reorder, or cancel the queue from the app logo. Stop ends a running command and its child processes.</p>
+        <p>Start another action while a job runs and it waits in a queue. Pause, reorder, or cancel the queue from the app logo. Stop ends a running command and its child processes. The session log header can copy, save, expand, or clear the log, and auto-scroll pauses while you scroll up through history (a floating Latest button resumes it).</p>
       </article>
       <article class="card card-hover app-card">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-shield"></use></svg></span><h3>One administrator prompt</h3></div>
@@ -513,7 +545,11 @@
       </article>
       <article class="card card-hover app-card">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-clock"></use></svg></span><h3>Release age policy</h3></div>
-        <p>Set a minimum release age in Settings to hide and block upgrades that are too new.</p>
+        <p>Set a minimum release age in Settings to hide and block upgrades that are too new. Settings &gt; Sources &gt; Supply chain can apply a per-manager cooldown as each manager's own global setting (npm, pnpm, Yarn, Bun, Deno, uv, pip): set the days per manager, Apply, and it shows whether the setting is active.</p>
+      </article>
+      <article class="card card-hover app-card">
+        <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-download"></use></svg></span><h3>Self-update check</h3></div>
+        <p>Pergo can check GitHub Releases at startup for a newer version and offer it in a toast and in Settings &gt; Updates, where Update now downloads and installs it. Turn the startup check off in Settings &gt; Updates.</p>
       </article>
       <article class="card card-hover app-card">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-zap"></use></svg></span><h3>Fast start</h3></div>
@@ -525,7 +561,7 @@
       </article>
       <article class="card card-hover app-card">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-type"></use></svg></span><h3>Fonts</h3></div>
-        <p>Settings &gt; Font picks any installed font.</p>
+        <p>Settings &gt; Appearance &gt; Font picks any installed font, and the font size slider scales interface text from 80% to 130% (default 100%).</p>
       </article>
       <article class="card card-hover app-card">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-terminal"></use></svg></span><h3>Terminal and script modes</h3></div>
@@ -733,9 +769,11 @@ if ($actual -eq $expected) { 'OK' } else { 'MISMATCH' }</code></pre>
                 <li><code>pergo.config.json</code>: your settings.</li>
                 <li><code>themes/</code>: imported theme files.</li>
                 <li><code>backups/</code>: registry keys saved before delete. Backups older than 5 days are removed by default; set 0 to keep them.</li>
+                <li><code>logs/</code>: saved session logs, when auto-save logs is on. Logs older than 5 days are removed by default; set 0 to keep them.</li>
                 <li><code>cache.json</code>, <code>release-cache.json</code>, <code>uninstalled.json</code>, and <code>icons/</code>: cache and uninstall history.</li>
                 <li><code>HKCU\Software\Pergo\DataDir</code>: the custom data folder path, when you set one in Settings &gt; General.</li>
                 <li><code>%TEMP%\pergo-job-*</code>: short-lived folders for elevated Chocolatey jobs, removed when the job ends.</li>
+                <li>Your managers' global config files (<code>~/.npmrc</code>, pnpm's global <code>config.yaml</code>, <code>~/.yarnrc.yml</code>, <code>~/.bunfig.toml</code>, <code>~/deno.json</code>, <code>%APPDATA%\uv\uv.toml</code>, <code>%APPDATA%\pip\pip.ini</code>): only when you press Apply or Remove in Settings &gt; Sources &gt; Supply chain, which writes or removes that manager's global minimum-release-age setting.</li>
               </ul>
               <p>Leftover cleanup sends files and folders to the Recycle Bin and backs up registry keys before delete. Junk and cache cleaning removes the selected items after you confirm.</p>
             </div>
@@ -752,7 +790,7 @@ if ($actual -eq $expected) { 'OK' } else { 'MISMATCH' }</code></pre>
         <div class="faq-answer" id="faq-a3" role="region" aria-labelledby="faq-q3">
           <div class="faq-answer-inner">
             <div class="faq-body">
-              <p>Installed scans each checked source and merges duplicates. Winget rows that only mirror EXE or MSI registry entries are dropped because the Registry programs source owns them. Non-Store MSIX helper packages are hidden. System components stay hidden until you turn on <strong>Show system components</strong> in Settings. Check the source boxes in the Installed sidebar to include a source.</p>
+              <p>Installed scans each checked source and merges duplicates. Winget rows that only mirror EXE or MSI registry entries are dropped because the Registry programs source owns them. Non-Store MSIX helper packages are hidden. Windows system components stay hidden until you turn on <strong>Show Windows system components</strong> in Settings. Check the source boxes in the Installed sidebar to include a source.</p>
             </div>
           </div>
         </div>
@@ -797,7 +835,7 @@ if ($actual -eq $expected) { 'OK' } else { 'MISMATCH' }</code></pre>
         <div class="faq-answer" id="faq-a6" role="region" aria-labelledby="faq-q6">
           <div class="faq-answer-inner">
             <div class="faq-body">
-              <p>Pergo has no accounts, ads, or telemetry. It goes online only through the package managers you enable and to look up package details from the npm registry, PyPI, pypistats.org, and the Chocolatey community feed.</p>
+              <p>Pergo has no accounts, ads, or telemetry. It goes online only through the package managers you enable, to look up package details from the npm registry, PyPI, pypistats.org, crates.io, NuGet, and the Chocolatey community feed, for runtime release dates from python.org, nodejs.org, and dist.rust-lang.org, and to check GitHub Releases for a newer Pergo.</p>
             </div>
           </div>
         </div>

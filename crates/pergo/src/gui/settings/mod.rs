@@ -19,6 +19,7 @@ use gpui_kit::*;
 mod appearance;
 mod general;
 mod help;
+mod supply_chain;
 mod theme;
 mod uninstalled;
 mod updates;
@@ -89,14 +90,17 @@ const SETTINGS_PAGES: [SettingsPage; 6] = [
 ];
 
 /// One settings row that toggles a checkbox. The full row is clickable.
+/// `badge` is an optional muted second column (e.g. the runtime a
+/// package manager serves, on the Sources page); empty means no column.
 fn toggle_row(
     id: (&'static str, usize),
     checkbox_id: (&'static str, usize),
     label: &'static str,
+    badge: &'static str,
     checked: bool,
     divider: bool,
 ) -> Stateful<Div> {
-    div()
+    let mut row = div()
         .id(id)
         .h(tokens::H_ROW)
         .flex_none()
@@ -111,11 +115,22 @@ fn toggle_row(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(13.))
+                .text_size(rems(0.8125))
                 .text_color(tokens::text())
                 .child(label),
-        )
-        .child(tokens::checkbox(checkbox_id, checked))
+        );
+    if !badge.is_empty() {
+        row = row.child(
+            div()
+                .w(px(96.))
+                .flex_none()
+                .text_right()
+                .text_size(rems(0.75))
+                .text_color(tokens::text_subtle())
+                .child(badge),
+        );
+    }
+    row.child(tokens::checkbox(checkbox_id, checked))
 }
 
 /// Clamp a stepped day count to `0..=max`.
@@ -137,8 +152,8 @@ pub(super) fn row_text(title: &'static str, subtitle: impl IntoElement) -> Div {
         .gap(tokens::GAP_XS)
         .child(
             div()
-                .line_height(px(18.))
-                .text_size(px(13.))
+                .line_height(rems(1.125))
+                .text_size(rems(0.8125))
                 .text_color(tokens::text())
                 .child(title),
         )
@@ -199,8 +214,8 @@ pub(super) fn day_stepper_row(
         .child(row_text(
             title,
             truncated_text(hint_id, hint)
-                .line_height(px(18.))
-                .text_size(px(12.))
+                .line_height(rems(1.125))
+                .text_size(rems(0.75))
                 .text_color(tokens::text_subtle()),
         ))
         .child(
@@ -220,7 +235,7 @@ pub(super) fn day_stepper_row(
                         .flex_none()
                         .flex()
                         .justify_center()
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(if days == 0 {
                             tokens::text_muted()
                         } else {
@@ -263,6 +278,13 @@ impl PergoApp {
                 state.set_value("", window, cx);
             });
             self.load_missing_icons();
+        }
+        if page == SettingsPage::Sources
+            && self.supply_chain_cache.borrow().is_none()
+            && !self.supply_chain_probing
+        {
+            self.supply_chain_probing = true;
+            workers::spawn_supply_probe(self.tx.clone());
         }
         if page == SettingsPage::Updates
             && !self.app_update_checking
@@ -326,7 +348,7 @@ impl PergoApp {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(13.))
+                                .text_size(rems(0.8125))
                                 .text_color(if active {
                                     tokens::text()
                                 } else {
@@ -378,13 +400,13 @@ impl PergoApp {
                             .gap(tokens::GAP_SM)
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(rems(0.8125))
                                     .text_color(tokens::text_subtle())
                                     .child("Settings"),
                             )
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(rems(0.8125))
                                     .text_color(tokens::text_subtle())
                                     .child("/"),
                             )

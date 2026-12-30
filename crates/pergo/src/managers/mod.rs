@@ -19,20 +19,47 @@ pub fn command(program: &str) -> Command {
     crate::base::util::hidden_command(program)
 }
 
+/// PATH dirs and PATHEXT extensions, read once per session. Resolving a
+/// program walks each dir with filesystem probes, and `command()` runs for
+/// every spawn, so the inputs and the answers are both cached (a PATH
+/// change or a mid-session install is picked up next launch, matching the
+/// manager-availability cache below).
+#[cfg(windows)]
+static SHIM_ENV: std::sync::OnceLock<(Vec<std::path::PathBuf>, Vec<String>)> =
+    std::sync::OnceLock::new();
+
+#[cfg(windows)]
+static SHIM_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, Option<std::path::PathBuf>>>,
+> = std::sync::OnceLock::new();
+
 /// The batch shim PATH resolves `program` to, if any. Follows Windows
 /// search order: each PATH directory in turn, extensions in PATHEXT order
 /// within it. A `.exe`/`.com` hit wins over a shim and needs no wrapper.
 #[cfg(windows)]
 fn batch_shim(program: &str) -> Option<std::path::PathBuf> {
-    let dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
-        .map_or_else(Vec::new, |path| std::env::split_paths(&path).collect());
-    let extensions: Vec<String> = std::env::var("PATHEXT")
-        .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())
-        .split(';')
-        .map(|ext| ext.trim().to_ascii_lowercase())
-        .filter(|ext| !ext.is_empty())
-        .collect();
-    batch_shim_in(program, &dirs, &extensions, &|path| path.is_file())
+    let cache = SHIM_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    if let Ok(map) = cache.lock()
+        && let Some(found) = map.get(program)
+    {
+        return found.clone();
+    }
+    let (dirs, extensions) = SHIM_ENV.get_or_init(|| {
+        let dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
+            .map_or_else(Vec::new, |path| std::env::split_paths(&path).collect());
+        let extensions: Vec<String> = std::env::var("PATHEXT")
+            .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())
+            .split(';')
+            .map(|ext| ext.trim().to_ascii_lowercase())
+            .filter(|ext| !ext.is_empty())
+            .collect();
+        (dirs, extensions)
+    });
+    let found = batch_shim_in(program, dirs, extensions, &|path| path.is_file());
+    if let Ok(mut map) = cache.lock() {
+        map.insert(program.to_string(), found.clone());
+    }
+    found
 }
 
 /// Pure form of [`batch_shim`]: the first existing file for `program`
@@ -90,8 +117,13 @@ pub trait PackageManager: Send + Sync {
     /// Clear the manager's download cache, sending each output line to `out`.
     /// Returns `Ok(false)` when the manager has no cache command.
     fn clear_cache(&self, out: &mut dyn FnMut(String)) -> Result<bool, String>;
-    /// Upgrade one package, sending each output line to `out`.
-    fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String>;
+    /// Upgrade one package, sending each output line to `out`. The default
+    /// reinstalls at the pinned `available` version through [`Self::install`],
+    /// which is how most managers upgrade; override when the manager has a
+    /// distinct upgrade verb or flags.
+    fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        self.install(pkg, out)
+    }
     /// Uninstall one package, sending each output line to `out`.
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String>;
     /// Install one package, sending each output line to `out`.
@@ -127,7 +159,9 @@ pub fn manager_available(mgr: &dyn PackageManager) -> bool {
 /// command, plus `cargo`, which has no manager backend (pergo deletes its
 /// cache folders itself) but follows the Settings source checkbox like the
 /// rest. A row shows only when the size scan finds files in its folders.
-pub const CACHE_MANAGERS: &[&str] = &["scoop", "choco", "npm", "pnpm", "pip", "uv", "cargo"];
+pub const CACHE_MANAGERS: &[&str] = &[
+    "scoop", "choco", "npm", "pnpm", "yarn", "bun", "pip", "uv", "dotnet", "cargo",
+];
 
 /// What a package cache clears, for display: `(cache label, command)`.
 /// `cargo` shows how pergo deletes its folders. `None` when the manager
@@ -140,26 +174,38 @@ pub fn cache_info(name: &str) -> Option<(&'static str, &'static str)> {
         "pnpm" => Some(("Metadata cache", "pnpm cache delete -y")),
         "pip" => Some(("Wheel and HTTP cache", "pip cache purge")),
         "uv" => Some(("uv cache", "uv cache clean")),
+        "yarn" => Some(("Package cache", "yarn cache clean")),
+        "bun" => Some(("Package cache", "bun pm cache rm")),
+        "dotnet" => Some(("HTTP cache", "dotnet nuget locals http-cache --clear")),
         "cargo" => Some(("Crate cache", "delete registry\\cache and src")),
         _ => None,
     }
 }
 
+pub mod bun;
 mod cache_size;
+pub mod cargo;
 mod cargo_cache;
 pub mod choco;
+pub mod dotnet;
 mod metadata;
 
 pub use cache_size::cache_stats;
 pub mod npm;
 pub mod pip;
+pub mod pipx;
 pub mod pnpm;
 pub mod scoop;
 pub mod uv;
+pub mod uvtool;
 pub mod winget;
+pub mod yarn;
 
 /// Package manager names in scan and display order.
-pub const MANAGER_NAMES: &[&str] = &["winget", "scoop", "choco", "npm", "pnpm", "pip", "uv"];
+pub const MANAGER_NAMES: &[&str] = &[
+    "winget", "scoop", "choco", "npm", "pnpm", "yarn", "bun", "pip", "uv", "pipx", "uvtool",
+    "dotnet", "cargo",
+];
 
 pub fn all_managers() -> Vec<Box<dyn PackageManager>> {
     vec![
@@ -168,8 +214,14 @@ pub fn all_managers() -> Vec<Box<dyn PackageManager>> {
         Box::new(choco::Choco),
         Box::new(npm::Npm),
         Box::new(pnpm::Pnpm),
+        Box::new(yarn::Yarn),
+        Box::new(bun::Bun),
         Box::new(pip::Pip),
         Box::new(uv::Uv),
+        Box::new(pipx::Pipx),
+        Box::new(uvtool::UvTool),
+        Box::new(dotnet::Dotnet),
+        Box::new(cargo::Cargo),
     ]
 }
 
@@ -218,14 +270,46 @@ pub fn reinstall_with_pnpm(pkg: &Package, out: &mut dyn FnMut(String)) -> Result
     Ok(())
 }
 
+/// Exact `@` pin for one package: `name@version`, or just `name` when the
+/// version is empty or all whitespace.
+pub fn pin_at(id: &str, version: &str) -> String {
+    let version = version.trim();
+    if version.is_empty() {
+        id.to_string()
+    } else {
+        format!("{id}@{version}")
+    }
+}
+
+/// Exact `==` pin for one package: `name==version`, or just `name` when the
+/// version is empty or all whitespace.
+pub fn pin_eq(id: &str, version: &str) -> String {
+    let version = version.trim();
+    if version.is_empty() {
+        id.to_string()
+    } else {
+        format!("{id}=={version}")
+    }
+}
+
 /// Package spec for a pnpm global add: `name@version`, or just `name`.
 fn pnpm_spec(pkg: &Package) -> String {
-    let version = pkg.current.trim();
-    if version.is_empty() {
-        pkg.id.clone()
-    } else {
-        format!("{}@{}", pkg.id, version)
-    }
+    pin_at(&pkg.id, &pkg.current)
+}
+
+/// Lower a spawned job child's scheduling priority so a build that
+/// saturates every core (rustc above all) cannot starve the UI thread.
+/// Best-effort: failures leave the default priority untouched.
+#[cfg(windows)]
+fn set_below_normal_priority(child: &std::process::Child) {
+    use std::os::windows::io::AsRawHandle;
+    #[allow(unsafe_code)]
+    let _ = unsafe {
+        windows::Win32::System::Threading::SetPriorityClass(
+            windows::Win32::Foundation::HANDLE(child.as_raw_handle()),
+            windows::Win32::System::Threading::BELOW_NORMAL_PRIORITY_CLASS,
+        )
+    };
 }
 
 /// Run a command with piped stdout and stderr. Each cleaned output line goes
@@ -243,6 +327,11 @@ pub fn run_streaming(cmd: &mut Command, out: &mut dyn FnMut(String)) -> Result<E
         .spawn()
         .map_err(|e| e.to_string())?;
     let pid = child.id();
+    // Job children (rustc above all) can saturate every core while
+    // compiling; below-normal priority keeps the UI thread scheduled so
+    // the window stays responsive whatever is running.
+    #[cfg(windows)]
+    set_below_normal_priority(&child);
     cancel::set_child(pid);
     let (tx, rx) = mpsc::channel::<String>();
     let mut readers = Vec::new();
@@ -626,6 +715,106 @@ pub fn run_checked(cmd: &mut Command, out: &mut dyn FnMut(String)) -> Result<(),
     }
 }
 
+/// HTTP fetches through curl; see [`http`]. Re-exported here so callers keep
+/// using the `crate::managers::curl_*` paths.
+pub mod http;
+
+pub use http::{curl_bytes, curl_fetch, curl_json, curl_text};
+
+/// Maximum number of items [`map_parallel`] runs at the same time. Each item
+/// typically spawns a child process (a registry lookup curl), so an unbounded
+/// fan-out would exhaust threads and trip registry rate limits.
+const MAP_PARALLEL_WORKERS: usize = 8;
+
+/// Run `f` over every item on a bounded worker pool, keeping the input order.
+/// Failed joins drop their item; callers use fallible lookups inside `f`.
+pub fn map_parallel<T, R>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+{
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let workers = items.len().min(MAP_PARALLEL_WORKERS);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        let f = &f;
+        for _ in 0..workers {
+            let next = &next;
+            handles.push(scope.spawn(|| {
+                let mut part = Vec::new();
+                loop {
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(item) = items.get(index) else {
+                        break;
+                    };
+                    part.push((index, f(item)));
+                }
+                part
+            }));
+        }
+        let mut slots: Vec<Option<R>> = (0..items.len()).map(|_| None).collect();
+        for handle in handles {
+            if let Ok(part) = handle.join() {
+                for (index, value) in part {
+                    slots[index] = Some(value);
+                }
+            }
+        }
+        slots.into_iter().flatten().collect()
+    })
+}
+
+/// Latest version of a package on the npm registry. Yarn and Bun global
+/// packages come from the same registry as npm's.
+pub fn npm_registry_latest(name: &str) -> Option<String> {
+    let url = format!(
+        "https://registry.npmjs.org/{}/latest",
+        crate::sources::catalog::url_encode(name)
+    );
+    curl_json(&url)?
+        .get("version")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Latest version of a project on `PyPI`, for pipx and uv tool upgrades.
+pub fn pypi_latest(name: &str) -> Option<String> {
+    let url = format!(
+        "https://pypi.org/pypi/{}/json",
+        crate::sources::catalog::url_encode(name)
+    );
+    curl_json(&url)?
+        .get("info")?
+        .get("version")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Drop a leading version-range prefix (`^`, `~`, `>=`, `v`, spaces) from
+/// a stored global-package version, leaving the bare version number.
+pub fn strip_range(version: &str) -> String {
+    version
+        .trim()
+        .trim_start_matches(['^', '~', '>', '<', '=', 'v', ' '])
+        .trim()
+        .to_string()
+}
+
+/// One physical output line as the terminal would show it: text that
+/// overwrites itself with carriage returns (progress bars) reaches the
+/// log once, in its final form, instead of as a flood of redraw fragments
+/// that can stall the UI while a verbose tool runs.
+fn forward_line(text: &str) -> String {
+    // Some Windows tools write UTF-16LE text. Drop NUL bytes so the ASCII
+    // text stays readable in the log.
+    let text = text.replace('\0', "");
+    let last = text.rsplit('\r').next().unwrap_or("");
+    strip_ansi(last).trim_end().to_string()
+}
+
 fn forward<R: Read>(reader: R, tx: &mpsc::Sender<String>) {
     let mut reader = BufReader::new(reader);
     let mut buf = Vec::new();
@@ -635,15 +824,10 @@ fn forward<R: Read>(reader: R, tx: &mpsc::Sender<String>) {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
-        // Some Windows tools write UTF-16LE text. Drop NUL bytes so the
-        // ASCII text stays readable in the log.
-        let text = String::from_utf8_lossy(&buf).replace('\0', "");
-        for part in text.split('\r') {
-            let line = strip_ansi(part);
-            let line = line.trim_end();
-            if !line.is_empty() {
-                let _ = tx.send(line.to_string());
-            }
+        let text = String::from_utf8_lossy(&buf);
+        let line = forward_line(&text);
+        if !line.is_empty() {
+            let _ = tx.send(line);
         }
     }
 }
@@ -655,6 +839,14 @@ pub fn json_slice(text: &str, open: char, close: char) -> &str {
         return "";
     };
     if end < start { "" } else { &text[start..=end] }
+}
+
+/// Whitespace-column rows of a command output table: skips `skip` header
+/// lines, then yields each line's whitespace-split columns.
+pub fn column_rows(text: &str, skip: usize) -> impl Iterator<Item = Vec<&str>> + '_ {
+    text.lines()
+        .skip(skip)
+        .map(|line| line.split_whitespace().collect())
 }
 
 /// Try to read a progress fraction (0.0..=1.0) from a command output line.
@@ -737,8 +929,12 @@ fn percent_progress(line: &str) -> Option<f32> {
     None
 }
 
-/// Remove ANSI escape sequences (colors, cursor movement).
-pub fn strip_ansi(s: &str) -> String {
+/// Remove ANSI escape sequences (colors, cursor movement). Most lines carry
+/// none, so the common case borrows the input instead of copying it.
+pub fn strip_ansi(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.contains('\x1b') {
+        return std::borrow::Cow::Borrowed(s);
+    }
     let mut out = String::new();
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
@@ -753,13 +949,24 @@ pub fn strip_ansi(s: &str) -> String {
             out.push(c);
         }
     }
-    out
+    std::borrow::Cow::Owned(out)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{env_block, parse_progress, pnpm_spec, quote_arg};
+    use super::{env_block, forward_line, parse_progress, pnpm_spec, quote_arg};
     use crate::base::model::Package;
+
+    #[test]
+    fn forward_line_keeps_only_the_final_carriage_return_segment() {
+        assert_eq!(forward_line("Compiling ripgrep\n"), "Compiling ripgrep");
+        assert_eq!(
+            forward_line("Building 1/450\rBuilding 200/450\rBuilding 450/450\n"),
+            "Building 450/450"
+        );
+        assert_eq!(forward_line("\r\n"), "");
+        assert_eq!(forward_line("  indented output  \n"), "  indented output");
+    }
 
     #[test]
     fn manager_names_match_manager_order() {
@@ -846,16 +1053,14 @@ mod tests {
     }
 
     #[test]
-    fn cargo_is_a_cache_row_without_a_manager_backend() {
+    fn cargo_is_a_manager_and_a_cache_row() {
         assert!(super::CACHE_MANAGERS.contains(&"cargo"));
         assert!(super::cache_info("cargo").is_some());
-        // No scan backend: cargo never lists upgrades or installs, but it
-        // is enabled like other sources (see `Config::default`).
-        assert!(!super::MANAGER_NAMES.contains(&"cargo"));
+        assert!(super::MANAGER_NAMES.contains(&"cargo"));
         assert!(
             super::all_managers()
                 .iter()
-                .all(|manager| manager.name() != "cargo")
+                .any(|manager| manager.name() == "cargo")
         );
     }
 

@@ -1,13 +1,14 @@
 //! Installed-program guard: prevents flagging files, keys, and names that
 //! belong to another installed program.
 
-use super::tokens::{normalize_text, token_matches_lower};
+use super::tokens::{lower_for_match, normalize_text, token_matches_lower};
 use crate::base::model::CleanupTarget;
 use crate::base::util;
 use crate::cleanup::leftover::norm_path;
 use crate::cleanup::leftover_data::UNSAFE_FOLDER_PARTS;
 use crate::sources::programs;
 use crate::system::registry::{self, Root};
+use aho_corasick::AhoCorasick;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,6 +33,23 @@ pub(super) struct Guard {
     pub(super) keys: HashSet<String>,
     pub(super) names: HashSet<String>,
     pub(super) locations: Arc<HashSet<String>>,
+    /// All location substrings in one automaton, so a mention check is a
+    /// single pass instead of one substring search per installed program.
+    location_matcher: Option<Arc<AhoCorasick>>,
+    /// Names of at least four characters (the ones the mention check
+    /// considers) in one automaton, used to reject non-mentions fast.
+    name_matcher: Option<Arc<AhoCorasick>>,
+    name_patterns: Vec<String>,
+}
+
+/// Build the multi-pattern matcher for `patterns`, or `None` when there are
+/// none to match.
+fn build_matcher(patterns: &[String]) -> Option<Arc<AhoCorasick>> {
+    if patterns.is_empty() {
+        None
+    } else {
+        AhoCorasick::new(patterns).ok().map(Arc::new)
+    }
 }
 
 /// Target-independent part of the guard: every installed program's key,
@@ -41,6 +59,7 @@ pub(super) struct GuardBase {
     keys: HashSet<String>,
     names: HashSet<String>,
     locations: Arc<HashSet<String>>,
+    location_matcher: Option<Arc<AhoCorasick>>,
 }
 
 impl GuardBase {
@@ -93,10 +112,16 @@ impl GuardBase {
                 }
             }
         }
+        let location_patterns: Vec<String> = locations
+            .iter()
+            .filter(|location| !location.is_empty())
+            .cloned()
+            .collect();
         Self {
             keys,
             names,
             locations: Arc::new(locations),
+            location_matcher: build_matcher(&location_patterns),
         }
     }
 }
@@ -109,20 +134,50 @@ impl Guard {
             .map(|r| guard_key(r.root, &r.key_path))
             .collect();
         let target_name = normalize_text(&target.name);
-        Self {
-            keys: base
-                .keys
+        let mut guard = Self::new(
+            base.keys
                 .iter()
                 .filter(|key| !target_keys.contains(*key))
                 .cloned()
                 .collect(),
-            names: base
-                .names
+            base.names
                 .iter()
                 .filter(|name| **name != target_name)
                 .cloned()
                 .collect(),
-            locations: Arc::clone(&base.locations),
+            Arc::clone(&base.locations),
+        );
+        // Locations are never filtered per target, so reuse the base
+        // automaton instead of rebuilding it in `Self::new`.
+        guard.location_matcher.clone_from(&base.location_matcher);
+        guard
+    }
+
+    /// Build a guard from its sets, deriving the mention matchers. The name
+    /// patterns are the names of at least four characters, matching the
+    /// threshold the mention check has always applied.
+    pub(super) fn new(
+        keys: HashSet<String>,
+        names: HashSet<String>,
+        locations: Arc<HashSet<String>>,
+    ) -> Self {
+        let name_patterns: Vec<String> = names
+            .iter()
+            .filter(|name| name.chars().count() >= 4)
+            .cloned()
+            .collect();
+        let location_patterns: Vec<String> = locations
+            .iter()
+            .filter(|location| !location.is_empty())
+            .cloned()
+            .collect();
+        Self {
+            keys,
+            names,
+            locations,
+            location_matcher: build_matcher(&location_patterns),
+            name_matcher: build_matcher(&name_patterns),
+            name_patterns,
         }
     }
 
@@ -188,18 +243,26 @@ impl Guard {
     }
 
     pub(super) fn mentions_installed(&self, text: &str) -> bool {
-        let lower = text.replace('/', "\\").to_lowercase();
-        if self
-            .locations
-            .iter()
-            .any(|loc| !loc.is_empty() && lower.contains(loc.as_str()))
+        self.mentions_installed_lower(&lower_for_match(text))
+    }
+
+    /// [`Self::mentions_installed`] for text already normalized by
+    /// `lower_for_match`. The automata reject almost every text in one
+    /// pass over it; when a name pattern is present, the exact boundary
+    /// matcher decides, so the result is unchanged.
+    pub(super) fn mentions_installed_lower(&self, lower: &str) -> bool {
+        if let Some(ac) = &self.location_matcher
+            && ac.is_match(lower)
         {
             return true;
         }
-        for name in &self.names {
-            if name.chars().count() >= 4 && token_matches_lower(&lower, name, true) {
-                return true;
-            }
+        if let Some(ac) = &self.name_matcher
+            && ac.is_match(lower)
+        {
+            return self
+                .name_patterns
+                .iter()
+                .any(|name| token_matches_lower(lower, name, true));
         }
         false
     }

@@ -18,7 +18,9 @@ later. Read this guide before you change the GUI.
    EN-GB (colour, not color). Do not let separators escape into the UI: no
    semicolons in copy or joined details (use commas), minimal hyphens (no
    ` - ` separators, few hyphenated compounds), and `·` for joining parts
-   of a label.
+   of a label. Text uses three sizes only, in rems against a 16 px root
+   (12 caption, 13 body, 15 title at 100%). The Appearance font size
+   slider scales the rem root from 80% to 130%.
 5. **Critique it, then delete more.** After a screen works, look at it again
    and remove what is left over.
 6. **Badges are for exceptions.** Use a badge only when a row is unusual
@@ -182,20 +184,43 @@ Every table uses this standard:
   (`updates.<col>`, `installed.<col>`, `install.<col>`, `leftovers.<col>`,
   `autorun.<col>`, `services.<col>`, `caches.<col>`).
 - Every list card has a search box in its toolbar: a 14 px search icon and
-  the `Search...` placeholder (`state.rs` `filter_box_min`). Search boxes use
+  the `Search...` placeholder (`state.rs` `filter_box_min`, built on the
+  shared `ui::widgets::search_field`). Search boxes use
   `H_CTL_SM`, the same height as toolbar buttons, and fill the free space
   between the title and the right-hand actions. Their minimum width is 120 px,
-  and 64 px in the compact toolbar. The toolbar selection
+  and 64 px in the compact toolbar. The shared box (`search_field` for
+  toolbars, `search_box` for full-width modal and settings boxes at `H_CTL`)
+  always carries a leading search icon and, while it has text, an 18 px
+  circular clear button (`×` with a `wash_strong` hover fill, like our
+  buttons; the input library's own clear button is a bare ghost icon with
+  no hover, so the shared box renders its own); do not hand-roll search
+  boxes. Every search box ends with a pill submit button inside it at the
+  right end, after the clear button (`ui::widgets::search_pill_button`,
+  18 px, fully rounded): a bordered surface pill (`wash` fill, `line_strong`
+  outline, `wash_strong` hover, no accent color), never a separate toolbar
+  button. The pill shows its label at full widths and collapses to a
+  magnifier icon in compact toolbars. It is enabled while the box has text.
+  A box with a real submit action wires the pill to it (the Install tab's
+  pill runs the debounced catalog search immediately); live local filters
+  apply on every keystroke, so their standard pill focuses the input, like
+  a web search field's button. The toolbar selection
   count is a pill, not loose text: `widgets::selected_pill` (check glyph,
   `list_selection` tint while anything is selected, plain `wash` at zero).
 - Toolbar buttons put a 14 px icon before the label (`theme::button_with_icon`).
   When the list card is too narrow (`toolbar_compact`), toolbars switch gaps
   to `GAP_SM` and buttons collapse to icon-only `theme::button_icon` controls
   with the shared `Tooltip` showing the full action name (`widgets::adaptive_button`).
-  Primary and destructive actions stay separate. View utilities such as
-  Select all, Columns and Details share one bordered `widgets::toolbar_group`
-  with 1 px dividers and `ButtonKind::Quiet` buttons. The utility group sits at
-  the far right, after the action buttons, and Details is its last item.
+  Header action buttons (Scan, Clear, Uninstall, Install version, and so
+  on) share one bordered `widgets::toolbar_group` badge with zero gap,
+  using `ButtonKind::Joined*` segments that keep their kind's styling
+  (accent, danger, or disabled fill) under the group's shared outline and
+  1 px dividers; a lone primary action (Update selected) stays a
+  standalone button. View utilities such as Group, Columns and Details
+  share a second bordered `widgets::toolbar_group` with 1 px dividers and
+  `ButtonKind::Quiet` buttons. The utility group sits at the far right,
+  after the action group, and Details is its last item.
+  Select-all lives only in the table header checkbox; do not duplicate it
+  as a toolbar button.
 - Header layout: the title stays left and the search box grows to fill the
   space up to the right-hand cluster (counts, progress, action buttons,
   utility group); do not add a separate spacer after the search box.

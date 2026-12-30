@@ -1,0 +1,140 @@
+use crate::base::model::Package;
+use crate::managers::{PackageManager, command, map_parallel, pin_eq, pypi_latest, run_checked};
+use serde_json::Value;
+
+pub struct Pipx;
+
+/// Exact install spec: `name==version` when a version is known.
+fn pipx_spec(pkg: &Package) -> String {
+    pin_eq(&pkg.id, &pkg.available)
+}
+
+/// Parse `pipx list --json`: a `venvs` map whose entries carry
+/// `metadata.main_package` with the package name and installed version.
+fn parse_pipx_list(text: &str) -> Vec<Package> {
+    let Ok(value) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let Some(venvs) = value.get("venvs").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut outp = Vec::new();
+    for (venv_name, venv) in venvs {
+        let main = venv
+            .get("metadata")
+            .and_then(|m| m.get("main_package"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let id = main
+            .get("package")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| venv_name.clone(), str::to_string);
+        let version = main
+            .get("package_version")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        outp.push(Package {
+            name: id.clone(),
+            id,
+            current: version,
+            available: String::new(),
+            source: "pipx".to_string(),
+            selected: false,
+        });
+    }
+    outp.sort_by_key(|p| p.name.to_lowercase());
+    outp
+}
+
+impl PackageManager for Pipx {
+    fn name(&self) -> &'static str {
+        "pipx"
+    }
+    fn list_installed(&self) -> Result<Vec<Package>, String> {
+        let out = command("pipx")
+            .args(["list", "--json"])
+            .output()
+            .map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        Ok(parse_pipx_list(&text))
+    }
+    fn list_upgrades(&self) -> Result<Vec<Package>, String> {
+        let installed = self.list_installed()?;
+        let latests = map_parallel(&installed, |pkg| pypi_latest(&pkg.id));
+        let mut outp = Vec::new();
+        for (pkg, latest) in installed.into_iter().zip(latests) {
+            let Some(latest) = latest else { continue };
+            if latest == pkg.current {
+                continue;
+            }
+            outp.push(Package {
+                available: latest,
+                ..pkg
+            });
+        }
+        Ok(outp)
+    }
+    fn clear_cache(&self, _out: &mut dyn FnMut(String)) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        // Pergo installs pipx apps with an exact `==` pin, which pipx
+        // upgrade honours, so upgrade by force-reinstalling at the exact
+        // new version (mirroring cargo). Without a known target version,
+        // fall back to pipx's own upgrade.
+        if pkg.available.trim().is_empty() {
+            let mut cmd = command("pipx");
+            cmd.args(["upgrade", &pkg.id]);
+            run_checked(&mut cmd, out)
+        } else {
+            self.install(pkg, out)
+        }
+    }
+    fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        // The user picked this app in Install search, so an existing
+        // pipx install of it is replaced rather than refused.
+        let spec = pipx_spec(pkg);
+        let mut cmd = command("pipx");
+        cmd.args(["install", "--force", &spec]);
+        run_checked(&mut cmd, out)
+    }
+    fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        let mut cmd = command("pipx");
+        cmd.args(["uninstall", &pkg.id]);
+        run_checked(&mut cmd, out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_pipx_list, pipx_spec};
+    use crate::base::model::Package;
+
+    #[test]
+    fn parses_pipx_list_json() {
+        let text = r#"{"venvs":{"ruff":{"metadata":{"main_package":{"package":"ruff","package_version":"0.8.0"}}},"black":{"metadata":{"main_package":{"package":"black","package_version":"24.10.0"}}}}}"#;
+        let pkgs = parse_pipx_list(text);
+        assert_eq!(pkgs.len(), 2);
+        assert_eq!(pkgs[0].id, "black");
+        assert_eq!(pkgs[0].current, "24.10.0");
+        assert_eq!(pkgs[1].id, "ruff");
+        assert_eq!(pkgs[1].current, "0.8.0");
+        assert_eq!(pkgs[1].source, "pipx");
+        assert!(parse_pipx_list("not json").is_empty());
+    }
+
+    #[test]
+    fn specs_pin_exact_versions() {
+        let pkg = Package {
+            name: "ruff".to_string(),
+            id: "ruff".to_string(),
+            current: String::new(),
+            available: "0.8.0".to_string(),
+            source: "pipx".to_string(),
+            selected: false,
+        };
+        assert_eq!(pipx_spec(&pkg), "ruff==0.8.0");
+    }
+}

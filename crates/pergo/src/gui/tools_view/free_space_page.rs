@@ -6,7 +6,9 @@ use crate::base::model::{DriveKind, FreeSpaceMethod};
 use crate::base::util;
 use crate::cleanup::free_space;
 use crate::ui::theme::{self, ButtonKind};
-use crate::ui::widgets::{selected_pill, truncated_text};
+use crate::ui::widgets::{
+    group_segment_end, group_segment_start, selected_pill, toolbar_group, truncated_text,
+};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -50,13 +52,13 @@ impl PergoApp {
             (false, false) => "Queue",
         };
         let action_kind = if selected == 0 {
-            ButtonKind::Disabled
+            ButtonKind::JoinedDisabled
         } else if busy {
-            ButtonKind::Standard
+            ButtonKind::JoinedStandard
         } else if has_zero {
-            ButtonKind::Danger
+            ButtonKind::JoinedDanger
         } else {
-            ButtonKind::Primary
+            ButtonKind::JoinedPrimary
         };
         let mut toolbar = toolbar("Zero Write and Trim")
             .child(div().flex_1().min_w_0())
@@ -64,19 +66,19 @@ impl PergoApp {
                 bar.child(
                     div()
                         .flex_none()
-                        .text_size(px(12.))
+                        .text_size(rems(0.75))
                         .text_color(theme::text_subtle())
                         .child(format!("Estimated time: {}", estimate_label(estimate))),
                 )
             })
             .child(selected_pill(format!("{selected} selected"), selected > 0));
-        toolbar = toolbar
-            .child(
+        toolbar = toolbar.child(toolbar_group(vec![
+            group_segment_start(
                 theme::button_with_icon(
                     "free-space-refresh",
                     AssetIconName::RefreshCw,
                     "Refresh",
-                    ButtonKind::Standard,
+                    ButtonKind::JoinedStandard,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.free_space_drives = free_space::drives();
@@ -84,7 +86,8 @@ impl PergoApp {
                     cx.notify();
                 })),
             )
-            .child(
+            .into_any_element(),
+            group_segment_end(
                 theme::button_with_icon(
                     "free-space-run",
                     AssetIconName::Eraser,
@@ -94,7 +97,9 @@ impl PergoApp {
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.start_free_space(cx);
                 })),
-            );
+            )
+            .into_any_element(),
+        ]));
 
         let mut list = div()
             .id("free-space-list")
@@ -158,7 +163,7 @@ impl PergoApp {
                     div()
                         .flex_none()
                         .w(px(52.))
-                        .text_size(px(14.))
+                        .text_size(rems(0.8125))
                         .text_color(if selectable {
                             theme::text()
                         } else {
@@ -182,7 +187,7 @@ impl PergoApp {
                                     util::format_bytes(drive.total_bytes)
                                 ),
                             )
-                            .text_size(px(13.))
+                            .text_size(rems(0.8125))
                             .text_color(if selectable {
                                 theme::text()
                             } else {
@@ -194,7 +199,7 @@ impl PergoApp {
                                 ("free-space-kind", i),
                                 format!("{place} · {drive_type}"),
                             )
-                            .text_size(px(12.))
+                            .text_size(rems(0.75))
                             .text_color(theme::text_subtle()),
                         ),
                 )
@@ -207,7 +212,7 @@ impl PergoApp {
                         .gap(theme::GAP_XS)
                         .child(
                             truncated_text(("free-space-method", i), method_label)
-                                .text_size(px(13.))
+                                .text_size(rems(0.8125))
                                 .text_color(if selectable {
                                     theme::text()
                                 } else {
@@ -216,7 +221,7 @@ impl PergoApp {
                         )
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(rems(0.75))
                                 .text_color(theme::text_subtle())
                                 .child(method_note),
                         ),
@@ -278,7 +283,7 @@ impl PergoApp {
                 .child(
                     div()
                         .flex_none()
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme::text())
                         .child("Zero-write passes"),
@@ -305,7 +310,7 @@ impl PergoApp {
                                 .flex_none()
                                 .flex()
                                 .justify_center()
-                                .text_size(px(13.))
+                                .text_size(rems(0.8125))
                                 .text_color(theme::text())
                                 .child(self.free_space_passes.to_string()),
                         )
@@ -326,7 +331,7 @@ impl PergoApp {
                             "free-space-pass-hint",
                             "1 pass is enough. More passes add time.",
                         )
-                        .text_size(px(12.))
+                        .text_size(rems(0.75))
                         .text_color(theme::text_subtle()),
                     ),
                 );

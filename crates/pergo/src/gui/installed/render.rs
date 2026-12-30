@@ -9,7 +9,10 @@ use super::super::{JobKind, PergoApp};
 use crate::base::util;
 use crate::tui::app::Mode;
 use crate::ui::theme::{self, ButtonKind};
-use crate::ui::widgets::{adaptive_button, menu_item, selected_pill, toolbar_group};
+use crate::ui::widgets::{
+    adaptive_button, group_segment_end, group_segment_start, menu_item, selected_pill,
+    toolbar_group,
+};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::menu::ContextMenuExt;
 #[allow(clippy::wildcard_imports)]
@@ -33,15 +36,6 @@ impl PergoApp {
         let updating = self.mode == Mode::Updating && self.job == JobKind::Uninstall;
         let idxs = self.installed_indices();
         let list_empty = idxs.is_empty();
-        let all_selected = !idxs.is_empty()
-            && idxs
-                .iter()
-                .all(|&i| self.installed.get(i).is_some_and(|it| it.selected));
-        let select_label = if all_selected {
-            "Deselect all"
-        } else {
-            "Select all"
-        };
         let mut right = div().flex_none().flex().items_center().gap(px(8.));
         if updating {
             let (cur, tot) = self.progress;
@@ -50,7 +44,7 @@ impl PergoApp {
                 .child(
                     div()
                         .flex_none()
-                        .text_size(px(12.))
+                        .text_size(rems(0.75))
                         .text_color(theme::text_subtle())
                         .child(format!(
                             "{}/{}",
@@ -65,7 +59,7 @@ impl PergoApp {
                 .child(
                     div()
                         .flex_none()
-                        .text_size(px(12.))
+                        .text_size(rems(0.75))
                         .text_color(theme::text_subtle())
                         .child(format!(
                             "{}/{}",
@@ -100,69 +94,57 @@ impl PergoApp {
             )
             .child(self.filter_box_min(if compact { 64.0 } else { 120.0 }))
             .child(right)
-            .child(
-                adaptive_button(
-                    "inst-scan-leftovers",
-                    AssetIconName::Search,
-                    "Scan leftovers",
-                    // Read-only scan: runs during a job too (the scan
-                    // starter ignores repeats while one is running).
-                    if selected == 0 || self.leftovers.scanning {
-                        ButtonKind::Disabled
-                    } else {
-                        ButtonKind::Standard
-                    },
-                    !compact,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.start_leftover_from_selection(cx);
-                })),
-            )
-            .child(
-                adaptive_button(
-                    "inst-uninstall",
-                    if busy {
-                        AssetIconName::ListPlus
-                    } else {
-                        AssetIconName::Trash
-                    },
-                    if busy {
-                        "Queue uninstall"
-                    } else {
-                        "Uninstall selected"
-                    },
-                    if selected == 0 {
-                        ButtonKind::Disabled
-                    } else if busy {
-                        ButtonKind::Standard
-                    } else {
-                        ButtonKind::Danger
-                    },
-                    !compact,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    // Queues behind the running job or scan.
-                    let targets = this.selected_installed();
-                    this.request_uninstall_installed(targets, cx);
-                })),
-            )
             .child(toolbar_group(vec![
-                adaptive_button(
-                    "inst-select-all",
-                    AssetIconName::SquareCheck,
-                    select_label,
-                    if idxs.is_empty() {
-                        ButtonKind::QuietDisabled
-                    } else {
-                        ButtonKind::Quiet
-                    },
-                    !compact,
+                group_segment_start(
+                    adaptive_button(
+                        "inst-scan-leftovers",
+                        AssetIconName::Search,
+                        "Scan leftovers",
+                        // Read-only scan: runs during a job too (the scan
+                        // starter ignores repeats while one is running).
+                        if selected == 0 || self.leftovers.scanning {
+                            ButtonKind::JoinedDisabled
+                        } else {
+                            ButtonKind::JoinedStandard
+                        },
+                        !compact,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.start_leftover_from_selection(cx);
+                    })),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.toggle_all_installed();
-                    cx.notify();
-                }))
                 .into_any_element(),
+                group_segment_end(
+                    adaptive_button(
+                        "inst-uninstall",
+                        if busy {
+                            AssetIconName::ListPlus
+                        } else {
+                            AssetIconName::Trash
+                        },
+                        if busy {
+                            "Queue uninstall"
+                        } else {
+                            "Uninstall selected"
+                        },
+                        if selected == 0 {
+                            ButtonKind::JoinedDisabled
+                        } else if busy {
+                            ButtonKind::JoinedStandard
+                        } else {
+                            ButtonKind::JoinedDanger
+                        },
+                        !compact,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        // Queues behind the running job or scan.
+                        let targets = this.selected_installed();
+                        this.request_uninstall_installed(targets, cx);
+                    })),
+                )
+                .into_any_element(),
+            ]))
+            .child(toolbar_group(vec![
                 adaptive_button(
                     "inst-group-toggle",
                     if self.installed_grouped {

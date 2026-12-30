@@ -175,9 +175,9 @@ impl PergoApp {
                 return false;
             };
             f.is_empty()
-                || name.to_lowercase().contains(&f)
-                || label.to_lowercase().contains(&f)
-                || cmd.to_lowercase().contains(&f)
+                || super::super::table::contains_ci(name, &f)
+                || super::super::table::contains_ci(label, &f)
+                || super::super::table::contains_ci(cmd, &f)
         };
         match &self.cache_view {
             CacheView::AllCaches => {
@@ -202,9 +202,9 @@ impl PergoApp {
                     continue;
                 }
                 if f.is_empty()
-                    || g.name.to_lowercase().contains(&f)
-                    || g.detail.to_lowercase().contains(&f)
-                    || g.category.label().to_lowercase().contains(&f)
+                    || super::super::table::contains_ci(&g.name, &f)
+                    || super::super::table::contains_ci(&g.detail, &f)
+                    || super::super::table::contains_ci(g.category.label(), &f)
                 {
                     rows.push(CacheRowKey::Junk(i));
                 }

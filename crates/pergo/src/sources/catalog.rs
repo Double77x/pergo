@@ -1,7 +1,7 @@
 //! Package catalog search for the Install tab.
 //!
-//! npm and `PyPI` use their public HTTP APIs through `curl.exe`. winget, scoop
-//! and choco use their installed command line.
+//! npm, `PyPI`, `crates.io` and `NuGet` use their public HTTP APIs through
+//! `curl.exe`. winget, scoop and choco use their installed command line.
 
 use crate::base::model::Package;
 use crate::managers::{self, command, strip_ansi};
@@ -35,6 +35,10 @@ pub struct InstallCandidate {
     pub created: String,
     /// Download count text, for example `1.2B/mo`, empty when unknown.
     pub downloads: String,
+    /// True when this package is already installed (matched from the
+    /// installed/update lists at search time, or installed during this
+    /// session). The GUI greys its Install button out.
+    pub installed: bool,
 }
 
 impl InstallCandidate {
@@ -48,6 +52,18 @@ impl InstallCandidate {
             source: self.source.clone(),
             selected: false,
         }
+    }
+
+    /// True when any detail field is still empty, so a release lookup
+    /// could add information (the npm search API, for example, reports no
+    /// creation date, and the CLI managers report no details at all).
+    pub fn needs_details(&self) -> bool {
+        self.description.trim().is_empty()
+            || self.publisher.trim().is_empty()
+            || self.homepage.trim().is_empty()
+            || self.release_date.trim().is_empty()
+            || self.created.trim().is_empty()
+            || self.downloads.trim().is_empty()
     }
 
     /// Fill detail fields that were empty after the search.
@@ -71,7 +87,10 @@ fn merge_field(slot: &mut String, value: Option<&str>) {
 }
 
 /// Sources the Install tab searches, in display order.
-const SEARCH_SOURCES: [&str; 7] = ["winget", "scoop", "choco", "npm", "pnpm", "pip", "uv"];
+const SEARCH_SOURCES: [&str; 13] = [
+    "winget", "scoop", "choco", "npm", "pnpm", "yarn", "bun", "pip", "uv", "pipx", "uvtool",
+    "dotnet", "cargo",
+];
 
 /// How long a search waits for slow sources before it shows what it has.
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -168,8 +187,10 @@ fn search_source(source: &str, query: &str) -> Result<Vec<InstallCandidate>, Str
         "winget" => winget_search(query),
         "scoop" => scoop_search(query),
         "choco" => choco_search(query),
-        "npm" | "pnpm" => npm_search(query, source),
-        "pip" | "uv" => pypi_search(query, source),
+        "npm" | "pnpm" | "yarn" | "bun" => npm_search(query, source),
+        "pip" | "uv" | "pipx" | "uvtool" => pypi_search(query, source),
+        "dotnet" => nuget_search(query),
+        "cargo" => cargo_search(query),
         _ => Ok(Vec::new()),
     }
 }
@@ -206,7 +227,8 @@ fn winget_search(query: &str) -> Result<Vec<InstallCandidate>, String> {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let rows = parse_winget_search(&strip_ansi(&stdout));
     if rows.is_empty() && !out.status.success() {
-        let stderr = strip_ansi(&String::from_utf8_lossy(&out.stderr));
+        let raw = String::from_utf8_lossy(&out.stderr);
+        let stderr = strip_ansi(&raw);
         let msg = stderr.trim();
         if !msg.is_empty() {
             let first = msg.lines().next().unwrap_or(msg);
@@ -268,10 +290,12 @@ fn scoop_search(query: &str) -> Result<Vec<InstallCandidate>, String> {
         .args(["/c", "scoop", "search", query])
         .output()
         .map_err(|e| e.to_string())?;
-    let stdout = strip_ansi(&String::from_utf8_lossy(&out.stdout));
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let stdout = strip_ansi(&raw);
     let rows = parse_scoop_search(&stdout);
     if rows.is_empty() && !out.status.success() {
-        let stderr = strip_ansi(&String::from_utf8_lossy(&out.stderr));
+        let raw = String::from_utf8_lossy(&out.stderr);
+        let stderr = strip_ansi(&raw);
         let msg = stderr.trim();
         if !msg.is_empty() {
             let first = msg.lines().next().unwrap_or(msg);
@@ -382,19 +406,7 @@ fn parse_choco_search(text: &str) -> Vec<InstallCandidate> {
 }
 
 fn curl_get(url: &str) -> Result<(u16, String), String> {
-    let out = command("curl.exe")
-        .args(["-s", "-L", "--max-time", "15", "-w", "\n%{http_code}", url])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(format!("curl exited with {}", out.status));
-    }
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    let Some((body, code)) = text.rsplit_once('\n') else {
-        return Err("empty HTTP response".to_string());
-    };
-    let code = code.trim().parse::<u16>().map_err(|e| e.to_string())?;
-    Ok((code, body.to_string()))
+    crate::managers::curl_fetch(url)
 }
 
 pub(crate) fn url_encode(query: &str) -> String {
@@ -465,7 +477,7 @@ fn parse_npm_search(text: &str, source: &str) -> Vec<InstallCandidate> {
             .get("downloads")
             .and_then(|d| d.get("monthly"))
             .and_then(Value::as_u64)
-            .map_or_default(|n| format!("{}/mo", release::format_count(n)));
+            .map_or_default(|n| format!("{}/mo", release::format_compact(n)));
         out.push(InstallCandidate {
             name: name.to_string(),
             id: name.to_string(),
@@ -534,14 +546,132 @@ fn pypi_search(query: &str, source: &str) -> Result<Vec<InstallCandidate>, Strin
         release_date: info.release_date.unwrap_or_default(),
         created: info.created.unwrap_or_default(),
         downloads: release::pypistats_downloads(&name).unwrap_or_default(),
+        ..Default::default()
     }])
+}
+
+fn cargo_search(query: &str) -> Result<Vec<InstallCandidate>, String> {
+    let url = format!(
+        "https://crates.io/api/v1/crates?q={}&per_page=20",
+        url_encode(query)
+    );
+    let (code, body) = curl_get(&url)?;
+    if code != 200 {
+        return Err(format!("HTTP {code}"));
+    }
+    Ok(parse_crates_search(&body))
+}
+
+/// Parse a `crates.io` search response. The search payload carries the
+/// total download count and the crate's creation date, but no per-version
+/// release date; that loads with the row's details.
+fn parse_crates_search(text: &str) -> Vec<InstallCandidate> {
+    let Ok(value) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let Some(crates) = value.get("crates").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for krate in crates {
+        let Some(name) = krate.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let version = krate
+            .get("max_stable_version")
+            .and_then(Value::as_str)
+            .or_else(|| krate.get("max_version").and_then(Value::as_str))
+            .unwrap_or("");
+        let downloads = krate
+            .get("downloads")
+            .and_then(Value::as_u64)
+            .map_or_default(|n| format!("{} total", release::format_compact(n)));
+        out.push(InstallCandidate {
+            name: name.to_string(),
+            id: name.to_string(),
+            version: version.to_string(),
+            source: "cargo".to_string(),
+            description: str_field(krate, "description"),
+            homepage: str_field(krate, "homepage"),
+            created: krate
+                .get("created_at")
+                .and_then(Value::as_str)
+                .and_then(release::normalize_date)
+                .unwrap_or_default(),
+            downloads,
+            ..Default::default()
+        });
+    }
+    out
+}
+
+fn nuget_search(query: &str) -> Result<Vec<InstallCandidate>, String> {
+    let url = format!(
+        "https://azuresearch-usnc.nuget.org/query?q={}&prerelease=false&take=20",
+        url_encode(query)
+    );
+    let (code, body) = curl_get(&url)?;
+    if code != 200 {
+        return Err(format!("HTTP {code}"));
+    }
+    Ok(parse_nuget_search(&body))
+}
+
+/// Parse a `NuGet` search response. It carries each package's total
+/// download count, but no publish dates; those load with the details.
+fn parse_nuget_search(text: &str) -> Vec<InstallCandidate> {
+    let Ok(value) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let Some(data) = value.get("data").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for pkg in data {
+        let Some(id) = pkg.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let publisher = match pkg.get("owners") {
+            Some(Value::Array(owners)) => owners
+                .first()
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            Some(Value::String(s)) => s.clone(),
+            _ => String::new(),
+        };
+        let description = {
+            let d = str_field(pkg, "description");
+            if d.is_empty() {
+                str_field(pkg, "summary")
+            } else {
+                d
+            }
+        };
+        let downloads = pkg
+            .get("totalDownloads")
+            .and_then(Value::as_u64)
+            .map_or_default(|n| format!("{} total", release::format_compact(n)));
+        out.push(InstallCandidate {
+            name: id.to_string(),
+            id: id.to_string(),
+            version: str_field(pkg, "version"),
+            source: "dotnet".to_string(),
+            description,
+            publisher,
+            homepage: str_field(pkg, "projectUrl"),
+            downloads,
+            ..Default::default()
+        });
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        InstallCandidate, parse_choco_search, parse_npm_search, parse_scoop_search,
-        parse_winget_search, search_sources, url_encode,
+        InstallCandidate, parse_choco_search, parse_crates_search, parse_npm_search,
+        parse_nuget_search, parse_scoop_search, parse_winget_search, search_sources, url_encode,
     };
     use crate::sources::release::ReleaseInfo;
 
@@ -604,6 +734,30 @@ mod tests {
     }
 
     #[test]
+    fn parses_crates_io_search_json() {
+        let text = r#"{"crates":[{"name":"ripgrep","max_stable_version":"14.1.0","max_version":"14.1.0","description":"Recursively searches directories","homepage":"https://github.com/BurntSushi/ripgrep","downloads":1234567,"created_at":"2016-08-03T23:21:42.857307+00:00"}]}"#;
+        let rows = parse_crates_search(text);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "ripgrep");
+        assert_eq!(rows[0].version, "14.1.0");
+        assert_eq!(rows[0].source, "cargo");
+        assert_eq!(rows[0].created, "2016-08-03");
+        assert_eq!(rows[0].downloads, "1.2M total");
+    }
+
+    #[test]
+    fn parses_nuget_search_json() {
+        let text = r#"{"data":[{"id":"dotnet-ef","version":"8.0.0","description":"EF tools","owners":["Microsoft"],"projectUrl":"https://example.com/ef","totalDownloads":20185771}]}"#;
+        let rows = parse_nuget_search(text);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "dotnet-ef");
+        assert_eq!(rows[0].version, "8.0.0");
+        assert_eq!(rows[0].source, "dotnet");
+        assert_eq!(rows[0].publisher, "Microsoft");
+        assert_eq!(rows[0].downloads, "20.2M total");
+    }
+
+    #[test]
     fn lists_enabled_search_sources() {
         let enabled = vec!["npm".to_string(), "winget".to_string(), "other".to_string()];
         assert_eq!(search_sources(&enabled), vec!["winget", "npm"]);
@@ -636,5 +790,25 @@ mod tests {
         assert_eq!(candidate.created, "2019-01-02");
         assert_eq!(candidate.downloads, "5.0K total");
         assert_eq!(candidate.homepage, "");
+    }
+
+    #[test]
+    fn flags_candidates_with_missing_details() {
+        // The npm search API fills downloads and release date but has no
+        // creation date, so the row still needs its background lookup.
+        let mut candidate = InstallCandidate {
+            downloads: "1.2M/mo".to_string(),
+            release_date: "2026-12-20".to_string(),
+            ..Default::default()
+        };
+        assert!(candidate.needs_details());
+        candidate.merge_details(&ReleaseInfo {
+            created: Some("2019-01-02".to_string()),
+            description: Some("A package".to_string()),
+            publisher: Some("Jane".to_string()),
+            homepage: Some("https://example.com".to_string()),
+            ..Default::default()
+        });
+        assert!(!candidate.needs_details());
     }
 }

@@ -13,6 +13,7 @@ use crate::cleanup::cleaner::CleanKind;
 use crate::sources::cache::UninstallRecord;
 use crate::sources::catalog::InstallCandidate;
 use crate::sources::release::ReleaseInfo;
+use crate::sources::runtimes::{AvailableSection, RuntimeToolState, RuntimeVersion};
 use crate::sources::update;
 use crate::tui::app::Mode;
 use crate::ui::backdrop;
@@ -20,6 +21,7 @@ use crate::ui::theme::{self, ButtonKind};
 use crate::ui::themes::ThemeEntry;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::input::InputState;
+use gpui_kit::component::slider::SliderState;
 use gpui_kit::component::{Icon, IconName};
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
@@ -39,7 +41,7 @@ mod caches;
 mod chrome;
 mod column_menu;
 mod columns;
-mod fonts_modal;
+mod font_picker;
 mod hidden;
 mod hunter_modal;
 mod install;
@@ -54,6 +56,7 @@ mod policy;
 mod preview;
 mod queue_modal;
 mod reinstall;
+mod runtimes_view;
 mod scan;
 mod settings;
 mod state;
@@ -81,7 +84,6 @@ pub(super) fn cleaner_label(kind: CleanKind) -> &'static str {
 #[derive(Clone)]
 pub(super) enum Modal {
     Settings,
-    Fonts,
     Confirm,
     ClearAppCache,
     ClearUninstalls,
@@ -101,6 +103,9 @@ pub(super) enum Modal {
     UnrecoverableConfirm,
     BrokenEntriesDelete,
     InstallerTypeChanged(Package),
+    RuntimeInstall(String),
+    RuntimeRemove(Vec<RuntimeVersion>),
+    RuntimeManagers,
 }
 
 /// One action waiting for the current job to finish. Payloads are captured
@@ -260,6 +265,7 @@ enum Tab {
     Install,
     Autorun,
     Tools,
+    Runtimes,
 }
 
 /// State of the leftover scan view.
@@ -459,10 +465,17 @@ pub struct PergoApp {
     /// Programs uninstalled through Pergo, newest first.
     uninstalled: Vec<UninstallRecord>,
     log_scroll: ScrollHandle,
+    /// Auto-scroll the log to the newest line. Paused while the user reads
+    /// above the bottom; resumes on scroll-back-to-bottom, via the floating
+    /// button, or after 10 s without log output. One state for the one log
+    /// card, in every view.
+    log_follow: bool,
+    log_last_activity: Instant,
     updates_scroll: table::TableScroll,
     installed_scroll: table::TableScroll,
     leftovers_scroll: table::TableScroll,
     autorun_scroll: table::TableScroll,
+    runtimes_scroll: table::TableScroll,
     caches_scroll: table::TableScroll,
     install_scroll: table::TableScroll,
     log_focus: FocusHandle,
@@ -486,8 +499,15 @@ pub struct PergoApp {
     modal: Option<Modal>,
     settings_page: settings::SettingsPage,
     fonts: Vec<String>,
+    fonts_loading: bool,
     font_filter: Entity<InputState>,
     font_query: String,
+    /// Font picker accordion expanded on the Appearance settings page.
+    font_expanded: bool,
+    /// Font size slider state (percent of the default text size).
+    font_size_slider: Entity<SliderState>,
+    /// Editable percent field beside the font size slider.
+    font_scale_input: Entity<InputState>,
     themes: Vec<ThemeEntry>,
     themes_loading: bool,
     themes_loaded: bool,
@@ -502,6 +522,14 @@ pub struct PergoApp {
     uninstalled_filter: Entity<InputState>,
     uninstalled_query: String,
     package_info: HashMap<String, ReleaseInfo>,
+    supply_chain_cache: std::cell::RefCell<Option<Vec<crate::sources::supply_chain::PolicyStatus>>>,
+    /// Per-manager cooldown days in the Settings supply-chain inputs,
+    /// parallel to `sources::supply_chain::POLICIES`.
+    supply_chain_inputs: Vec<Entity<InputState>>,
+    supply_chain_days: Vec<u32>,
+    supply_chain_probing: bool,
+    supply_chain_busy: bool,
+    data_moving: bool,
     info_pending: HashSet<String>,
     resize_origin: Option<columns::ResizeOrigin>,
     sort: Option<(columns::Column, bool)>,
@@ -546,6 +574,19 @@ pub struct PergoApp {
     autorun: Vec<AutorunEntry>,
     autorun_filter: AutorunFilter,
     autorun_loaded: bool,
+    runtimes: Vec<RuntimeToolState>,
+    runtimes_loaded: bool,
+    runtimes_loading: bool,
+    runtimes_pending: usize,
+    runtime_tool: String,
+    runtime_install_filter: Entity<InputState>,
+    runtime_install_query: String,
+    runtime_available: Vec<AvailableSection>,
+    runtime_available_loading: bool,
+    runtime_action_busy: bool,
+    /// `(tool, spec)` pairs the running runtime uninstall action is
+    /// removing, for their queue badges. Cleared when the action ends.
+    runtime_pending_uninstall: Vec<(String, String)>,
     tool_page: ToolPage,
     browser_items: Vec<CleanItem>,
     browser_scanned: bool,

@@ -51,6 +51,8 @@ pub(super) fn source_label(source: &str) -> String {
     match source {
         "programs" => "EXE installs".to_string(),
         "ms_store" => "MS Store".to_string(),
+        "uvtool" => "uv tool".to_string(),
+        "dotnet" => ".NET tools".to_string(),
         other => other.to_string(),
     }
 }

@@ -9,7 +9,10 @@ use super::non_empty;
 use crate::base::model::{AutorunEntry, AutorunKind};
 use crate::base::util;
 use crate::ui::theme::{self, ButtonKind};
-use crate::ui::widgets::{adaptive_button, app_icon, selected_pill, toolbar_group, truncated_text};
+use crate::ui::widgets::{
+    adaptive_button, app_icon, group_segment_end, group_segment_start, selected_pill,
+    toolbar_group, truncated_text,
+};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::{Icon, IconName};
 #[allow(clippy::wildcard_imports)]
@@ -49,6 +52,117 @@ impl PergoApp {
             "Autorun"
         };
         let compact = self.toolbar_compact(1080.0);
+        // Header actions ride in one badge group, like the view tools.
+        let mut actions: Vec<AnyElement> = Vec::new();
+        let services_view = self.is_services_view();
+        if services_view {
+            actions.push(
+                group_segment_start(
+                    adaptive_button(
+                        "auto-services",
+                        AssetIconName::Cog,
+                        "Open Services",
+                        ButtonKind::JoinedStandard,
+                        !compact,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        workers::spawn_shell_open(
+                            this.tx.clone(),
+                            "Windows Services".to_string(),
+                            "services.msc".to_string(),
+                            String::new(),
+                        );
+                        cx.notify();
+                    })),
+                )
+                .into_any_element(),
+            );
+        }
+        let run_button = adaptive_button(
+            "auto-run",
+            AssetIconName::Play,
+            "Run",
+            if busy || selected_count == 0 {
+                ButtonKind::JoinedDisabled
+            } else {
+                ButtonKind::JoinedStandard
+            },
+            !compact,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            if !this.is_busy() {
+                this.run_selected_autorun();
+                cx.notify();
+            }
+        }));
+        // Run leads the group unless Open Services took the first segment.
+        let run_button = if services_view {
+            run_button
+        } else {
+            group_segment_start(run_button)
+        };
+        actions.push(run_button.into_any_element());
+        actions.push(
+            adaptive_button(
+                "auto-toggle",
+                toggle_icon,
+                toggle_label,
+                if busy || services.is_empty() {
+                    ButtonKind::JoinedDisabled
+                } else {
+                    ButtonKind::JoinedStandard
+                },
+                !compact,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if !this.is_busy() {
+                    this.toggle_selected_services();
+                    cx.notify();
+                }
+            }))
+            .into_any_element(),
+        );
+        actions.push(
+            adaptive_button(
+                "auto-open",
+                AssetIconName::FolderOpen,
+                "Open folder",
+                if selected_count == 1 {
+                    ButtonKind::JoinedStandard
+                } else {
+                    ButtonKind::JoinedDisabled
+                },
+                !compact,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.selected_autorun().len() == 1 {
+                    this.open_selected_autorun_folder();
+                    cx.notify();
+                }
+            }))
+            .into_any_element(),
+        );
+        actions.push(
+            group_segment_end(
+                adaptive_button(
+                    "auto-remove",
+                    AssetIconName::Trash,
+                    "Remove",
+                    if busy || selected_count == 0 {
+                        ButtonKind::JoinedDisabled
+                    } else {
+                        ButtonKind::JoinedDanger
+                    },
+                    !compact,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if !this.is_busy() {
+                        this.start_autorun_remove(cx);
+                    }
+                })),
+            )
+            .into_any_element(),
+        );
         let toolbar = div()
             .h(theme::H_CARD_HEAD)
             .flex_none()
@@ -68,101 +182,7 @@ impl PergoApp {
                 format!("{} selected", util::format_count(selected_count)),
                 selected_count > 0,
             ))
-            .when(self.is_services_view(), |s| {
-                s.child(
-                    adaptive_button(
-                        "auto-services",
-                        AssetIconName::Cog,
-                        "Open Services",
-                        ButtonKind::Standard,
-                        !compact,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        workers::spawn_shell_open(
-                            this.tx.clone(),
-                            "Windows Services".to_string(),
-                            "services.msc".to_string(),
-                            String::new(),
-                        );
-                        cx.notify();
-                    })),
-                )
-            })
-            .child(
-                adaptive_button(
-                    "auto-run",
-                    AssetIconName::Play,
-                    "Run",
-                    if busy || selected_count == 0 {
-                        ButtonKind::Disabled
-                    } else {
-                        ButtonKind::Standard
-                    },
-                    !compact,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if !this.is_busy() {
-                        this.run_selected_autorun();
-                        cx.notify();
-                    }
-                })),
-            )
-            .child(
-                adaptive_button(
-                    "auto-toggle",
-                    toggle_icon,
-                    toggle_label,
-                    if busy || services.is_empty() {
-                        ButtonKind::Disabled
-                    } else {
-                        ButtonKind::Standard
-                    },
-                    !compact,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if !this.is_busy() {
-                        this.toggle_selected_services();
-                        cx.notify();
-                    }
-                })),
-            )
-            .child(
-                adaptive_button(
-                    "auto-open",
-                    AssetIconName::FolderOpen,
-                    "Open folder",
-                    if selected_count == 1 {
-                        ButtonKind::Standard
-                    } else {
-                        ButtonKind::Disabled
-                    },
-                    !compact,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if this.selected_autorun().len() == 1 {
-                        this.open_selected_autorun_folder();
-                        cx.notify();
-                    }
-                })),
-            )
-            .child(
-                adaptive_button(
-                    "auto-remove",
-                    AssetIconName::Trash,
-                    "Remove",
-                    if busy || selected_count == 0 {
-                        ButtonKind::Disabled
-                    } else {
-                        ButtonKind::Danger
-                    },
-                    !compact,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if !this.is_busy() {
-                        this.start_autorun_remove(cx);
-                    }
-                })),
-            )
+            .child(toolbar_group(actions))
             .child(toolbar_group(vec![
                 adaptive_button(
                     "auto-group-toggle",
@@ -371,46 +391,46 @@ impl PergoApp {
                         .child(
                             truncated_text(("auto-name", i), e.name.clone())
                                 .flex_1()
-                                .text_size(px(13.))
+                                .text_size(rems(0.8125))
                                 .text_color(theme::text()),
                         )
                         .into_any_element(),
                     Column::Command => truncated_text(("auto-cmd", i), e.command.clone())
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(theme::text_muted())
                         .into_any_element(),
                     Column::Type => truncated_text(("auto-type", i), e.kind.label().to_string())
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(theme::text_muted())
                         .into_any_element(),
                     Column::Description => {
                         truncated_text(("auto-desc", i), non_empty(&e.description))
-                            .text_size(px(13.))
+                            .text_size(rems(0.8125))
                             .text_color(theme::text_muted())
                             .into_any_element()
                     }
                     Column::Publisher => truncated_text(("auto-pub", i), non_empty(&e.publisher))
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(theme::text_muted())
                         .into_any_element(),
                     Column::Status => truncated_text(("auto-status", i), non_empty(&e.status))
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(theme::text_muted())
                         .into_any_element(),
                     Column::Account => truncated_text(("auto-account", i), non_empty(&e.account))
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(theme::text_subtle())
                         .into_any_element(),
                     Column::Location => truncated_text(("auto-loc", i), e.location.clone())
-                        .text_size(px(12.))
+                        .text_size(rems(0.75))
                         .text_color(theme::text_subtle())
                         .into_any_element(),
                     Column::Scope => truncated_text(("auto-user", i), e.user.clone())
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(theme::text_subtle())
                         .into_any_element(),
                     Column::Start => truncated_text(("auto-start", i), e.start_label())
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(theme::text_muted())
                         .into_any_element(),
                     _ => Empty.into_any_element(),

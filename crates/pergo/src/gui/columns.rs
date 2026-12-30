@@ -488,13 +488,13 @@ impl PergoApp {
                             .child(
                                 truncated_text(("pkg-name", i), p.name.clone())
                                     .flex_1()
-                                    .text_size(theme::FS_14)
+                                    .text_size(theme::FS_13)
                                     .text_color(theme::text()),
                             )
                             .into_any_element()
                     }
                     Column::Id => truncated_text(("pkg-id", i), p.id.clone())
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(theme::text_muted())
                         .into_any_element(),
                     Column::Version => match (is_updates, job_state) {
@@ -502,21 +502,21 @@ impl PergoApp {
                             self.job_cell(state, &p.source, &p.id).into_any_element()
                         }
                         _ => truncated_text(("pkg-current", i), p.current.clone())
-                            .text_size(px(13.))
+                            .text_size(rems(0.8125))
                             .text_color(theme::text_muted())
                             .into_any_element(),
                     },
                     Column::Available => match job_state {
                         Some(state) => self.job_cell(state, &p.source, &p.id).into_any_element(),
                         None => truncated_text(("pkg-available", i), p.available.clone())
-                            .text_size(px(13.))
+                            .text_size(rems(0.8125))
                             .text_color(theme::text())
                             .into_any_element(),
                     },
                     Column::Released => {
                         let text = self.release_cell_text(p, is_updates);
                         truncated_text(("pkg-released", i), text)
-                            .text_size(px(13.))
+                            .text_size(rems(0.8125))
                             .text_color(theme::text_muted())
                             .into_any_element()
                     }
@@ -529,7 +529,7 @@ impl PergoApp {
                         .child(
                             truncated_text(("pkg-source", i), p.source.clone())
                                 .flex_1()
-                                .text_size(px(13.))
+                                .text_size(rems(0.8125))
                                 .text_color(source_color(&p.source)),
                         )
                         .into_any_element(),
@@ -537,7 +537,7 @@ impl PergoApp {
                         let (text, dim) = self.extra_cell_text(p, col);
                         let id = SharedString::from(format!("pkg-{}-{i}", col.key()));
                         truncated_text(id, text)
-                            .text_size(px(13.))
+                            .text_size(rems(0.8125))
                             .text_color(if dim {
                                 theme::text_subtle()
                             } else {

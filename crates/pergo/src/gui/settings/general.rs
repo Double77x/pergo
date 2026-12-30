@@ -18,26 +18,32 @@ use std::time::Duration;
 
 impl PergoApp {
     pub(super) fn render_settings_sources(&self, cx: &mut Context<Self>) -> Div {
-        const MANAGERS: [(&str, &str); 10] = [
-            ("winget", "Winget"),
-            ("scoop", "Scoop"),
-            ("choco", "Chocolatey"),
-            ("npm", "npm"),
-            ("pnpm", "pnpm"),
-            ("pip", "pip"),
-            ("uv", "uv"),
-            ("cargo", "Cargo"),
-            ("programs", "EXE installs"),
-            ("ms_store", "MS Store"),
+        const MANAGERS: [(&str, &str, &str); 15] = [
+            ("winget", "Winget", "Windows"),
+            ("scoop", "Scoop", "Windows"),
+            ("choco", "Chocolatey", "Windows"),
+            ("npm", "npm", "Node.js"),
+            ("pnpm", "pnpm", "Node.js"),
+            ("yarn", "Yarn", "Node.js"),
+            ("bun", "Bun", "JavaScript"),
+            ("pip", "pip", "Python"),
+            ("uv", "uv", "Python"),
+            ("pipx", "pipx", "Python"),
+            ("uvtool", "uv tool", "Python"),
+            ("dotnet", ".NET tools", ".NET"),
+            ("cargo", "Cargo", "Rust"),
+            ("programs", "EXE installs", "Windows"),
+            ("ms_store", "MS Store", "Windows"),
         ];
         let mut manager_rows = Vec::new();
-        for (idx, (key, label)) in MANAGERS.into_iter().enumerate() {
+        for (idx, (key, label, runtime)) in MANAGERS.into_iter().enumerate() {
             let checked = self.config.is_manager_enabled(key);
             manager_rows.push(
                 toggle_row(
                     ("mgr", idx),
                     ("mgr-cb", idx),
                     label,
+                    runtime,
                     checked,
                     idx + 1 < MANAGERS.len(),
                 )
@@ -54,13 +60,14 @@ impl PergoApp {
             .gap(theme::GAP_LG)
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(rems(0.8125))
                     .text_color(theme::text_muted())
                     .child(
-                        "Enabled sources are scanned for updates and the Installed list. Cargo covers the Caches tab only. Changes apply on the next scan.",
+                        "Enabled sources are scanned for updates and the Installed list. Changes apply on the next scan.",
                     ),
             )
             .child(section("Managers", manager_rows))
+            .child(self.supply_chain_section(cx))
     }
 
     pub(super) fn render_settings_general(&self, cx: &mut Context<Self>) -> Div {
@@ -92,7 +99,7 @@ impl PergoApp {
             ("logs", "Auto-save logs", self.config.auto_save_logs),
             (
                 "system",
-                "Show system components",
+                "Show Windows system components",
                 self.config.show_system_components,
             ),
             (
@@ -104,7 +111,7 @@ impl PergoApp {
         for (idx, (key, label, checked)) in behaviors.into_iter().enumerate() {
             // The last row of the Safety and Logs sections takes no divider.
             let divider = !matches!(key, "admin" | "system");
-            let row = toggle_row(("beh", idx), ("beh-cb", idx), label, checked, divider)
+            let row = toggle_row(("beh", idx), ("beh-cb", idx), label, "", checked, divider)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.toggle_behavior(key);
                     cx.notify();
@@ -136,7 +143,7 @@ impl PergoApp {
             .child(section(
                 "Storage",
                 vec![
-                    Self::render_data_folder_row(cx).into_any_element(),
+                    self.render_data_folder_row(cx).into_any_element(),
                     Self::render_cache_settings_row(cx).into_any_element(),
                 ],
             ))
@@ -144,8 +151,13 @@ impl PergoApp {
 
     /// Settings row for the data folder: where settings, backups, themes,
     /// and cache live, with buttons to open it and move it to another folder.
-    fn render_data_folder_row(cx: &mut Context<Self>) -> Div {
+    fn render_data_folder_row(&self, cx: &mut Context<Self>) -> Div {
         let folder = Config::dir();
+        let button_kind = if self.data_moving {
+            ButtonKind::Disabled
+        } else {
+            ButtonKind::Standard
+        };
         let folder_text = folder.to_string_lossy().into_owned();
         let row = div()
             .h(theme::H_ROW_TALL)
@@ -160,8 +172,8 @@ impl PergoApp {
             .child(row_text(
                 "Pergo data",
                 theme::type_mono(truncated_text("set-data-path", folder_text))
-                    .line_height(px(18.))
-                    .text_size(px(12.))
+                    .line_height(rems(1.125))
+                    .text_size(rems(0.75))
                     .text_color(theme::text_subtle()),
             ))
             .child(
@@ -169,7 +181,7 @@ impl PergoApp {
                     "set-data-open",
                     AssetIconName::FolderOpen,
                     "Open folder",
-                    ButtonKind::Standard,
+                    button_kind,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let _ = std::fs::create_dir_all(&folder);
@@ -184,7 +196,7 @@ impl PergoApp {
                 })),
             )
             .child(
-                theme::button("set-data-change", "Change folder", ButtonKind::Standard).on_click(
+                theme::button("set-data-change", "Change folder", button_kind).on_click(
                     cx.listener(|this, _, window, cx| {
                         this.choose_data_folder(window, cx);
                     }),
@@ -192,7 +204,7 @@ impl PergoApp {
             );
         if storage::is_custom() {
             row.child(
-                theme::button("set-data-default", "Use default", ButtonKind::Standard).on_click(
+                theme::button("set-data-default", "Use default", button_kind).on_click(
                     cx.listener(|this, _, window, cx| {
                         this.use_default_data_folder(window, cx);
                     }),
@@ -216,8 +228,8 @@ impl PergoApp {
             .child(row_text(
                 "Pergo cache",
                 div()
-                    .line_height(px(18.))
-                    .text_size(px(12.))
+                    .line_height(rems(1.125))
+                    .text_size(rems(0.75))
                     .text_color(theme::text_subtle())
                     .child("Installed list, release info, and cached icons."),
             ))
@@ -307,40 +319,72 @@ impl PergoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.data_moving {
+            return;
+        }
         let old = Config::dir();
         if storage::same_path(&old, target) {
             return;
         }
         // Write the current settings first so the moved config is up to date.
         self.config.save();
-        match storage::move_to(target) {
-            Ok(true) => {
-                self.config
-                    .relocate_theme_paths(&old.join("themes"), &target.join("themes"));
-                self.config.save();
-                // Imported theme entries carry old paths; reload them on next open.
-                self.themes.clear();
-                self.themes_loaded = false;
-                self.backups = crate::system::backup::list();
-                if self.config.auto_save_logs {
-                    self.start_auto_log();
-                }
-                self.apply_effective_palette(window, cx);
-                self.push_log(format!("Moved Pergo data to {}", target.display()));
-                self.show_toast(
-                    "Data folder moved".to_string(),
-                    None,
-                    Duration::from_millis(2400),
-                    cx,
-                );
-                cx.notify();
+        // Copying the whole data folder on the UI thread can block for
+        // seconds on a large cache; run it on a worker and poll for the
+        // result, like the native-dialog helper does.
+        self.data_moving = true;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let target_buf = target.to_path_buf();
+        let thread_target = target_buf.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(storage::move_to(&thread_target));
+        });
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(60))
+                    .await;
+                let result = match rx.try_recv() {
+                    Ok(result) => result,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => continue,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                };
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.data_moving = false;
+                    match result {
+                        Ok(true) => {
+                            this.config.relocate_theme_paths(
+                                &old.join("themes"),
+                                &target_buf.join("themes"),
+                            );
+                            this.config.save();
+                            // Imported theme entries carry old paths; reload them on next open.
+                            this.themes.clear();
+                            this.themes_loaded = false;
+                            this.backups = crate::system::backup::list();
+                            if this.config.auto_save_logs {
+                                this.start_auto_log();
+                            }
+                            this.apply_effective_palette(window, cx);
+                            this.push_log(format!("Moved Pergo data to {}", target_buf.display()));
+                            this.show_toast(
+                                "Data folder moved".to_string(),
+                                None,
+                                Duration::from_millis(2400),
+                                cx,
+                            );
+                        }
+                        Ok(false) => {}
+                        Err(e) => {
+                            this.log_error(&e);
+                            this.show_toast(e, None, Duration::from_millis(3600), cx);
+                        }
+                    }
+                    cx.notify();
+                });
+                break;
             }
-            Ok(false) => {}
-            Err(e) => {
-                self.log_error(&e);
-                self.show_toast(e, None, Duration::from_millis(3600), cx);
-                cx.notify();
-            }
-        }
+        })
+        .detach();
     }
 }

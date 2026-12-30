@@ -12,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 impl PergoApp {
-    pub(super) fn render_toolbar(&self, filtered: &[usize], cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_toolbar(&self, _filtered: &[usize], cx: &mut Context<Self>) -> Div {
         let busy = matches!(self.mode, Mode::Scanning | Mode::Updating);
         let (cur, tot) = if self.mode == Mode::Scanning {
             self.scan_progress
@@ -41,7 +41,7 @@ impl PergoApp {
                 right = right.child(theme::progress(frac, px(120.))).child(
                     div()
                         .flex_none()
-                        .text_size(px(12.))
+                        .text_size(rems(0.75))
                         .text_color(theme::text_subtle())
                         .child(frac_text),
                 );
@@ -58,10 +58,6 @@ impl PergoApp {
         } else {
             ButtonKind::Standard
         };
-        let all_selected = !filtered.is_empty()
-            && filtered
-                .iter()
-                .all(|&i| self.packages.get(i).is_some_and(|p| p.selected));
         let compact = self.toolbar_compact(1050.0);
         div()
             .h(theme::H_CARD_HEAD)
@@ -102,26 +98,6 @@ impl PergoApp {
                 .on_click(cx.listener(|this, _, _, cx| this.start_update(cx))),
             )
             .child(toolbar_group(vec![
-                adaptive_button(
-                    "pkg-select-all",
-                    AssetIconName::SquareCheck,
-                    if all_selected {
-                        "Deselect all"
-                    } else {
-                        "Select all"
-                    },
-                    if filtered.is_empty() {
-                        ButtonKind::QuietDisabled
-                    } else {
-                        ButtonKind::Quiet
-                    },
-                    !compact,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.toggle_all_filtered();
-                    cx.notify();
-                }))
-                .into_any_element(),
                 adaptive_button(
                     "pkg-group-toggle",
                     if self.updates_grouped {

@@ -134,6 +134,9 @@ impl PergoApp {
         if self.tab == Tab::Tools {
             return self.render_tools_sidebar(width, rail, cx);
         }
+        if self.tab == Tab::Runtimes {
+            return self.render_runtimes_sidebar(width, rail, cx);
+        }
         if self.tab == Tab::Installed {
             if self.leftovers_open {
                 return self.render_leftovers_sidebar(width, rail, cx);
@@ -207,7 +210,7 @@ impl PergoApp {
                     .child(
                         truncated_text("src-all-label", "All packages")
                             .flex_1()
-                            .text_size(px(13.))
+                            .text_size(rems(0.8125))
                             .font_weight(if all_active {
                                 FontWeight::SEMIBOLD
                             } else {
@@ -222,7 +225,7 @@ impl PergoApp {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(12.))
+                            .text_size(rems(0.75))
                             .text_color(theme::text_subtle())
                             .child(util::format_count(total)),
                     ),
@@ -289,7 +292,7 @@ impl PergoApp {
                             source.clone(),
                         )
                         .flex_1()
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .font_weight(if is_active {
                             FontWeight::SEMIBOLD
                         } else {
@@ -304,7 +307,7 @@ impl PergoApp {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(12.))
+                            .text_size(rems(0.75))
                             .text_color(theme::text_subtle())
                             .child(util::format_count(rows.len())),
                     ),

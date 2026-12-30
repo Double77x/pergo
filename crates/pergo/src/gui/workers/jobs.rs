@@ -70,7 +70,7 @@ fn reinstall_package(
 /// installer path does not match Edge's setup.exe uninstaller).
 fn arp_uninstall_fallback(item: &InstalledItem, out: &mut dyn FnMut(String)) -> Result<(), String> {
     out(format!(
-        "Winget could not uninstall {}; trying the program's own uninstaller.",
+        "Winget could not uninstall {}, trying the program's own uninstaller.",
         item.name
     ));
     programs::uninstall_program(&item.to_program(), out)

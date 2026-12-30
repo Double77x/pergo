@@ -103,7 +103,7 @@ impl PergoApp {
                 div()
                     .px(theme::LIST_ROW_PAD)
                     .py(theme::GAP_MD)
-                    .text_size(px(13.))
+                    .text_size(rems(0.8125))
                     .text_color(theme::text_subtle())
                     .child("No backups yet. Registry keys are saved here before deletion."),
             );
@@ -123,7 +123,7 @@ impl PergoApp {
                     .child(
                         truncated_text(("backup-name", idx), entry.name.clone())
                             .flex_1()
-                            .text_size(px(13.))
+                            .text_size(rems(0.8125))
                             .text_color(theme::text()),
                     )
                     .child(
@@ -133,7 +133,7 @@ impl PergoApp {
                         )
                         .w(px(120.))
                         .flex_none()
-                        .text_size(px(12.))
+                        .text_size(rems(0.75))
                         .text_color(theme::text_subtle()),
                     )
                     .child(

@@ -10,7 +10,8 @@ use crate::base::util;
 use crate::tui::app::Mode;
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{
-    adaptive_button, app_icon, selected_pill, sidebar_row_action, toolbar_group, truncated_text,
+    adaptive_button, app_icon, group_segment_end, group_segment_start, selected_pill,
+    sidebar_row_action, toolbar_group, truncated_text,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::IconName;
@@ -108,7 +109,7 @@ impl PergoApp {
                     .child(
                         truncated_text(("leftover-name", i), name.clone())
                             .flex_1()
-                            .text_size(px(13.))
+                            .text_size(rems(0.8125))
                             .text_color(theme::text_muted()),
                     ),
             );
@@ -125,7 +126,7 @@ impl PergoApp {
             list = list.child(
                 div()
                     .px(px(8.))
-                    .text_size(px(12.))
+                    .text_size(rems(0.75))
                     .text_color(theme::text_subtle())
                     .child(status_text),
             );
@@ -198,47 +199,51 @@ impl PergoApp {
                 format!("{} selected", util::format_count(selected)),
                 selected > 0,
             ))
-            .child(
-                adaptive_button(
-                    "lo-back",
-                    AssetIconName::ArrowLeft,
-                    "Back",
-                    ButtonKind::Standard,
-                    !compact,
+            .child(toolbar_group(vec![
+                group_segment_start(
+                    adaptive_button(
+                        "lo-back",
+                        AssetIconName::ArrowLeft,
+                        "Back",
+                        ButtonKind::JoinedStandard,
+                        !compact,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.leave_leftovers();
+                        cx.notify();
+                    })),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.leave_leftovers();
-                    cx.notify();
-                })),
-            )
-            .child(
-                adaptive_button(
-                    "lo-delete",
-                    if busy {
-                        AssetIconName::ListPlus
-                    } else {
-                        AssetIconName::Trash
-                    },
-                    if busy {
-                        "Queue delete"
-                    } else {
-                        "Delete selected"
-                    },
-                    if selected == 0 {
-                        ButtonKind::Disabled
-                    } else if busy {
-                        ButtonKind::Standard
-                    } else {
-                        ButtonKind::Danger
-                    },
-                    !compact,
+                .into_any_element(),
+                group_segment_end(
+                    adaptive_button(
+                        "lo-delete",
+                        if busy {
+                            AssetIconName::ListPlus
+                        } else {
+                            AssetIconName::Trash
+                        },
+                        if busy {
+                            "Queue delete"
+                        } else {
+                            "Delete selected"
+                        },
+                        if selected == 0 {
+                            ButtonKind::JoinedDisabled
+                        } else if busy {
+                            ButtonKind::JoinedStandard
+                        } else {
+                            ButtonKind::JoinedDanger
+                        },
+                        !compact,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !this.leftovers.scanning {
+                            this.start_leftover_delete(cx);
+                        }
+                    })),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if !this.leftovers.scanning {
-                        this.start_leftover_delete(cx);
-                    }
-                })),
-            )
+                .into_any_element(),
+            ]))
             .child(toolbar_group(vec![self.render_table_columns_button(
                 &COLUMNS,
                 &[],
@@ -349,15 +354,15 @@ impl PergoApp {
                 widths,
                 |col, _| match col {
                     Column::Path => truncated_text(("lo-path", i), item.path.clone())
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(theme::text())
                         .into_any_element(),
                     Column::Type => truncated_text(("lo-type", i), item.kind.label().to_string())
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(theme::text_muted())
                         .into_any_element(),
                     Column::Details => truncated_text(("lo-detail", i), item.detail.clone())
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(theme::text_subtle())
                         .into_any_element(),
                     _ => Empty.into_any_element(),
@@ -375,9 +380,9 @@ impl PergoApp {
             .enumerate()
             .filter(|(_, it)| {
                 f.is_empty()
-                    || it.path.to_lowercase().contains(&f)
-                    || it.detail.to_lowercase().contains(&f)
-                    || it.kind.label().to_lowercase().contains(&f)
+                    || super::table::contains_ci(&it.path, &f)
+                    || super::table::contains_ci(&it.detail, &f)
+                    || super::table::contains_ci(it.kind.label(), &f)
             })
             .map(|(i, _)| i)
             .collect();

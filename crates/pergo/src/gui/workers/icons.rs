@@ -107,48 +107,40 @@ pub(in crate::gui) fn spawn_icons(
 
 /// Compute folder sizes for Installed rows whose size is still unknown, in
 /// parallel, and report them in batches. Runs off the scan's critical path:
-/// rows render with an unknown size until their batch arrives.
+/// rows render with an unknown size until their batch arrives. All folders
+/// share one parallel walk (`util::dir_stats_many`), so a huge folder cannot
+/// strand idle workers while small ones wait; results still stream back per
+/// folder as each tree completes.
 pub(in crate::gui) fn spawn_size_fill(
     tx: Sender<AppMsg>,
     jobs: Vec<((String, String), std::path::PathBuf)>,
 ) {
     std::thread::spawn(move || {
-        let workers = jobs
-            .len()
-            .min(8)
-            .min(std::thread::available_parallelism().map_or(1, std::num::NonZero::get));
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let (done_tx, done_rx) = std::sync::mpsc::channel::<((String, String), u64)>();
+        // Resolve recorded paths across drives first (cheap probes done
+        // here, off the UI thread); files report through the same channel
+        // as folder results.
         let drives = util::drive_letters();
-        let jobs_ref = &jobs;
-        std::thread::scope(|scope| {
-            for _ in 0..workers {
-                let done_tx = done_tx.clone();
-                let next = &next;
-                let jobs = jobs_ref;
-                let drives = &drives;
-                scope.spawn(move || {
-                    loop {
-                        let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some((key, path)) = jobs.get(idx) else {
-                            break;
-                        };
-                        let resolved =
-                            util::find_across_drives(path, drives, |p| p.is_dir() || p.is_file());
-                        let path = resolved.as_ref().unwrap_or(path);
-                        let size_kb = if path.is_dir() {
-                            util::dir_stats_serial(path).0 / 1024
-                        } else {
-                            std::fs::metadata(path).map_or(0, |meta| meta.len() / 1024)
-                        };
-                        let _ = done_tx.send((key.clone(), size_kb));
-                    }
-                });
+        let mut folder_slots: Vec<usize> = Vec::new();
+        let mut folder_roots: Vec<std::path::PathBuf> = Vec::new();
+        let mut file_sizes: Vec<(usize, u64)> = Vec::new();
+        for (slot, (_, path)) in jobs.iter().enumerate() {
+            let resolved = util::find_across_drives(path, &drives, |p| p.is_dir() || p.is_file());
+            let path = resolved.as_ref().unwrap_or(path);
+            if path.is_dir() {
+                folder_slots.push(slot);
+                folder_roots.push(path.clone());
+            } else {
+                let size = std::fs::metadata(path).map_or(0, |meta| meta.len());
+                file_sizes.push((slot, size));
             }
-            drop(done_tx);
+        }
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<(usize, u64)>();
+        let collector = std::thread::spawn(move || {
             let mut batch: Vec<((String, String), u64)> = Vec::new();
-            for pair in done_rx {
-                batch.push(pair);
+            for (slot, size) in done_rx {
+                if let Some((key, _)) = jobs.get(slot) {
+                    batch.push((key.clone(), size / 1024));
+                }
                 if batch.len() >= 32 {
                     let _ = tx.send(AppMsg::InstalledSizes(std::mem::take(&mut batch)));
                 }
@@ -157,5 +149,15 @@ pub(in crate::gui) fn spawn_size_fill(
                 let _ = tx.send(AppMsg::InstalledSizes(batch));
             }
         });
+        for (slot, size) in file_sizes {
+            let _ = done_tx.send((slot, size));
+        }
+        util::dir_stats_many(&folder_roots, |index, (bytes, _files)| {
+            if let Some(&slot) = folder_slots.get(index) {
+                let _ = done_tx.send((slot, bytes));
+            }
+        });
+        drop(done_tx);
+        let _ = collector.join();
     });
 }

@@ -20,9 +20,9 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
 
 <table align="center">
   <tr>
-    <td align="center" width="25%"><h3>7</h3>package managers<br><sub>winget, scoop, choco, npm, pnpm, pip, uv</sub></td>
-    <td align="center" width="25%"><h3>9</h3>installed sources<br><sub>the 7 managers plus Registry programs and Store apps</sub></td>
-    <td align="center" width="25%"><h3>6</h3>tabs in one window<br><sub>Updates, Installed, Install, Caches, Autorun, Tools</sub></td>
+    <td align="center" width="25%"><h3>13</h3>package managers<br><sub>winget, scoop, choco, npm, pnpm, yarn, bun, pip, uv, pipx, uv tool, .NET tools, Cargo</sub></td>
+    <td align="center" width="25%"><h3>15</h3>installed sources<br><sub>the 13 managers plus Registry programs and Store apps</sub></td>
+    <td align="center" width="25%"><h3>7</h3>tabs in one window<br><sub>Updates, Installed, Install, Caches, Autorun, Tools, Runtimes</sub></td>
     <td align="center" width="25%"><h3>1</h3>portable exe<br><sub>no installer, no console windows</sub></td>
   </tr>
 </table>
@@ -31,11 +31,33 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
 
 ## Why Pergo
 
-- **Everything in one window.** Winget, Scoop, Chocolatey, npm, pnpm, pip, and uv updates sit beside installed programs, new installs, caches, startup items, and cleanup tools.
+- **Everything in one window.** Winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, and Cargo updates sit beside installed programs, new installs, caches, startup items, and cleanup tools.
 - **Uninstall without leftovers.** Every uninstall runs through the right manager, built-in uninstaller, MSI, or `Remove-AppxPackage`. Pergo then finds the folders, shortcuts, and registry keys that were left behind.
 - **Clean up what builds up.** Package caches, junk files, browser caches, startup entries, and broken uninstall registry keys are in the same window, with a confirmation before anything is removed.
 - **Safe by default.** Nothing in Windows changes without your action. Leftover files go to the Recycle Bin, registry keys are saved to `backups` before delete, and the scanner skips system folders and data that belongs to other apps.
 - **Fast and portable.** One `pergo.exe` with no installer and no console windows. Settings, themes, backups, and cache live in `%APPDATA%\pergo` by default, and the Installed list loads from a cache while a fresh scan runs.
+
+## Supported package managers
+
+Pergo drives each manager through its own CLI and installs exact versions only. The checks mark what Pergo can do with that manager today:
+
+| Manager | Updates | Installed | Search & install | Cache | Notes |
+|---|---|---|---|---|---|
+| Winget | ✓ | ✓ | ✓ | — | System and user apps |
+| Scoop | ✓ | ✓ | ✓ | ✓ | User-scope apps and tools from Scoop buckets. Scoop publishes no download counts, so that column stays empty |
+| Chocolatey | ✓ | ✓ | ✓ | ✓ | Community feed packages. When Pergo runs unelevated, one hidden elevated helper runs each job |
+| npm | ✓ | ✓ | ✓ | ✓ | Packages installed globally |
+| pnpm | ✓ | ✓ | ✓ | ✓ | Packages installed globally |
+| Yarn | ✓ | ✓ | ✓ | ✓ | Classic (1.x) global packages. Yarn Berry has no global installs |
+| Bun | ✓ | ✓ | ✓ | ✓ | Packages installed globally |
+| pip | ✓ | ✓ | ✓ | ✓ | Packages in the active Python environment |
+| uv | ✓ | ✓ | ✓ | ✓ | `uv pip` packages, plus uv itself via `uv self update` |
+| pipx | ✓ | ✓ | ✓ | — | Isolated CLI applications, each in its own environment. Shares pip's cache |
+| uv tool | ✓ | ✓ | ✓ | — | Isolated CLI applications installed with `uv tool`. Shares uv's cache |
+| .NET tools | ✓ | ✓ | ✓ | ✓ | Global tools installed with `dotnet tool install -g` |
+| Cargo | ✓ | ✓ | ✓ | ✓ | Binaries installed with `cargo install`. Cargo has no cache-clean command, so Pergo deletes the crate cache folders directly |
+
+Registry programs and MS Store apps are also Installed sources, for uninstall and leftover cleanup; they have no manager updates or installs. Enable or disable any source in Settings > Sources.
 
 ## Features
 
@@ -44,7 +66,7 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
 <table>
   <tr>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/updates-dark.webp"><img src=".github/assets/updates.webp" alt="Updates tab with Oh My Posh selected and its details pane open"></picture><br><b>Updates</b><br>Scans the enabled managers for newer versions. Each row shows the installed version, available version, release age, and source, with a details pane and one-click update. Hide upgrades you do not want to see.</td>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/install-dark.webp"><img src=".github/assets/install.webp" alt="Install tab with search results for node and the Node.js details pane open"></picture><br><b>Install</b><br>Search the enabled managers at once. Results stream in as each source answers, with a details card, release dates, downloads, and install after confirmation.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/install-dark.webp"><img src=".github/assets/install.webp" alt="Install tab with search results for node and the Node.js details pane open"></picture><br><b>Install</b><br>Search the enabled managers at once. Results stream in as each source answers, then fill in downloads, release dates, and creation dates in the background, with a details card and install after confirmation. Installs always pin the exact version shown — no `^` ranges.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/caches-dark.webp"><img src=".github/assets/caches.webp" alt="Caches tab with package manager caches and junk files"></picture><br><b>Caches</b><br>Package caches and junk files in one table with one selection and one <b>Clear selected</b> job. Junk covers temp files, browser caches, crash dumps, Windows Update cache, thumbnails, prefetch, the Recycle Bin, and loose junk files.</td>
@@ -52,7 +74,7 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
   </tr>
   <tr>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/tools-dark.webp"><img src=".github/assets/tools.webp" alt="Tools tab showing the Browsers cleaner list"></picture><br><b>Tools</b><br>Windows tools, browser, Office, and Windows cleaners, Zero Write and Trim, Unrecoverable delete, and Broken entries. Hunter mode and Backups open from the Installed sidebar.</td>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/appearance-dark.webp"><img src=".github/assets/appearance.webp" alt="Settings Appearance page with light and dark scheme cards and theme tiles"></picture><br><b>Appearance</b><br>Follow Windows or pick Light or Dark. Use a built-in theme (Nord, Catppuccin, Dracula, Gruvbox, Solarized, Tokyo Night, Rosé Pine, One Dark), add a theme file, or pick a VS Code theme already on the PC.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/appearance-dark.webp"><img src=".github/assets/appearance.webp" alt="Settings Appearance page with light and dark scheme cards and theme tiles"></picture><br><b>Appearance</b><br>Follow Windows or pick Light or Dark. Use a built-in theme (Nord, Catppuccin, Dracula, Gruvbox, Solarized, Tokyo Night, Rosé Pine, One Dark), add a theme file, or pick a VS Code theme already on the PC, set the glass backdrop material and opacity, pick any installed font, and scale interface text from 80% to 130%.</td>
   </tr>
 </table>
 
@@ -60,14 +82,16 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
 
 ### Across the app
 
-- **Installed.** One merged list from nine sources with app icons, duplicate removal, filters, sorting, and resizable columns. Uninstall, scan leftovers, open the install location, or remove a registry entry from the row menu.
+- **Installed.** One merged list from fifteen sources with app icons, duplicate removal, filters, sorting, and resizable columns. Uninstall, scan leftovers, open the install location, or remove a registry entry from the row menu. Programs you uninstall stay listed in Settings > Uninstalled, so leftovers can be scanned later.
+- **Runtimes.** Installed versions under rustup, the Python Install Manager, uv, pyenv-win, fnm, and nvm-windows in one list, detected on your machine. Install another version (picker grouped by series or channel), uninstall one, or set the default (every manager except the Python Install Manager, which picks its own). Missing managers install through winget from the sidebar. Runs through each tool's own CLI, so PATH and shell setup stay exactly as that tool expects.
 - **Tables and details.** Every table has sortable headers, resizable columns, a Columns menu, a filter box, and a group toggle. Updates, Installed, Caches, and Install add a details pane beside the list. Column layout is saved per view.
-- **Queue and stop.** Start another action while a job runs and it waits in a queue. Pause, reorder, or cancel the queue from the app logo. Stop ends a running command and its child processes.
+- **Queue and stop.** Start another action while a job runs and it waits in a queue. Pause, reorder, or cancel the queue from the app logo. Stop ends a running command and its child processes. The session log header can copy, save, expand, or clear the log, and auto-scroll pauses while you scroll up through history (a floating Latest button resumes it).
 - **One administrator prompt.** The desktop app asks for administrator rights once at startup, so updates run without more UAC prompts. Turn it off in Settings; Chocolatey updates then start one hidden elevated helper per job.
-- **Release age policy.** Set a minimum release age in Settings to hide and block upgrades that are too new.
+- **Release age policy.** Set a minimum release age in Settings to hide and block upgrades that are too new. Settings > Sources > Supply chain can apply a per-manager cooldown as each manager's own global setting (npm, pnpm, Yarn, Bun, Deno, uv, pip): set the days per manager, Apply, and it shows whether the setting is active.
+- **Self-update check.** Pergo can check GitHub Releases at startup for a newer version and offer it in a toast and in Settings > Updates, where Update now downloads and installs it. Turn the startup check off in Settings > Updates.
 - **Fast start.** The Installed list is cached in the data folder (`%APPDATA%\pergo\cache.json` by default), while Updates always scan fresh in the background.
 - **One data folder.** `pergo.config.json`, imported themes in `themes`, registry backups in `backups`, and the cache live in `%APPDATA%\pergo`. Change the folder in Settings > General.
-- **Fonts.** Settings > Font picks any installed font.
+- **Fonts.** Settings > Appearance > Font picks any installed font, and the font size slider scales interface text from 80% to 130% (default 100%).
 - **Terminal and script modes.** `--tui` starts a terminal updater. `--list` and `--list-programs` print tab-separated text and exit.
 
 ## Command line
@@ -133,9 +157,11 @@ Pergo installs no services. It keeps its files in one data folder, `%APPDATA%\pe
 - `pergo.config.json`: your settings.
 - `themes/`: imported theme files.
 - `backups/`: registry keys saved before delete. Backups older than 5 days are removed by default; set 0 to keep them.
+- `logs/`: saved session logs, when auto-save logs is on. Logs older than 5 days are removed by default; set 0 to keep them.
 - `cache.json`, `release-cache.json`, `uninstalled.json`, and `icons/`: cache and uninstall history.
 - `HKCU\Software\Pergo\DataDir`: the custom data folder path, when you set one in Settings > General.
 - `%TEMP%\pergo-job-*`: short-lived folders for elevated Chocolatey jobs, removed when the job ends.
+- Your managers' global config files (`~/.npmrc`, pnpm's global `config.yaml`, `~/.yarnrc.yml`, `~/.bunfig.toml`, `~/deno.json`, `%APPDATA%\uv\uv.toml`, `%APPDATA%\pip\pip.ini`): only when you press Apply or Remove in Settings > Sources > Supply chain, which writes or removes that manager's global minimum-release-age setting.
 
 Leftover cleanup sends files and folders to the Recycle Bin and backs up registry keys before delete. Junk and cache cleaning removes the selected items after you confirm.
 
@@ -144,7 +170,7 @@ Leftover cleanup sends files and folders to the Recycle Bin and backs up registr
 <details>
 <summary><b>Why are some installed apps missing from the Installed list?</b></summary>
 
-Installed scans each checked source and merges duplicates. Winget rows that only mirror EXE or MSI registry entries are dropped because the Registry programs source owns them. Non-Store MSIX helper packages are hidden. System components stay hidden until you turn on **Show system components** in Settings. Check the source boxes in the Installed sidebar to include a source.
+Installed scans each checked source and merges duplicates. Winget rows that only mirror EXE or MSI registry entries are dropped because the Registry programs source owns them. Non-Store MSIX helper packages are hidden. Windows system components stay hidden until you turn on **Show Windows system components** in Settings. Check the source boxes in the Installed sidebar to include a source.
 
 </details>
 
@@ -165,7 +191,7 @@ Settings, imported themes, registry backups, and cache live in `%APPDATA%\pergo`
 <details>
 <summary><b>Does Pergo send any data?</b></summary>
 
-Pergo has no accounts, ads, or telemetry. It goes online only through the package managers you enable and to look up package details from the npm registry, PyPI, pypistats.org, and the Chocolatey community feed.
+Pergo has no accounts, ads, or telemetry. It goes online only through the package managers you enable, to look up package details from the npm registry, PyPI, pypistats.org, crates.io, NuGet, and the Chocolatey community feed, for runtime release dates from python.org, nodejs.org, and dist.rust-lang.org, and to check GitHub Releases for a newer Pergo.
 
 </details>
 

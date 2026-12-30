@@ -2,6 +2,7 @@
 
 use crate::base::model::{AutorunEntry, AutorunKind, JunkGroup, Package};
 use crate::base::util;
+use crate::managers::curl_bytes;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -1358,30 +1359,6 @@ pub fn store_icon(key: &str, bytes: &[u8]) {
     if file.write_all(bytes).is_ok() {
         let _ = util::commit_atomic_file(&temp, &path);
     }
-}
-
-/// Run curl hidden and return the response body on success. Used only for the
-/// package website icon fallback, on the icon worker threads.
-fn curl_bytes(url: &str) -> Option<Vec<u8>> {
-    let out = util::hidden_command("curl.exe")
-        .args([
-            "-fsSL",
-            "--connect-timeout",
-            "4",
-            "--max-time",
-            "8",
-            "--max-filesize",
-            "4194304",
-            "-A",
-            "pergo",
-            url,
-        ])
-        .output()
-        .ok()?;
-    if !out.status.success() || out.stdout.is_empty() {
-        return None;
-    }
-    Some(out.stdout)
 }
 
 fn is_http_url(text: &str) -> bool {

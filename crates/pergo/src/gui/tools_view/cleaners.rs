@@ -5,7 +5,9 @@ use super::{card, kind_key, toolbar};
 use crate::base::util;
 use crate::cleanup::cleaner::CleanKind;
 use crate::ui::theme::{self, ButtonKind};
-use crate::ui::widgets::{selected_pill, toolbar_group, truncated_text};
+use crate::ui::widgets::{
+    group_segment_end, group_segment_start, selected_pill, toolbar_group, truncated_text,
+};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -41,51 +43,55 @@ impl PergoApp {
         let toolbar = toolbar(title)
             .child(div().flex_1().min_w_0())
             .child(selected_pill(selected_label, selected > 0))
-            .child(
-                theme::button_with_icon(
-                    SharedString::from(format!("cleaner-scan-{key}")),
-                    AssetIconName::ScanSearch,
-                    "Scan",
-                    // Read-only scan: a running job does not disable it;
-                    // another lightweight scan does.
-                    if self.busy.is_some() {
-                        ButtonKind::Disabled
-                    } else {
-                        ButtonKind::Standard
-                    },
+            .child(toolbar_group(vec![
+                group_segment_start(
+                    theme::button_with_icon(
+                        SharedString::from(format!("cleaner-scan-{key}")),
+                        AssetIconName::ScanSearch,
+                        "Scan",
+                        // Read-only scan: a running job does not disable it;
+                        // another lightweight scan does.
+                        if self.busy.is_some() {
+                            ButtonKind::JoinedDisabled
+                        } else {
+                            ButtonKind::JoinedStandard
+                        },
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.busy.is_none() {
+                            this.start_cleaner_scan(kind);
+                            cx.notify();
+                        }
+                    })),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.busy.is_none() {
-                        this.start_cleaner_scan(kind);
-                        cx.notify();
-                    }
-                })),
-            )
-            .child(
-                theme::button_with_icon(
-                    SharedString::from(format!("cleaner-clear-{key}")),
-                    if busy {
-                        AssetIconName::ListPlus
-                    } else {
-                        AssetIconName::Trash
-                    },
-                    if busy {
-                        "Queue clear"
-                    } else {
-                        "Clear selected"
-                    },
-                    if selected == 0 {
-                        ButtonKind::Disabled
-                    } else if busy {
-                        ButtonKind::Standard
-                    } else {
-                        ButtonKind::Danger
-                    },
+                .into_any_element(),
+                group_segment_end(
+                    theme::button_with_icon(
+                        SharedString::from(format!("cleaner-clear-{key}")),
+                        if busy {
+                            AssetIconName::ListPlus
+                        } else {
+                            AssetIconName::Trash
+                        },
+                        if busy {
+                            "Queue clear"
+                        } else {
+                            "Clear selected"
+                        },
+                        if selected == 0 {
+                            ButtonKind::JoinedDisabled
+                        } else if busy {
+                            ButtonKind::JoinedStandard
+                        } else {
+                            ButtonKind::JoinedDanger
+                        },
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.start_cleaner_clean(kind, cx);
+                    })),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.start_cleaner_clean(kind, cx);
-                })),
-            );
+                .into_any_element(),
+            ]));
         let mut list = div()
             .id(SharedString::from(format!("cleaner-list-{key}")))
             .flex_1()
@@ -151,19 +157,19 @@ impl PergoApp {
                                 .gap(theme::GAP_XS)
                                 .child(
                                     truncated_text(("cleaner-name", i), item.name.clone())
-                                        .text_size(px(13.))
+                                        .text_size(rems(0.8125))
                                         .text_color(theme::text()),
                                 )
                                 .child(
                                     truncated_text(("cleaner-detail", i), item.detail.clone())
-                                        .text_size(px(12.))
+                                        .text_size(rems(0.75))
                                         .text_color(theme::text_subtle()),
                                 ),
                         )
                         .child(
                             div()
                                 .flex_none()
-                                .text_size(px(12.))
+                                .text_size(rems(0.75))
                                 .text_color(theme::text_muted())
                                 .child(format!("{} files", util::format_count(item.files))),
                         )
@@ -171,7 +177,7 @@ impl PergoApp {
                             div()
                                 .flex_none()
                                 .w(px(80.))
-                                .text_size(px(12.))
+                                .text_size(rems(0.75))
                                 .text_color(theme::text_subtle())
                                 .child(if item.size > 0 {
                                     util::format_bytes(item.size)
@@ -191,15 +197,17 @@ impl PergoApp {
         let toolbar = toolbar("Unrecoverable delete")
             .child(div().flex_1().min_w_0())
             .child(toolbar_group(vec![
-                theme::button_with_icon(
-                    "unrec-add-files",
-                    AssetIconName::FilePlus,
-                    "Add files...",
-                    ButtonKind::Quiet,
+                group_segment_start(
+                    theme::button_with_icon(
+                        "unrec-add-files",
+                        AssetIconName::FilePlus,
+                        "Add files...",
+                        ButtonKind::Quiet,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.add_unrecoverable_files(window, cx);
+                    })),
                 )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.add_unrecoverable_files(window, cx);
-                }))
                 .into_any_element(),
                 theme::button_with_icon(
                     "unrec-add-folder",
@@ -211,32 +219,33 @@ impl PergoApp {
                     this.add_unrecoverable_folder(window, cx);
                 }))
                 .into_any_element(),
-            ]))
-            .child(
-                theme::button_with_icon(
-                    "unrec-delete",
-                    if busy {
-                        AssetIconName::ListPlus
-                    } else {
-                        AssetIconName::Trash
-                    },
-                    if busy {
-                        "Queue delete"
-                    } else {
-                        "Delete forever"
-                    },
-                    if count == 0 {
-                        ButtonKind::Disabled
-                    } else if busy {
-                        ButtonKind::Standard
-                    } else {
-                        ButtonKind::Danger
-                    },
+                group_segment_end(
+                    theme::button_with_icon(
+                        "unrec-delete",
+                        if busy {
+                            AssetIconName::ListPlus
+                        } else {
+                            AssetIconName::Trash
+                        },
+                        if busy {
+                            "Queue delete"
+                        } else {
+                            "Delete forever"
+                        },
+                        if count == 0 {
+                            ButtonKind::JoinedDisabled
+                        } else if busy {
+                            ButtonKind::JoinedStandard
+                        } else {
+                            ButtonKind::JoinedDanger
+                        },
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.start_unrecoverable_delete(cx);
+                    })),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.start_unrecoverable_delete(cx);
-                })),
-            );
+                .into_any_element(),
+            ]));
         let mut list = div()
             .id("unrecoverable-list")
             .flex_1()
@@ -267,13 +276,13 @@ impl PergoApp {
                     .child(
                         truncated_text(("unrec-path", i), item.path.clone())
                             .flex_1()
-                            .text_size(px(13.))
+                            .text_size(rems(0.8125))
                             .text_color(theme::text()),
                     )
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(12.))
+                            .text_size(rems(0.75))
                             .text_color(theme::text_subtle())
                             .child(if item.is_dir {
                                 format!("Folder · {}", util::format_bytes(item.size))

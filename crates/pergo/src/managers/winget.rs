@@ -411,7 +411,8 @@ fn list_tracked() -> Result<Vec<WingetInstalled>, String> {
         ])
         .output()
         .map_err(|e| e.to_string())?;
-    let text = strip_ansi(&String::from_utf8_lossy(&out.stdout));
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let text = strip_ansi(&raw);
     let rows = parse_details(&text);
     if !rows.is_empty() {
         return Ok(rows.into_iter().filter(is_winget_owned).collect());
@@ -425,7 +426,8 @@ fn list_tracked() -> Result<Vec<WingetInstalled>, String> {
         ])
         .output()
         .map_err(|e| e.to_string())?;
-    let text = strip_ansi(&String::from_utf8_lossy(&out.stdout));
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let text = strip_ansi(&raw);
     Ok(parse_rows(&text, None, true)
         .into_iter()
         .filter(|pkg| pkg.source == "winget")

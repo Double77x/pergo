@@ -100,6 +100,7 @@ impl PergoApp {
                 }
             }
             Tab::Tools => self.ensure_tool_page(self.tool_page),
+            Tab::Runtimes => self.ensure_runtimes_scan(),
             Tab::Updates | Tab::Install => {}
         }
         cx.notify();
@@ -135,6 +136,7 @@ impl PergoApp {
             Tab::Install => {}
             Tab::Autorun => self.refresh_autorun(),
             Tab::Tools => self.refresh_tool_page(),
+            Tab::Runtimes => self.refresh_runtimes(),
         }
     }
 
@@ -237,6 +239,7 @@ impl PergoApp {
         }
         theme::set_palette(palette);
         theme::refresh(cx);
+        theme::set_font_scale(window, cx, self.config.font_scale_percent);
         self.theme_name = name;
     }
 

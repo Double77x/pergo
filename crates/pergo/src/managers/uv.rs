@@ -1,5 +1,5 @@
 use crate::base::model::{InstalledItem, Package};
-use crate::managers::{PackageManager, command, json_slice, metadata, run_checked};
+use crate::managers::{PackageManager, command, json_slice, metadata, pin_eq, run_checked};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -13,6 +13,18 @@ pub struct Uv;
 
 /// Id used for uv itself in the updates list.
 const SELF_ID: &str = "uv-self";
+
+/// `uv pip install` the pinned spec; `--upgrade` only on the upgrade path.
+fn uv_pip_install(pkg: &Package, upgrade: bool, out: &mut dyn FnMut(String)) -> Result<(), String> {
+    let spec = pin_eq(&pkg.id, &pkg.available);
+    let mut cmd = command("uv");
+    cmd.args(["pip", "install"]);
+    if upgrade {
+        cmd.arg("--upgrade");
+    }
+    cmd.arg(&spec);
+    run_checked(&mut cmd, out)
+}
 
 /// Read the versions from `uv self update --dry-run` output, for example
 /// `Would update uv from v0.14.0 to v0.15.0`.
@@ -131,24 +143,16 @@ impl PackageManager for Uv {
         run_checked(&mut cmd, out).map(|()| true)
     }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        let mut cmd = command("uv");
         if pkg.id == SELF_ID {
+            let mut cmd = command("uv");
             cmd.args(["self", "update"]);
+            run_checked(&mut cmd, out)
         } else {
-            let spec = format!("{}=={}", pkg.id, pkg.available);
-            cmd.args(["pip", "install", "--upgrade", &spec]);
+            uv_pip_install(pkg, true, out)
         }
-        run_checked(&mut cmd, out)
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        let spec = if pkg.available.trim().is_empty() {
-            pkg.id.clone()
-        } else {
-            format!("{}=={}", pkg.id, pkg.available.trim())
-        };
-        let mut cmd = command("uv");
-        cmd.args(["pip", "install", &spec]);
-        run_checked(&mut cmd, out)
+        uv_pip_install(pkg, false, out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         if pkg.id == SELF_ID {

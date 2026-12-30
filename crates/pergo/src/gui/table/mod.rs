@@ -331,14 +331,15 @@ pub(super) fn virtual_grouped_body(
 }
 
 /// Widest laid-out width of `texts` at cell font size, plus cell padding
-/// slack. Used by double-click column autofit.
+/// slack. Used by double-click column autofit. The size follows the
+/// interface font scale, so autofit stays right at 80% and 130% too.
 pub(super) fn measure_text_width(window: &mut Window, texts: &[String]) -> f32 {
     let font = gpui::Font::default();
     let mut max = 0.0f32;
     for text in texts {
         let layout = window.text_system().layout_line(
             text.as_str(),
-            px(13.),
+            px(13.) * theme::font_scale(),
             &[gpui::TextRun {
                 len: text.len(),
                 font: font.clone(),
@@ -400,7 +401,7 @@ pub(super) fn source_group_header(
     row.child(icon)
         .child(
             div()
-                .text_size(px(13.))
+                .text_size(rems(0.8125))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text())
                 .child(label.to_string()),
@@ -415,7 +416,7 @@ pub(super) fn source_group_header(
                 .justify_center()
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(rems(0.75))
                         .text_color(theme::text_muted())
                         .child(count_label),
                 ),

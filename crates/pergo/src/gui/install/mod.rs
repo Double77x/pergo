@@ -10,7 +10,7 @@ mod render;
 use super::workers::spawn_job_gui;
 use super::{JobKind, Modal, PergoApp, QueuedAction, QueuedKind};
 use crate::sources::catalog::{self, InstallCandidate};
-use crate::sources::release::{ReleaseInfo, info_key};
+use crate::sources::release::{self, ReleaseInfo, info_key};
 use crate::tui::app::Mode;
 use crate::ui::theme::{self, ButtonKind};
 use columns::{InstallColumn, InstallResizeOrigin};
@@ -103,6 +103,47 @@ impl PergoApp {
         self.mode == Mode::Ready && !self.install.searching
     }
 
+    /// Mark search results that are already present in the installed or
+    /// update-scan lists, so their Install button can be greyed out.
+    /// Called when candidates arrive and when those lists change; a
+    /// result installed during this session is marked by the `Updated`
+    /// drain arm instead (the lists drop the row on update/install).
+    pub(super) fn mark_installed_candidates(&mut self) {
+        if self.install.results.is_empty() {
+            return;
+        }
+        let mut present: HashSet<String> = HashSet::new();
+        for item in &self.installed {
+            present.insert(info_key(&item.source, &item.id.to_lowercase()));
+        }
+        for item in &self.installed_raw {
+            present.insert(info_key(&item.source, &item.id.to_lowercase()));
+        }
+        for pkg in &self.packages {
+            present.insert(info_key(&pkg.source, &pkg.id.to_lowercase()));
+        }
+        for candidate in &mut self.install.results {
+            if !candidate.installed
+                && present.contains(&info_key(&candidate.source, &candidate.id.to_lowercase()))
+            {
+                candidate.installed = true;
+            }
+        }
+    }
+
+    /// Record one candidate's installed state directly, for outcomes the
+    /// list-based marking cannot see (the lists drop the row on update).
+    pub(super) fn mark_candidate_installed(&mut self, source: &str, id: &str, installed: bool) {
+        if let Some(candidate) = self
+            .install
+            .results
+            .iter_mut()
+            .find(|c| c.source == source && c.id.eq_ignore_ascii_case(id))
+        {
+            candidate.installed = installed;
+        }
+    }
+
     /// True while a package install from this tab is running. Only then
     /// does search pause: a new search would clear the results list that
     /// shows the running install. Searches during any other job (updates,
@@ -131,9 +172,23 @@ impl PergoApp {
                     return;
                 }
                 let query = this.install.text.trim();
-                if query.is_empty()
-                    || (query == this.install.query
-                        && (this.install.searching || this.install.searched))
+                if query.is_empty() {
+                    // Clearing the text (the box's clear button, or deleting
+                    // it all) empties the results and cancels any search
+                    // still in flight, like an empty manual search.
+                    this.install.search_id += 1;
+                    this.install.results.clear();
+                    this.install.selected = None;
+                    this.install.pending.clear();
+                    this.install.details_tried.clear();
+                    this.install.pending_sources.clear();
+                    this.install.searching = false;
+                    this.install.searched = false;
+                    this.install.query.clear();
+                    cx.notify();
+                    return;
+                }
+                if query == this.install.query && (this.install.searching || this.install.searched)
                 {
                     return;
                 }
@@ -168,6 +223,7 @@ impl PergoApp {
         self.install.searched = false;
         self.install.pending_sources = catalog::search_sources(&self.config.enabled_managers);
         self.source_filter = None;
+        self.push_log(format!("Searching for \"{query}\"..."));
         catalog::spawn_search(
             self.tx.clone(),
             self.install.search_id,
@@ -187,17 +243,40 @@ impl PergoApp {
         if search_id != self.install.search_id {
             return;
         }
+        let found = results.len();
+        self.push_log(format!(
+            "{source}: {} {} from search",
+            crate::base::util::format_count(found),
+            super::plural(found, "result", "results")
+        ));
         self.install.pending_sources.retain(|s| s != source);
+        let mut lookup = Vec::new();
         for candidate in results {
             let seen = self
                 .install
                 .results
                 .iter()
                 .any(|c| c.source == candidate.source && c.id == candidate.id);
-            if !seen {
-                self.install.results.push(candidate);
+            if seen {
+                continue;
             }
+            // Enrich results in the background, like the Updates scan, so
+            // downloads and dates fill in without clicking every row.
+            // Results arrive merged via `on_release_info`.
+            if candidate.needs_details()
+                && self
+                    .install
+                    .details_tried
+                    .insert(info_key(&candidate.source, &candidate.id))
+            {
+                lookup.push(candidate.to_package());
+            }
+            self.install.results.push(candidate);
         }
+        if !lookup.is_empty() {
+            release::spawn_lookup(self.tx.clone(), lookup);
+        }
+        self.mark_installed_candidates();
         if !errors.is_empty() {
             for error in errors {
                 self.push_log(format!("ERR: {error}"));
@@ -217,6 +296,13 @@ impl PergoApp {
                 self.push_log(format!("ERR: {source}: search timed out"));
             }
         }
+        let total = self.install.results.len();
+        self.push_log(format!(
+            "Search finished: {} {} for \"{}\".",
+            crate::base::util::format_count(total),
+            super::plural(total, "result", "results"),
+            self.install.query
+        ));
     }
 
     pub(super) fn on_install_details(&mut self, source: &str, id: &str, info: &ReleaseInfo) {
@@ -236,14 +322,8 @@ impl PergoApp {
             return;
         };
         self.install.selected = Some(idx);
-        let missing = candidate.description.trim().is_empty()
-            || candidate.publisher.trim().is_empty()
-            || candidate.homepage.trim().is_empty()
-            || candidate.release_date.trim().is_empty()
-            || candidate.created.trim().is_empty()
-            || candidate.downloads.trim().is_empty();
         let key = info_key(&candidate.source, &candidate.id);
-        if missing && self.install.details_tried.insert(key.clone()) {
+        if candidate.needs_details() && self.install.details_tried.insert(key.clone()) {
             self.install.pending.insert(key.clone());
             let accepted = catalog::spawn_details(
                 self.tx.clone(),
@@ -333,7 +413,7 @@ impl PergoApp {
             .child(theme::type_title(div()).child("Install package"))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(rems(0.8125))
                     .text_color(theme::text_muted())
                     .child(format!(
                         "Install {} ({}) version {version} via {}?{admin_note}",

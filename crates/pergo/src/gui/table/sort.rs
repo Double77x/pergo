@@ -87,6 +87,15 @@ impl PergoApp {
                 };
                 Self::compare_autorun(x, y, col)
             }
+            Tab::Runtimes => {
+                let Some(state) = self.runtime_tool_state() else {
+                    return Ordering::Equal;
+                };
+                let (Some(x), Some(y)) = (state.versions.get(a), state.versions.get(b)) else {
+                    return Ordering::Equal;
+                };
+                Self::compare_runtime_version(x, y, col)
+            }
             _ => Ordering::Equal,
         }
     }
@@ -110,6 +119,7 @@ impl PergoApp {
         match self.tab {
             Tab::Installed => self.toggle_all_installed(),
             Tab::Autorun => self.toggle_all_autorun(),
+            Tab::Runtimes => self.toggle_all_runtimes(),
             Tab::Caches => self.toggle_all_cache_rows(),
             _ => {}
         }

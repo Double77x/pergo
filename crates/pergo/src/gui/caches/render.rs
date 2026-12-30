@@ -13,8 +13,8 @@ use crate::tui::app::Mode;
 use crate::ui::icons;
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{
-    adaptive_button, menu_item, queue_badge_slot, rail_row, section_label, selected_pill,
-    source_icon, toolbar_group, truncated_text,
+    adaptive_button, group_segment_end, group_segment_start, menu_item, queue_badge_slot, rail_row,
+    section_label, selected_pill, source_icon, toolbar_group, truncated_text,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::Icon;
@@ -102,7 +102,7 @@ impl PergoApp {
             .child(
                 truncated_text(label_id, label)
                     .flex_1()
-                    .text_size(px(13.))
+                    .text_size(rems(0.8125))
                     .text_color(if active {
                         theme::text()
                     } else {
@@ -112,7 +112,7 @@ impl PergoApp {
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(12.))
+                    .text_size(rems(0.75))
                     .text_color(theme::text_subtle())
                     .child(count),
             )
@@ -262,7 +262,7 @@ impl PergoApp {
                 .child(
                     div()
                         .flex_none()
-                        .text_size(px(12.))
+                        .text_size(rems(0.75))
                         .text_color(theme::text_subtle())
                         .child(format!(
                             "{}/{}",
@@ -290,53 +290,57 @@ impl PergoApp {
             .child(theme::type_card_heading(div()).flex_none().child("Caches"))
             .child(self.filter_box_min(if compact { 64.0 } else { 120.0 }))
             .child(right)
-            .child(
-                adaptive_button(
-                    "cache-scan",
-                    AssetIconName::ScanSearch,
-                    "Scan",
-                    // The scan is read-only, so a running job does not
-                    // disable it; another lightweight scan does.
-                    if self.busy.is_some() {
-                        ButtonKind::Disabled
-                    } else {
-                        ButtonKind::Standard
-                    },
-                    !compact,
+            .child(toolbar_group(vec![
+                group_segment_start(
+                    adaptive_button(
+                        "cache-scan",
+                        AssetIconName::ScanSearch,
+                        "Scan",
+                        // The scan is read-only, so a running job does not
+                        // disable it; another lightweight scan does.
+                        if self.busy.is_some() {
+                            ButtonKind::JoinedDisabled
+                        } else {
+                            ButtonKind::JoinedStandard
+                        },
+                        !compact,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.busy.is_none() {
+                            this.start_junk_scan();
+                            cx.notify();
+                        }
+                    })),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if this.busy.is_none() {
-                        this.start_junk_scan();
-                        cx.notify();
-                    }
-                })),
-            )
-            .child(
-                adaptive_button(
-                    "cache-clear",
-                    if busy {
-                        AssetIconName::ListPlus
-                    } else {
-                        AssetIconName::Trash
-                    },
-                    if busy {
-                        "Queue clear"
-                    } else {
-                        "Clear selected"
-                    },
-                    if selected_count == 0 {
-                        ButtonKind::Disabled
-                    } else if busy {
-                        ButtonKind::Standard
-                    } else {
-                        ButtonKind::Danger
-                    },
-                    !compact,
+                .into_any_element(),
+                group_segment_end(
+                    adaptive_button(
+                        "cache-clear",
+                        if busy {
+                            AssetIconName::ListPlus
+                        } else {
+                            AssetIconName::Trash
+                        },
+                        if busy {
+                            "Queue clear"
+                        } else {
+                            "Clear selected"
+                        },
+                        if selected_count == 0 {
+                            ButtonKind::JoinedDisabled
+                        } else if busy {
+                            ButtonKind::JoinedStandard
+                        } else {
+                            ButtonKind::JoinedDanger
+                        },
+                        !compact,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.request_clear_caches(cx);
+                    })),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.request_clear_caches(cx);
-                })),
-            )
+                .into_any_element(),
+            ]))
             .child(toolbar_group(vec![
                 adaptive_button(
                     "cache-group-toggle",
@@ -691,24 +695,24 @@ impl PergoApp {
                         .child(
                             truncated_text(("cache-name", pos), name.clone())
                                 .flex_1()
-                                .text_size(px(13.))
+                                .text_size(rems(0.8125))
                                 .text_color(theme::text()),
                         )
                         .into_any_element(),
                     Column::Details => truncated_text(("cache-detail", pos), detail.clone())
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(theme::text_muted())
                         .into_any_element(),
                     Column::Size => truncated_text(("cache-size", pos), size.clone())
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(theme::text_muted())
                         .into_any_element(),
                     Column::Files => truncated_text(("cache-files", pos), files.clone())
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(theme::text_muted())
                         .into_any_element(),
                     Column::Command => truncated_text(("cache-cmd", pos), command.clone())
-                        .text_size(px(12.))
+                        .text_size(rems(0.75))
                         .text_color(theme::text_subtle())
                         .into_any_element(),
                     _ => Empty.into_any_element(),

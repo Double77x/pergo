@@ -77,7 +77,7 @@ impl IntoElement for QueueTrigger {
                     .top(px(-4.))
                     .right(px(-6.))
                     .min_w(px(18.))
-                    .h(px(18.))
+                    .h(px(18.) * theme::font_scale())
                     .px(px(4.))
                     .rounded(px(999.))
                     .bg(if self.paused {
@@ -90,7 +90,7 @@ impl IntoElement for QueueTrigger {
                     .justify_center()
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(rems(0.75))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if self.paused {
                                 theme::text_muted()
@@ -175,7 +175,7 @@ impl PergoApp {
                 if paused {
                     content = content.child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(rems(0.75))
                             .text_color(theme::text_subtle())
                             .child("Paused. The next item starts when you resume."),
                     );
@@ -183,7 +183,7 @@ impl PergoApp {
                 if labels.is_empty() {
                     content = content.child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(rems(0.75))
                             .text_color(theme::text_muted())
                             .child(
                                 "Queue is empty. While a job runs, action buttons can add work here.",
@@ -237,7 +237,7 @@ impl PergoApp {
                                 div()
                                     .w(px(20.))
                                     .flex_none()
-                                    .text_size(px(12.))
+                                    .text_size(rems(0.75))
                                     .text_color(theme::text_subtle())
                                     .child(format!("{}", idx + 1)),
                             )
@@ -245,7 +245,7 @@ impl PergoApp {
                                 truncated_text(("queue-label", idx), label.clone())
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(13.))
+                                    .text_size(rems(0.8125))
                                     .text_color(theme::text()),
                             )
                             .child(up)
@@ -306,7 +306,7 @@ impl PergoApp {
                         )
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(rems(0.75))
                                 .text_color(theme::text_subtle())
                                 .child(format!(
                                     "{} waiting",

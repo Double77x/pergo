@@ -2,9 +2,6 @@
 
 use super::super::PergoApp;
 use crate::ui::theme;
-use gpui_kit::component::input::InputState;
-#[allow(clippy::wildcard_imports)]
-use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::*;
 
@@ -107,9 +104,10 @@ impl PergoApp {
     /// `threshold` is compared against the list card's inner width and must
     /// exceed the view's fully labeled toolbar width (including the busy
     /// progress cluster and every utility-group button), or the rightmost
-    /// buttons clip instead of collapsing together.
+    /// buttons clip instead of collapsing together. The threshold scales
+    /// with the interface font size, since wider labels need the extra room.
     pub(in crate::gui) fn toolbar_compact(&self, threshold: f32) -> bool {
-        self.list_card_width() < threshold
+        self.list_card_width() < threshold * theme::font_scale()
     }
 
     /// Toolbar search box shared by every list card.
@@ -117,39 +115,9 @@ impl PergoApp {
         self.filter_box_min(120.0)
     }
 
-    /// Toolbar search box with the shared list-filter look, bound to `input`.
-    pub(in crate::gui) fn search_field(input: &Entity<InputState>, min_w: f32) -> Div {
-        div()
-            .h(theme::H_CTL_SM)
-            .flex_1()
-            .min_w(px(min_w))
-            .px(theme::GAP_MD)
-            .flex()
-            .items_center()
-            .gap(theme::GAP_SM)
-            .rounded(theme::R_8)
-            .bg(theme::wash())
-            .border_1()
-            .border_color(theme::line())
-            .child(
-                gpui_kit::component::Icon::new(gpui_kit::component::IconName::Search)
-                    .size(px(14.))
-                    .flex_none()
-                    .text_color(theme::text_subtle()),
-            )
-            .child(
-                gpui_kit::component::input::Input::new(input)
-                    .appearance(false)
-                    .bordered(false)
-                    .h_full()
-                    .px(px(0.))
-                    .cleanable(true)
-                    .text_size(px(13.)),
-            )
-    }
-
     /// Toolbar search box with a custom minimum width for compact toolbars.
+    /// The shared box itself lives in `ui::widgets::search_field`.
     pub(in crate::gui) fn filter_box_min(&self, min_w: f32) -> Div {
-        Self::search_field(&self.filter, min_w)
+        crate::ui::widgets::search_field(&self.filter, min_w, !self.filter_text.is_empty(), None)
     }
 }

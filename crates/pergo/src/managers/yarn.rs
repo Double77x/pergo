@@ -1,0 +1,142 @@
+use crate::base::model::Package;
+use crate::managers::{
+    PackageManager, command, map_parallel, npm_registry_latest, pin_at, run_checked,
+};
+
+pub struct Yarn;
+
+/// Major version of the installed yarn, when it answers. Yarn Berry (2+)
+/// has no global installs; only Classic (1.x) `yarn global` is managed.
+fn yarn_major() -> Option<u32> {
+    let out = command("yarn").arg("--version").output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.trim().split('.').next()?.trim().parse().ok()
+}
+
+fn is_classic() -> bool {
+    yarn_major() == Some(1)
+}
+
+/// Exact install spec: `name@version` when a version is known.
+fn yarn_spec(pkg: &Package) -> String {
+    pin_at(&pkg.id, &pkg.available)
+}
+
+/// Parse Classic `yarn global list` output: tree lines like
+/// `├─ pkg@1.0.0` or `└─ @scope/pkg@2.0.0`.
+fn parse_global_list(text: &str) -> Vec<Package> {
+    let mut outp = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim().trim_start_matches(['├', '└', '─', '-']).trim();
+        let Some(pos) = trimmed.rfind('@') else {
+            continue;
+        };
+        if pos == 0 {
+            continue;
+        }
+        let (name, version) = (&trimmed[..pos], &trimmed[pos + 1..]);
+        let version = version.trim();
+        if name.is_empty() || name.contains(' ') || version.is_empty() {
+            continue;
+        }
+        outp.push(Package {
+            name: name.to_string(),
+            id: name.to_string(),
+            current: version.to_string(),
+            available: String::new(),
+            source: "yarn".to_string(),
+            selected: false,
+        });
+    }
+    outp.sort_by_key(|p| p.name.to_lowercase());
+    outp
+}
+
+fn require_classic() -> Result<(), String> {
+    if is_classic() {
+        Ok(())
+    } else {
+        Err("Yarn Berry has no global installs to manage".to_string())
+    }
+}
+
+impl PackageManager for Yarn {
+    fn name(&self) -> &'static str {
+        "yarn"
+    }
+    fn list_installed(&self) -> Result<Vec<Package>, String> {
+        if !is_classic() {
+            return Ok(Vec::new());
+        }
+        let out = command("yarn")
+            .args(["global", "list"])
+            .output()
+            .map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        Ok(parse_global_list(&text))
+    }
+    fn list_upgrades(&self) -> Result<Vec<Package>, String> {
+        let installed = self.list_installed()?;
+        let latests = map_parallel(&installed, |pkg| npm_registry_latest(&pkg.id));
+        let mut outp = Vec::new();
+        for (pkg, latest) in installed.into_iter().zip(latests) {
+            let Some(latest) = latest else { continue };
+            if latest == pkg.current {
+                continue;
+            }
+            outp.push(Package {
+                available: latest,
+                ..pkg
+            });
+        }
+        Ok(outp)
+    }
+    fn clear_cache(&self, out: &mut dyn FnMut(String)) -> Result<bool, String> {
+        let mut cmd = command("yarn");
+        cmd.args(["cache", "clean"]);
+        run_checked(&mut cmd, out).map(|()| true)
+    }
+    fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        require_classic()?;
+        let spec = yarn_spec(pkg);
+        let mut cmd = command("yarn");
+        cmd.args(["global", "add", &spec]);
+        run_checked(&mut cmd, out)
+    }
+    fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        require_classic()?;
+        let mut cmd = command("yarn");
+        cmd.args(["global", "remove", &pkg.id]);
+        run_checked(&mut cmd, out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_global_list, yarn_spec};
+    use crate::base::model::Package;
+
+    #[test]
+    fn parses_yarn_classic_global_list() {
+        let text = "yarn global v1.22.22\n├─ pkg@1.0.0\n└─ @scope/tool@2.0.0\nDone in 0.05s.\n";
+        let pkgs = parse_global_list(text);
+        assert_eq!(pkgs.len(), 2);
+        assert_eq!(pkgs[0].id, "@scope/tool");
+        assert_eq!(pkgs[0].current, "2.0.0");
+        assert_eq!(pkgs[1].id, "pkg");
+        assert_eq!(pkgs[1].source, "yarn");
+    }
+
+    #[test]
+    fn specs_pin_exact_versions() {
+        let pkg = Package {
+            name: "pkg".to_string(),
+            id: "pkg".to_string(),
+            current: String::new(),
+            available: "1.0.0".to_string(),
+            source: "yarn".to_string(),
+            selected: false,
+        };
+        assert_eq!(yarn_spec(&pkg), "pkg@1.0.0");
+    }
+}

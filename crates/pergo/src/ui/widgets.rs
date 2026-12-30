@@ -3,8 +3,9 @@
 use crate::base::config::Config;
 use crate::managers;
 use crate::ui::theme::{self, ButtonKind};
-use gpui::{Image, ImageFormat, Rgba};
+use gpui::{Image, ImageFormat, Pixels, Rgba};
 use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
@@ -68,8 +69,10 @@ pub fn adaptive_button(
     }
 }
 
-/// A horizontal toolbar group: quiet buttons joined in one bordered pill with
-/// a 1 px divider between neighbors.
+/// A horizontal toolbar group: buttons joined in one bordered pill with a
+/// 1 px divider between neighbors and no gap. Quiet buttons serve the view
+/// tools (group, columns, details); `Joined*` kinds serve the header action
+/// buttons, keeping their own fills inside the shared outline.
 pub fn toolbar_group(children: Vec<AnyElement>) -> Div {
     let mut group = div()
         .h(theme::H_CTL_SM)
@@ -94,6 +97,218 @@ pub fn toolbar_group(children: Vec<AnyElement>) -> Div {
         group = group.child(child);
     }
     group
+}
+
+/// Round the leading corners of a [`toolbar_group`] first segment. The
+/// group's overflow clip is rectangular in GPUI, so a filled end segment
+/// (a `JoinedDanger`/`JoinedPrimary` fill, or a hover wash) would paint
+/// square over the group's rounded corner without this.
+pub fn group_segment_start<E: Styled>(el: E) -> E {
+    el.rounded_tl(theme::R_8).rounded_bl(theme::R_8)
+}
+
+/// Round the trailing corners of a [`toolbar_group`] last segment; see
+/// [`group_segment_start`].
+pub fn group_segment_end<E: Styled>(el: E) -> E {
+    el.rounded_tr(theme::R_8).rounded_br(theme::R_8)
+}
+
+/// Circular clear button for a search box, shown while the box has text
+/// (`has_text` is the caller's synced copy of the input value). Clicking it
+/// cleans the input state, which emits the same `Change` event the input
+/// library's own clear button produces, then refocuses the input. The
+/// library button is a bare ghost icon with no hover affordance, so the
+/// standard box renders its own, like a web search field: a plain × that
+/// gains a circular `wash_strong` hover background, matching our buttons.
+fn search_clear_button(input: &Entity<InputState>) -> Stateful<Div> {
+    let input = input.clone();
+    div()
+        .id(("search-clear", input.entity_id()))
+        .size(px(18.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(999.))
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::wash_strong()))
+        .tooltip(|window, cx| Tooltip::new("Clear search").build(window, cx))
+        .on_click(move |_, window, cx| {
+            input.update(cx, |state, cx| {
+                state.clean(window, cx);
+                state.focus(window, cx);
+            });
+        })
+        .child(
+            Icon::new(IconName::Close)
+                .size(px(12.))
+                .flex_none()
+                .text_color(theme::text_muted()),
+        )
+}
+
+/// The standard submit pill for live-filter search boxes. Filtering already
+/// applies on every keystroke, so there is nothing to submit: clicking the
+/// pill focuses the input, like the search button of a web search field.
+/// Enabled while the box has text, following the clear button's rule.
+fn search_submit_pill(
+    input: &Entity<InputState>,
+    has_text: bool,
+    show_label: bool,
+) -> Stateful<Div> {
+    let input = input.clone();
+    search_pill_button(
+        ("search-submit", input.entity_id()),
+        "Search",
+        has_text,
+        show_label,
+    )
+    .when(has_text, |el| {
+        el.on_click(move |_, window, cx| {
+            input.update(cx, |state, cx| state.focus(window, cx));
+        })
+    })
+}
+
+/// Shared search box shell: a leading search icon, the input, its circular
+/// clear button while `has_text`, and a pill submit button kept inside the
+/// box at its right end. A caller with a real submit action (the Install
+/// tab) passes it as `trailing`; otherwise the standard focus pill is used.
+fn search_shell(
+    input: &Entity<InputState>,
+    height: Pixels,
+    min_w: Option<f32>,
+    has_text: bool,
+    show_label: bool,
+    trailing: Option<AnyElement>,
+) -> Div {
+    let mut el = div()
+        .h(height)
+        .px(theme::GAP_MD)
+        .flex()
+        .items_center()
+        .gap(theme::GAP_SM)
+        .rounded(theme::R_8)
+        .bg(theme::wash())
+        .border_1()
+        .border_color(theme::line())
+        .child(
+            Icon::new(IconName::Search)
+                .size(px(14.))
+                .flex_none()
+                .text_color(theme::text_subtle()),
+        )
+        .child(
+            Input::new(input)
+                .appearance(false)
+                .bordered(false)
+                .h_full()
+                .px(px(0.))
+                .text_size(rems(0.8125)),
+        );
+    if let Some(min_w) = min_w {
+        el = el.flex_1().min_w(px(min_w));
+    } else {
+        el = el.w_full();
+    }
+    if has_text {
+        el = el.child(search_clear_button(input));
+    }
+    match trailing {
+        Some(trailing) => el = el.child(trailing),
+        None => el = el.child(search_submit_pill(input, has_text, show_label)),
+    }
+    el
+}
+
+/// Toolbar search box: grows to fill the free space in the toolbar, at least
+/// `min_w` wide, at the small control height. `has_text` shows the circular
+/// clear button and enables the submit pill. Live list filters pass `None`
+/// for `trailing` and get the standard focus pill; a real submit action
+/// (the Install tab's search) passes itself so it stays inside the box at
+/// the right end, after the clear button. The standard pill shows its label
+/// at full toolbar widths (`min_w >= 120`) and collapses to an icon in
+/// compact toolbars (`min_w` 64), like the adaptive toolbar buttons.
+pub fn search_field(
+    input: &Entity<InputState>,
+    min_w: f32,
+    has_text: bool,
+    trailing: Option<AnyElement>,
+) -> Div {
+    let show_label = min_w >= 120.0;
+    search_shell(
+        input,
+        theme::H_CTL_SM,
+        Some(min_w),
+        has_text,
+        show_label,
+        trailing,
+    )
+}
+
+/// Full-width search box for modals and settings pages, at the standard
+/// control height. `has_text` shows the circular clear button and enables
+/// the standard submit pill.
+pub fn search_box(input: &Entity<InputState>, has_text: bool) -> Div {
+    search_shell(input, theme::H_CTL, None, has_text, true, None)
+}
+
+/// Pill submit button for the trailing end of a search box: an 18 px fully
+/// rounded surface pill, outlined like a standard button (`wash` fill,
+/// `line_strong` border, hover `wash_strong`) rather than in the accent
+/// color, so it reads as part of the box. The border is present in both
+/// states, so enabling and disabling never shifts the layout; only the
+/// text and icon mute. Collapses to a magnifier icon with a tooltip when
+/// `show_label` is false. Attach the click handler at the call site, only
+/// while enabled.
+pub fn search_pill_button(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    enabled: bool,
+    show_label: bool,
+) -> Stateful<Div> {
+    let fg = if enabled {
+        theme::text()
+    } else {
+        theme::text_disabled()
+    };
+    let mut el = div()
+        .id(id)
+        .h(px(18.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(theme::GAP_XS)
+        .px(if show_label { theme::GAP_SM } else { px(4.) })
+        .rounded(px(999.))
+        .border_1()
+        .border_color(theme::line_strong())
+        .bg(theme::wash())
+        .text_color(fg)
+        .child(
+            Icon::new(IconName::Search)
+                .size(px(12.))
+                .flex_none()
+                .text_color(fg),
+        );
+    if show_label {
+        el = el.child(
+            div()
+                .text_size(theme::FS_12)
+                .font_weight(FontWeight::MEDIUM)
+                .child(label),
+        );
+    } else {
+        el = el.tooltip(move |window, cx| Tooltip::new(label).build(window, cx));
+    }
+    if enabled {
+        el = el
+            .cursor_pointer()
+            .hover(|s| s.bg(theme::wash_strong()))
+            .active(|s| s.bg(theme::wash_strong()));
+    }
+    el
 }
 
 fn state_shell(icon: impl IntoElement, title: &'static str, hint: &'static str) -> Div {
@@ -347,7 +562,7 @@ pub fn queue_badge_slot(position: Option<usize>, paused: bool) -> Div {
             s.child(
                 div()
                     .min_w(px(18.))
-                    .h(px(18.))
+                    .h(px(18.) * theme::font_scale())
                     .px(px(4.))
                     .rounded(px(999.))
                     .bg(if paused {
@@ -360,7 +575,7 @@ pub fn queue_badge_slot(position: Option<usize>, paused: bool) -> Div {
                     .justify_center()
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(rems(0.75))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if paused {
                                 theme::text_muted()
@@ -419,6 +634,22 @@ static SOURCE_PROGRAMS: LazyLock<Arc<Image>> =
     LazyLock::new(|| source_svg(include_bytes!("../../assets/sources/programs.svg")));
 static SOURCE_STORE: LazyLock<Arc<Image>> =
     LazyLock::new(|| source_svg(include_bytes!("../../assets/sources/store.svg")));
+static SOURCE_YARN: LazyLock<Arc<Image>> =
+    LazyLock::new(|| source_svg(include_bytes!("../../assets/sources/yarn.svg")));
+static SOURCE_BUN: LazyLock<Arc<Image>> =
+    LazyLock::new(|| source_svg(include_bytes!("../../assets/sources/bun.svg")));
+static SOURCE_DOTNET: LazyLock<Arc<Image>> =
+    LazyLock::new(|| source_svg(include_bytes!("../../assets/sources/dotnet.svg")));
+static SOURCE_PYTHON: LazyLock<Arc<Image>> =
+    LazyLock::new(|| source_svg(include_bytes!("../../assets/sources/python.svg")));
+static SOURCE_NVM: LazyLock<Arc<Image>> =
+    LazyLock::new(|| source_svg(include_bytes!("../../assets/sources/nvm.svg")));
+// The Rust gear ships black in simple-icons; ours is recoloured to the
+// Rust orange so it stays visible on dark themes.
+static SOURCE_RUST: LazyLock<Arc<Image>> =
+    LazyLock::new(|| source_svg(include_bytes!("../../assets/sources/rust.svg")));
+static SOURCE_NODEJS: LazyLock<Arc<Image>> =
+    LazyLock::new(|| source_svg(include_bytes!("../../assets/sources/nodejs.svg")));
 
 /// Source icon at `size` px: the package manager or install source favicon.
 /// Unknown sources and junk rows fall back to the shared Lucide icons.
@@ -429,8 +660,19 @@ pub fn source_icon_sized(src: &str, size: f32) -> AnyElement {
         "choco" => Some(&*SOURCE_CHOCO),
         "npm" => Some(&*SOURCE_NPM),
         "pnpm" => Some(&*SOURCE_PNPM),
-        "pip" => Some(&*SOURCE_PIP),
-        "uv" => Some(&*SOURCE_UV),
+        // pipx installs Python applications and uv tool runs through the
+        // uv binary, so both share their parent manager's mark.
+        "pip" | "pipx" => Some(&*SOURCE_PIP),
+        "uv" | "uvtool" | "uvpython" => Some(&*SOURCE_UV),
+        "pymanager" | "pyenv" => Some(&*SOURCE_PYTHON),
+        "nvm" => Some(&*SOURCE_NVM),
+        // rustup manages the Rust runtime itself, and fnm has no brand
+        // asset of its own, so both carry their runtime's mark.
+        "rustup" => Some(&*SOURCE_RUST),
+        "fnm" => Some(&*SOURCE_NODEJS),
+        "yarn" => Some(&*SOURCE_YARN),
+        "bun" => Some(&*SOURCE_BUN),
+        "dotnet" => Some(&*SOURCE_DOTNET),
         "cargo" => Some(&*SOURCE_CARGO),
         "programs" => Some(&*SOURCE_PROGRAMS),
         "ms_store" => Some(&*SOURCE_STORE),
@@ -476,9 +718,16 @@ pub fn source_color(src: &str) -> Rgba {
         "winget" => 0x0060_cdff,
         "scoop" => 0x006c_cb5f,
         "choco" => 0x00d1_6cdb,
-        "uv" | "pip" => 0x00f2_c661,
+        "uv" | "pip" | "pipx" | "uvtool" | "uvpython" => 0x00f2_c661,
+        "pymanager" | "pyenv" => 0x0037_76ab,
+        "nvm" => 0x00f4_dd4b,
+        "fnm" => 0x005f_a04e,
         "npm" => 0x00f0_7a8c,
         "pnpm" => 0x009a_a0ff,
+        "yarn" => 0x002c_8ebb,
+        "bun" => 0x00fb_f0df,
+        "dotnet" => 0x0051_2bd4,
+        "cargo" | "rustup" => 0x00f7_4c00,
         "programs" => 0x0094_a3b8,
         "ms_store" => 0x0050_c8ff,
         "junk" => 0x00c9_a227,

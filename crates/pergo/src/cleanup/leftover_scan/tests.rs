@@ -113,11 +113,11 @@ fn test_root(tag: &str) -> PathBuf {
 
 #[test]
 fn guard_blocks_keys_names_paths_and_mentions() {
-    let guard = Guard {
-        keys: HashSet::from([guard_key(Root::Hkcu, "SOFTWARE\\Vendor\\PhotoCraft")]),
-        names: HashSet::from(["photocraft".to_string()]),
-        locations: Arc::new(HashSet::from(["c:\\program files\\photocraft".to_string()])),
-    };
+    let guard = Guard::new(
+        HashSet::from([guard_key(Root::Hkcu, "SOFTWARE\\Vendor\\PhotoCraft")]),
+        HashSet::from(["photocraft".to_string()]),
+        Arc::new(HashSet::from(["c:\\program files\\photocraft".to_string()])),
+    );
     assert!(guard.is_blocked_key(Root::Hkcu, "SOFTWARE\\Vendor\\PhotoCraft"));
     assert!(guard.is_blocked_key(Root::Hkcu, "SOFTWARE\\Vendor\\PhotoCraft\\Settings"));
     assert!(!guard.is_blocked_key(Root::Hkcu, "SOFTWARE\\Vendor\\ArtCraft"));
@@ -127,6 +127,11 @@ fn guard_blocks_keys_names_paths_and_mentions() {
     assert!(guard.mentions_installed("C:\\Program Files\\PhotoCraft\\photo.exe"));
     assert!(guard.mentions_installed("friendly name from PhotoCraft"));
     assert!(!guard.mentions_installed("C:\\Program Files\\ArtCraft\\artcraft.exe"));
+    // Slash variants normalize the same way, and a name glued to a letter
+    // is not a mention (the word-boundary rule still decides).
+    assert!(guard.mentions_installed("C:/Program Files/PhotoCraft/photo.exe"));
+    assert!(!guard.mentions_installed("xphotocraft"));
+    assert!(guard.mentions_installed("my photocraft app"));
 }
 
 #[test]
@@ -216,14 +221,14 @@ fn controlled_registry_and_filesystem_scan_filters_installed_siblings() {
         ],
     );
 
-    let guard = Guard {
-        keys: HashSet::new(),
-        names: HashSet::from(["photocraft".to_string()]),
-        locations: Arc::new(HashSet::from([
+    let guard = Guard::new(
+        HashSet::new(),
+        HashSet::from(["photocraft".to_string()]),
+        Arc::new(HashSet::from([
             "c:\\program files\\photocraft".to_string(),
             norm_path(&photo_dir),
         ])),
-    };
+    );
     let target = artcraft_target();
     let mut scan = Scan::with_parts(&target, guard, Box::new(reg));
     scan.scan_registry_locations();

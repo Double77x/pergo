@@ -106,6 +106,24 @@ pub(in crate::gui) fn spawn_cache_stats(tx: &Sender<AppMsg>, names: &[&'static s
     }
 }
 
+/// List installed font families on a background thread.
+pub(in crate::gui) fn spawn_font_scan(tx: Sender<AppMsg>) {
+    std::thread::spawn(move || {
+        let fonts = crate::ui::fonts::system_fonts();
+        let _ = tx.send(AppMsg::Fonts(fonts));
+    });
+}
+
+/// Probe the managers' global cooldown settings on a background thread.
+/// The probe spawns each manager's `--version`, which must never run on
+/// the UI thread.
+pub(in crate::gui) fn spawn_supply_probe(tx: Sender<AppMsg>) {
+    std::thread::spawn(move || {
+        let statuses = crate::sources::supply_chain::probe();
+        let _ = tx.send(AppMsg::SupplyChainProbed(statuses));
+    });
+}
+
 /// List imported and VS Code themes on a background thread.
 pub(in crate::gui) fn spawn_theme_scan(tx: Sender<AppMsg>) {
     std::thread::spawn(move || {

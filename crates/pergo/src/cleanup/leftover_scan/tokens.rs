@@ -8,6 +8,18 @@ pub(super) fn normalize_text(text: &str) -> String {
     text.trim().to_lowercase()
 }
 
+/// Lowercase `text` with `/` normalized to `\`, for one-pass matching by
+/// both [`Tokens::any_word_lower`] and the guard's mention check. The slash
+/// swap cannot change word-boundary results: both characters are
+/// non-alphabetic, and lowercasing does not affect `/`.
+pub(super) fn lower_for_match(text: &str) -> String {
+    let mut lower = text.to_lowercase();
+    if lower.contains('/') {
+        lower = lower.replace('/', "\\");
+    }
+    lower
+}
+
 pub(super) fn compact_alnum(text: &str) -> String {
     text.chars()
         .filter(|c| c.is_alphanumeric())
@@ -187,10 +199,17 @@ impl Tokens {
 
     pub(super) fn any_word(&self, text: &str, boundary: bool) -> bool {
         let lower = text.to_lowercase();
+        self.any_word_lower(&lower, boundary)
+    }
+
+    /// [`Self::any_word`] for text already normalized by
+    /// [`lower_for_match`], so one lowercase pass serves both the token
+    /// match and the guard's mention check.
+    pub(super) fn any_word_lower(&self, lower: &str, boundary: bool) -> bool {
         self.phrase
             .iter()
             .chain(self.words.iter())
-            .any(|t| token_matches_lower(&lower, t, boundary))
+            .any(|t| token_matches_lower(lower, t, boundary))
     }
 
     pub(super) fn phrase_matches(&self, text: &str, boundary: bool) -> bool {

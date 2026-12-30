@@ -140,7 +140,7 @@ pub fn value_exists(root: Root, path: &str, name: &str, view: View) -> Result<bo
 fn registry_error(action: &str, code: u32) -> String {
     if code == ERROR_ACCESS_DENIED.0 {
         format!(
-            "{action}: access was denied (error {code}). Run as administrator; some system keys also need ownership."
+            "{action}: access was denied (error {code}). Run as administrator. Some system keys also need ownership."
         )
     } else if code == ERROR_FILE_NOT_FOUND.0 {
         format!("{action}: the item no longer exists (error {code}).")

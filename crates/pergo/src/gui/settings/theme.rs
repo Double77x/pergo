@@ -103,6 +103,51 @@ impl PergoApp {
         cx.notify();
     }
 
+    /// Push the applied font scale percent into the input field.
+    pub(in crate::gui) fn sync_font_scale_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pct = self.config.font_scale_percent.to_string();
+        self.font_scale_input
+            .update(cx, |state, cx| state.set_value(&pct, window, cx));
+    }
+
+    /// Handle edits to the font size field. Keystrokes apply only when they
+    /// land in range (80..=130); Enter/blur commits with clamping, rewrites
+    /// the field, and moves the slider thumb to match.
+    pub(in crate::gui) fn on_font_scale_text_changed(
+        &mut self,
+        text: &str,
+        commit: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let parsed = text.trim().trim_end_matches('%').trim().parse::<u32>();
+        let Ok(pct) = parsed else {
+            if commit {
+                self.sync_font_scale_input(window, cx);
+            }
+            return;
+        };
+        let clamped = pct.clamp(80, 130);
+        if !commit && pct != clamped {
+            return;
+        }
+        if clamped != self.config.font_scale_percent {
+            self.config.font_scale_percent = clamped;
+            self.config.save();
+            theme::set_font_scale(window, cx, clamped);
+            self.font_size_slider
+                .update(cx, |state, cx| state.set_value(clamped as f32, window, cx));
+        }
+        if commit {
+            self.sync_font_scale_input(window, cx);
+        }
+        cx.notify();
+    }
+
     /// Step glass opacity by `delta` percentage points and keep the field in
     /// sync with the applied value.
     pub(super) fn step_glass_opacity(

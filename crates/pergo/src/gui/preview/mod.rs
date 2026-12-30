@@ -28,9 +28,11 @@ const PREVIEW_MAX_W: f32 = 340.0;
 const LIST_MIN_W: f32 = 440.0;
 
 /// Width of the preview pane for a window width: 22% of the window, kept
-/// between 248 and 340 px.
+/// between 248 and 340 px at 100% font size. Both bounds scale with the
+/// interface font size, since the pane's text does.
 pub(super) fn preview_width(viewport_width: f32) -> f32 {
-    (viewport_width * PREVIEW_SHARE).clamp(PREVIEW_MIN_W, PREVIEW_MAX_W)
+    let scale = theme::font_scale();
+    (viewport_width * PREVIEW_SHARE).clamp(PREVIEW_MIN_W * scale, PREVIEW_MAX_W * scale)
 }
 
 /// True when the preview pane is enabled and leaves the list enough room.
@@ -41,7 +43,7 @@ pub(super) fn preview_open(viewport_width: f32, enabled: bool) -> bool {
     let gap: f32 = theme::CARD_GAP.into();
     let sidebar: f32 = theme::SIDEBAR_W.into();
     let full = (viewport_width - gap * 3.0 - sidebar - 2.0).max(0.0);
-    full - preview_width(viewport_width) - gap >= LIST_MIN_W
+    full - preview_width(viewport_width) - gap >= LIST_MIN_W * theme::font_scale()
 }
 
 /// Large app icon tile when the icon is loaded, else the source tile.
@@ -128,7 +130,7 @@ fn text_block(label: &'static str, text: String) -> Div {
         .child(
             div()
                 .text_size(theme::FS_12)
-                .line_height(px(18.))
+                .line_height(rems(1.125))
                 .text_color(theme::text_muted())
                 .child(text),
         )

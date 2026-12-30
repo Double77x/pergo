@@ -33,12 +33,13 @@
     (formatting, env expansion, command parsing), `elevate.rs` (administrator
     relaunch and UAC helper for Chocolatey jobs), `console.rs` (parent console
     attach).
-  - `src/sources/`: `inventory.rs` (nine Installed sources, dedupe, registry
+  - `src/sources/`: `inventory.rs` (fifteen Installed sources, dedupe, registry
     matching), `scan.rs` (update and installed scans), `cache.rs` (Installed
     cache), `programs.rs` (Registry programs, MSI/built-in uninstall),
     `store.rs` (Microsoft Store), `catalog.rs` (Install search sources),
     `release.rs` (release metadata lookups), `update.rs` (GitHub Releases
-    self-update check and changelog).
+    self-update check and changelog), `runtimes.rs` (rustup/PyManager/fnm
+    detection and actions), `supply_chain.rs` (global cooldown policies).
   - `src/cleanup/`: `leftover.rs` (cleanup targets and delete), `leftover_scan/`
     (`mod.rs` scan API, `tokens.rs` token rules, `guard.rs` installed-program
     guard, `scan.rs` registry/filesystem scan rules, `tests.rs`),
@@ -55,7 +56,7 @@
     (shared small widgets), `dialogs.rs` (native file dialogs), `fonts.rs`
     (font listing), `icons.rs` (icon extraction).
   - `src/tui/`: `app.rs` (TUI state and messages), `ui.rs` (ratatui rendering).
-  - `src/gui/`: the desktop GUI. `mod.rs` is the shell (six tabs, sidebar,
+  - `src/gui/`: the desktop GUI. `mod.rs` is the shell (seven tabs, sidebar,
     modals, job kinds, window setup). `state/` holds shared state: `mod.rs`
     declares the modules, `init.rs` handles startup, `messages.rs` drains
     worker messages, `progress.rs` has progress math, `queue.rs` queues
@@ -78,14 +79,18 @@
     sidebar/table/rows), `autorun_view/` (`mod.rs` columns/labels/tests,
     `rows.rs` filters/selection/refresh, `sidebar.rs`, `render.rs`
     toolbar/table/rows, `actions.rs`),     `tools_view/` (`mod.rs` actions, `render.rs` sidebar/Windows tools/Broken entries,
+    `runtimes_view/` (`mod.rs` columns/labels/tests, `rows.rs`
+    filters/selection/refresh, `sidebar.rs`, `render.rs` toolbar/table/rows,
+    `actions.rs` install/uninstall/set-default + install modal),
     `cleaners.rs` cleaner/unrecoverable views, `free_space_page.rs` Zero Write
     and Trim page), `install/` (`mod.rs` search and
     confirm, `columns.rs` columns/widths/sort/resize, `render.rs` sidebar/
     results/rows), `hidden.rs`. Modals: `modals.rs`, `settings/` (`mod.rs`
     page navigation/shared rows, `theme.rs` colour scheme/backdrop/theme
-    import, `general.rs` General/Sources/cache rows, `appearance.rs`,
-    `updates.rs`, `help.rs`),
-    `fonts_modal.rs`, `themes_modal.rs`, `backups_modal.rs`, `hunter_modal.rs`,
+    import, `general.rs` General/Sources/cache rows, `supply_chain.rs`
+    Sources supply-chain policy rows, `appearance.rs`, `updates.rs`,
+    `help.rs`), `font_picker.rs` (Appearance font accordion),
+    `themes_modal.rs`, `backups_modal.rs`, `hunter_modal.rs`,
     `help.rs`. Workers and scan: `workers/` (`mod.rs` re-exports, `jobs.rs`
     package jobs, `caches.rs` cache/junk clearing, `scans.rs` scans and
     lookups, `icons.rs` icons and size fill, `tools.rs` cleaner/free-space/
@@ -93,7 +98,7 @@
     helpers, `panel.rs` shell/toggle/Info/pager, `package.rs`, `installed.rs`,
     `install.rs`, `caches.rs`) is the shared details pane.
   - `src/managers/`: package manager implementations (winget, scoop, choco,
-    npm, pnpm, pip, uv).
+    npm, pnpm, yarn, bun, pip, uv, pipx, uvtool, dotnet, cargo).
   - `assets/`: app icon (`icon.svg`, `icon.ico`, `icon.png`, `app.rc`).
     `build.rs`: embeds the icon.
 - `crates/xtask/`: quality-gate engine (`cargo run -p xtask -- ...`).

@@ -100,7 +100,7 @@ impl PergoApp {
                 div()
                     .px(theme::LIST_ROW_PAD)
                     .py(theme::GAP_MD)
-                    .text_size(px(13.))
+                    .text_size(rems(0.8125))
                     .text_color(theme::text_subtle())
                     .child("No visible windows found."),
             );
@@ -134,14 +134,14 @@ impl PergoApp {
                     .child(
                         truncated_text(("hunter-title", idx), window.title.clone())
                             .flex_1()
-                            .text_size(px(13.))
+                            .text_size(rems(0.8125))
                             .text_color(theme::text()),
                     )
                     .child(
                         truncated_text(("hunter-pid", idx), format!("pid {}", window.pid))
                             .w(px(64.))
                             .flex_none()
-                            .text_size(px(12.))
+                            .text_size(rems(0.75))
                             .text_color(theme::text_subtle()),
                     )
                     .child(check_slot(active)),
@@ -160,7 +160,7 @@ impl PergoApp {
         if !detail.is_empty() {
             panel = panel.child(
                 truncated_text("hunter-exe", detail)
-                    .text_size(px(12.))
+                    .text_size(rems(0.75))
                     .font_family("Cascadia Mono")
                     .text_color(theme::text_subtle()),
             );

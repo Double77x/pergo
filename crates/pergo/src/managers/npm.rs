@@ -1,5 +1,7 @@
 use crate::base::model::{InstalledItem, Package};
-use crate::managers::{PackageManager, command, json_slice, metadata, run_checked};
+use crate::managers::{
+    PackageManager, column_rows, command, json_slice, metadata, pin_at, run_checked,
+};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -27,8 +29,7 @@ impl PackageManager for Npm {
             .map_err(|e| e.to_string())?;
         let text = String::from_utf8_lossy(&out.stdout).to_string();
         let mut outp = Vec::new();
-        for l in text.lines().skip(1) {
-            let cols: Vec<&str> = l.split_whitespace().collect();
+        for cols in column_rows(&text, 1) {
             if cols.len() >= 4 {
                 outp.push(Package {
                     name: cols[0].to_string(),
@@ -83,18 +84,8 @@ impl PackageManager for Npm {
         cmd.args(["cache", "clean", "--force"]);
         run_checked(&mut cmd, out).map(|()| true)
     }
-    fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        let spec = format!("{}@{}", pkg.id, pkg.available);
-        let mut cmd = command("npm");
-        cmd.args(["install", "-g", &spec]);
-        run_checked(&mut cmd, out)
-    }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        let spec = if pkg.available.trim().is_empty() {
-            pkg.id.clone()
-        } else {
-            format!("{}@{}", pkg.id, pkg.available.trim())
-        };
+        let spec = pin_at(&pkg.id, &pkg.available);
         let mut cmd = command("npm");
         cmd.args(["install", "-g", &spec]);
         run_checked(&mut cmd, out)

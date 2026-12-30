@@ -144,7 +144,7 @@ crates/pergo/src/
       appearance.rs   colour scheme, theme picker grid, glass, font
       updates.rs      update check, Update now, changelog panel
       help.rs         fixed help topics and search filter
-    fonts_modal.rs    font picker modal
+    font_picker.rs    font picker accordion for the Appearance page
     backups_modal.rs  backup list modal
     hunter_modal.rs   Hunter mode window picker
     policy.rs         age policy checks
@@ -218,21 +218,61 @@ crates/pergo/assets/  icon.svg, icon.ico, icon.png, app.rc (embedded by build.rs
    `log.txt` and `done.json`, and exits. The caller streams the log and deletes
    the job folder.
 5. The Install tab searches the enabled managers, one thread per manager.
-   winget, scoop and choco use their command line; npm and pnpm use the npm
-   registry search API; pip and uv use the PyPI JSON API (exact package name).
+   winget, scoop and choco use their command line; npm, pnpm, yarn and bun
+   use the npm registry search API; pip, uv, pipx and uv tool use the PyPI
+   JSON API (exact package name); dotnet uses the NuGet search API and
+   cargo the crates.io API. All managers implement the one
+   `managers::PackageManager` trait (list upgrades/installed, upgrade,
+   uninstall, install, clear cache) and pin exact versions on install and
+   upgrade (`name@version`, `name==version`, or `--version`), never ranges.
    Each manager sends `AppMsg::InstallSearchChunk` as it finishes, and
    `AppMsg::InstallSearchDone` arrives when all managers finish or the 30 s
    limit passes. Each search has a `search_id`; messages from older searches
    are ignored, so a new search can start at any time. The table shows release
-   date, creation date, downloads and website. Selecting a row loads missing
-   details asynchronously (`release::lookup`; npm/pnpm creation date, PyPI
-   creation date and pypistats.org monthly downloads, Chocolatey feed download
-   total and first version date). Installing shows a confirmation modal, then
+   date, creation date, downloads and website. Search results then enrich in
+   the background through the same cached queue as Updates
+   (`release::spawn_lookup`, merged in `on_release_info`), so downloads and
+   dates fill in per row as answers arrive, and selecting a row still loads
+   any missing details on demand (`release::lookup`). Sources differ in what
+   exists to load: npm/pnpm creation date comes from the registry
+   packument's `time` map, PyPI creation date and pypistats.org monthly
+   downloads from the PyPI APIs, Chocolatey's download total and published
+   date from `choco info` plus the community feed's first-version date, and
+   Scoop's updated/creation dates from `scoop info` and the bucket's local
+   git history (Scoop publishes no download counts, so that column stays
+   empty for Scoop); Cargo and NuGet dates and download totals come from
+   the crates.io and NuGet registration APIs. Settings > Sources also has
+   a Supply chain section (`sources::supply_chain`) with one row per
+   manager that supports a global cooldown (npm, pnpm, Yarn, Bun, Deno,
+   uv, pip): each row shows the detected version, whether the setting is
+   active, and its own days input (stepper plus text box, seeded from the
+   global minimum release age), and Apply/Remove write that row's days
+   into the manager's own global config, in its own units (npm
+   `min-release-age` days, pnpm `minimumReleaseAge` minutes, Yarn
+   `npmMinimalAgeGate` minutes, Bun `minimumReleaseAge` seconds in
+   `[install]`, Deno `minimumDependencyAge`, uv `exclude-newer`, pip
+   `uploaded-prior-to`). The Runtimes tab (`sources::runtimes`) manages
+   installed versions under rustup, the Python Install Manager, uv
+   python, pyenv-win, fnm, and nvm-windows: detection shows only
+   managers present on the machine, installable versions are prefiltered
+   to the machine architecture and grouped into sections
+   (Suggested/LTS/Stable/Pre-release for Node, per-series for Python,
+   channels for rustup), and install/uninstall/set-default run through
+   the same streaming job path. The Runtimes sidebar's Install managers
+   modal installs missing rustup/PyManager/fnm/uv/nvm-windows through winget
+   via the install queue; detection falls back to well-known install
+   locations (`~/.cargo/bin`, WinGet's package/link dirs, the Python
+   launcher dirs) so a just-installed manager appears in the same
+   session without a restart. Installing shows a confirmation modal, then
    runs an install job (with the Chocolatey elevated helper when needed).
    Typing schedules a search after a 400 ms pause (`debounce_id`). The
    search box sits in the Install card header with the shared toolbar
-   search-field style (`search_field`), and the Search button collapses to
-   an icon when the toolbar is compact.
+   search-field style (`ui::widgets::search_field`), and its Search submit
+   is a pill button (`ui::widgets::search_pill_button`) inside the box at
+   the right end, collapsing to an icon when the toolbar is compact and
+   running the search immediately, bypassing the debounce. The same pill
+   ends every other search box (list filters, modals, settings), where it
+   focuses the input because filtering is already live.
 6. Every table follows the shared standard in `gui/table/`: clickable
    headers cycle the sort order, column edges drag to resize with full header
    height dividers, and a Columns popover lists every column of the view
@@ -289,11 +329,21 @@ crates/pergo/assets/  icon.svg, icon.ico, icon.png, app.rc (embedded by build.rs
    narrow panes), Info rows and a wrapped description. The toolbar Details
    button toggles it and saves the setting. It sits at the far right of the
    toolbar, last in the utility group next to the pane it opens. Toolbar
-   actions use `widgets::adaptive_button`; view utilities (Select all, Columns,
-   Details) share `widgets::toolbar_group` with 1 px dividers.
+   actions use `widgets::adaptive_button`; view utilities (Group, Columns,
+   Details) share `widgets::toolbar_group` with 1 px dividers. Header
+   action buttons sit in their own `toolbar_group` badge as `Joined*`
+   segments (kind fills retained, zero gap). Select-all
+   is the table header checkbox only, never a toolbar button.
    The log card at the bottom starts closed as a header with the latest line;
    clicking the header toggles `log_expanded`, and a new job opens it.
-   Copy, Save and Stop share the toolbar style on the right. Stop calls
+   Copy, Save, Clear and Stop share the toolbar style on the right. Clear
+   wipes the visible lines and the session buffer (`clear_log`); lines
+   already written to an auto-save file stay there. The log follows its
+   newest line by default (`log_follow`): scrolling up pauses it (wheel-up
+   immediately in the pane, scrollbar drags via the drain-time
+   `sync_log_follow`), a floating Latest pill at the bottom right resumes
+   it, scrolling back to the bottom resumes it too, and 10 s without log
+   output resumes it on its own. Stop calls
    `base::cancel::stop()` to set the cancel flag and kill the active child
    process tree; workers check the flag between items, `run_streaming`
    returns `stopped`, and the finished handler resets the job state with the
@@ -518,6 +568,10 @@ picking a pair fills both slots. `themes::load_theme` reads VS Code color
 themes (JSONC, `include` chains, `colors` map) and simple flat Pergo themes,
 then maps them to a `theme::Palette`; `themes::effective_palette` resolves
 the active slot plus the optional `Config.glass_opacity` override.
+`theme::set_font_scale` scales the window rem size from
+`Config.font_scale_percent` (default 100, clamped 80 to 130), and all
+text sizes are three rem tiers (12, 13 and 15 px at 100%), so the
+Appearance font size slider grows and shrinks every label together.
 `Config.backdrop` picks the glass material: `acrylic` (default, live blur, more GPU)
 or `mica` (fast wallpaper tint, no blur). `ui::backdrop` resolves it from the
 Windows build and `EnableTransparency`: Windows 11 22H2+ uses a DWM system

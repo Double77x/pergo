@@ -56,9 +56,9 @@ impl PergoApp {
             .iter()
             .filter(|p| {
                 f.is_empty()
-                    || p.name.to_lowercase().contains(&f)
-                    || p.id.to_lowercase().contains(&f)
-                    || p.source.to_lowercase().contains(&f)
+                    || super::table::contains_ci(&p.name, &f)
+                    || super::table::contains_ci(&p.id, &f)
+                    || super::table::contains_ci(&p.source, &f)
             })
             .cloned()
             .collect()
@@ -139,7 +139,7 @@ impl PergoApp {
                     .child(
                         truncated_text("src-hidden-label", "Hidden")
                             .flex_1()
-                            .text_size(px(13.))
+                            .text_size(rems(0.8125))
                             .text_color(if active {
                                 theme::text()
                             } else {
@@ -149,7 +149,7 @@ impl PergoApp {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(12.))
+                            .text_size(rems(0.75))
                             .text_color(theme::text_subtle())
                             .child(util::format_count(count)),
                     ),
@@ -195,7 +195,7 @@ impl PergoApp {
             .child(
                 truncated_text("hidden-status", status)
                     .flex_1()
-                    .text_size(px(12.))
+                    .text_size(rems(0.75))
                     .text_color(theme::text_subtle()),
             )
             .child(self.filter_box())
@@ -284,13 +284,13 @@ impl PergoApp {
                         .child(
                             truncated_text(("hidden-name", idx), p.name.clone())
                                 .flex_1()
-                                .text_size(px(14.))
+                                .text_size(rems(0.8125))
                                 .text_color(theme::text()),
                         )
                         .child(
                             truncated_text(("hidden-id", idx), p.id.clone())
                                 .flex_1()
-                                .text_size(px(13.))
+                                .text_size(rems(0.8125))
                                 .text_color(theme::text_muted()),
                         )
                         .child(
@@ -304,7 +304,7 @@ impl PergoApp {
                                 .child(
                                     truncated_text(("hidden-source", idx), p.source.clone())
                                         .flex_1()
-                                        .text_size(px(13.))
+                                        .text_size(rems(0.8125))
                                         .text_color(dot),
                                 ),
                         )

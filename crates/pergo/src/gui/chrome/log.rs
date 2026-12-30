@@ -27,11 +27,12 @@ const LOG_RENDER_WINDOW: usize = 120;
 /// lines make the estimate rough; at the bottom (where jobs run) the
 /// scroll position comes from the actual rendered heights anyway.
 fn log_line_height(entry: &LogLine) -> f32 {
-    match entry.kind {
+    let base = match entry.kind {
         LogKind::Blank => 10.,
         LogKind::Run => 28.,
         _ => 22.,
-    }
+    };
+    base * theme::font_scale()
 }
 
 /// Text beside a job item's progress bar: a percent when the worker reports
@@ -214,6 +215,9 @@ impl PergoApp {
             icon_button("log-save", IconName::FileText, "Save log", has_log)
                 .on_click(cx.listener(|this, _, window, cx| this.save_log(window, cx)))
                 .into_any_element(),
+            icon_button("log-clear", AssetIconName::Eraser, "Clear log", has_log)
+                .on_click(cx.listener(|this, _, _, cx| this.clear_log(cx)))
+                .into_any_element(),
             icon_button(
                 "log-expand",
                 if self.log_fullscreen {
@@ -273,6 +277,20 @@ impl PergoApp {
                     window.focus(&this.log_focus, cx);
                 }),
             )
+            // Scrolling up pauses follow immediately, before the next log
+            // line can scroll the view back down. The container's own
+            // scrolling continues (propagation is not stopped); scrolling
+            // back to the bottom resumes follow in `sync_log_follow`.
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                let delta_y = match event.delta {
+                    ScrollDelta::Pixels(delta) => delta.y,
+                    ScrollDelta::Lines(delta) => px(delta.y),
+                };
+                if delta_y > px(0.) && this.log_follow {
+                    this.log_follow = false;
+                    cx.notify();
+                }
+            }))
             .flex()
             .flex_col()
             .gap(theme::GAP_XS);
@@ -338,7 +356,7 @@ impl PergoApp {
             lines = lines.child(
                 theme::type_mono(div())
                     .flex_none()
-                    .line_height(px(18.))
+                    .line_height(rems(1.125))
                     .font_weight(weight)
                     .text_color(color)
                     .child(
@@ -352,19 +370,41 @@ impl PergoApp {
         } else {
             card.h(px(card_height))
         };
-        card.child(header).child(
-            div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .px(theme::CARD_PAD)
-                .py(px(8.))
-                .opacity(body_progress)
-                .child(lines)
-                .vertical_scrollbar(&self.log_scroll),
+        let mut body = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .px(theme::CARD_PAD)
+            .py(px(8.))
+            .opacity(body_progress)
+            .child(lines)
+            .vertical_scrollbar(&self.log_scroll);
+        if expanded && !self.log_follow {
+            body = body.child(Self::log_follow_button(cx));
+        }
+        card.child(header).child(body)
+    }
+
+    /// Floating pill at the body's bottom right, shown while auto-scroll
+    /// is paused: one click jumps back to the newest line. Sits clear of
+    /// the vertical scrollbar pinned to the right edge.
+    fn log_follow_button(cx: &mut Context<Self>) -> Stateful<Div> {
+        theme::button_with_icon(
+            "log-follow",
+            AssetIconName::ArrowDownToLine,
+            "Latest",
+            ButtonKind::Standard,
         )
+        .absolute()
+        .right(px(24.))
+        .bottom(px(12.))
+        .rounded(px(999.))
+        .bg(theme::overlay())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.resume_log_follow(cx);
+        }))
     }
 }
 

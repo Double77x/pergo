@@ -70,10 +70,10 @@ impl PergoApp {
                     return false;
                 }
                 f.is_empty()
-                    || e.name.to_lowercase().contains(&f)
-                    || e.command.to_lowercase().contains(&f)
-                    || e.location.to_lowercase().contains(&f)
-                    || e.description.to_lowercase().contains(&f)
+                    || super::super::table::contains_ci(&e.name, &f)
+                    || super::super::table::contains_ci(&e.command, &f)
+                    || super::super::table::contains_ci(&e.location, &f)
+                    || super::super::table::contains_ci(&e.description, &f)
             })
             .map(|(i, _)| i)
             .collect();

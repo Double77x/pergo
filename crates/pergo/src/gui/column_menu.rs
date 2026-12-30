@@ -108,7 +108,7 @@ impl Render for ColumnDragItem {
                     )
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(rems(0.8125))
                             .text_color(theme::text())
                             .child(self.label.clone()),
                     ),
@@ -187,7 +187,7 @@ pub(super) fn render_columns_popover(
                     .child(theme::checkbox("col-menu-all-cb", all_visible))
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(rems(0.8125))
                             .text_color(theme::text())
                             .child("All columns"),
                     ),
@@ -272,7 +272,7 @@ pub(super) fn render_columns_popover(
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(13.))
+                                .text_size(rems(0.8125))
                                 .text_color(theme::text())
                                 .child(entry.label),
                         )

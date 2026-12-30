@@ -6,6 +6,7 @@ use crate::cleanup::cleaner::CleanKind;
 use crate::managers;
 use crate::sources::catalog::InstallCandidate;
 use crate::sources::release::ReleaseInfo;
+use crate::sources::supply_chain::PolicyStatus;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -110,6 +111,30 @@ pub enum AppMsg {
     },
     /// Installed theme list loaded from disk.
     Themes(Vec<crate::ui::themes::ThemeEntry>),
+    /// Installed font families loaded from DirectWrite.
+    Fonts(Vec<String>),
+    /// Supply-chain policy probe finished (Settings > Sources).
+    SupplyChainProbed(Vec<PolicyStatus>),
+    /// A supply-chain Apply/Remove finished on a background thread.
+    SupplyChainApplied {
+        result: Result<String, String>,
+    },
+    /// One runtime manager's detection finished (`None` = not present).
+    RuntimeToolLoaded {
+        tool: &'static str,
+        state: Option<crate::sources::runtimes::RuntimeToolState>,
+    },
+    /// Installable versions fetched for one runtime manager, grouped
+    /// into picker sections (Suggested/LTS/Stable/Pre-release, series).
+    RuntimeAvailable {
+        tool: String,
+        sections: Vec<crate::sources::runtimes::AvailableSection>,
+    },
+    /// A runtime action (install/uninstall/set default) finished.
+    RuntimeActionDone {
+        label: String,
+        result: Result<(), String>,
+    },
     /// Cleaner scan finished.
     CleanItems {
         kind: CleanKind,
@@ -278,6 +303,12 @@ impl App {
             | AppMsg::InstalledSizes(_)
             | AppMsg::CacheStat { .. }
             | AppMsg::Themes(_)
+            | AppMsg::Fonts(_)
+            | AppMsg::SupplyChainProbed(_)
+            | AppMsg::SupplyChainApplied { .. }
+            | AppMsg::RuntimeToolLoaded { .. }
+            | AppMsg::RuntimeAvailable { .. }
+            | AppMsg::RuntimeActionDone { .. }
             | AppMsg::CleanItems { .. }
             | AppMsg::CleanDone { .. }
             | AppMsg::FreeSpaceDone { .. }

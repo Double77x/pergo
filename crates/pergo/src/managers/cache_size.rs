@@ -47,6 +47,16 @@ fn cache_dirs(name: &str) -> Vec<PathBuf> {
             .or_else(|| local_app_data(env, &["uv", "cache"]))
             .into_iter()
             .collect(),
+        "yarn" => local_app_data(env, &["Yarn", "Cache"])
+            .into_iter()
+            .collect(),
+        "bun" => env("USERPROFILE")
+            .map(|p| p.join(".bun").join("install").join("cache"))
+            .into_iter()
+            .collect(),
+        "dotnet" => local_app_data(env, &["NuGet", "v3-cache"])
+            .into_iter()
+            .collect(),
         "cargo" => super::cargo_cache::cache_dirs(env),
         _ => Vec::new(),
     }

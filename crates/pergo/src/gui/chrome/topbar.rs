@@ -42,7 +42,7 @@ impl PergoApp {
         }))
         .child(
             div()
-                .text_size(px(13.))
+                .text_size(rems(0.8125))
                 .font_weight(if active {
                     FontWeight::SEMIBOLD
                 } else {
@@ -183,6 +183,13 @@ impl PergoApp {
                         AssetIconName::Wrench,
                         "Tools",
                         Tab::Tools,
+                        cx,
+                    ))
+                    .child(self.tab_button(
+                        "tab-runtimes",
+                        AssetIconName::Layers,
+                        "Runtimes",
+                        Tab::Runtimes,
                         cx,
                     )),
             )

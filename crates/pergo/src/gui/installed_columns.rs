@@ -55,9 +55,14 @@ fn non_empty(text: &str) -> String {
     }
 }
 
-fn cell_text(id: (&'static str, usize), text: String, size: f32, color: gpui::Rgba) -> AnyElement {
+fn cell_text(
+    id: (&'static str, usize),
+    text: String,
+    size: gpui::Rems,
+    color: gpui::Rgba,
+) -> AnyElement {
     truncated_text(id, text)
-        .text_size(px(size))
+        .text_size(size)
         .text_color(color)
         .into_any_element()
 }
@@ -91,7 +96,7 @@ pub(super) fn render_cell(
                 .child(
                     truncated_text(("inst-name", i), item.name.clone())
                         .flex_1()
-                        .text_size(theme::FS_14)
+                        .text_size(theme::FS_13)
                         .text_color(theme::text()),
                 )
                 .into_any_element()
@@ -99,7 +104,7 @@ pub(super) fn render_cell(
         Column::Id => cell_text(
             ("inst-id", i),
             non_empty(&item.id),
-            13.,
+            theme::FS_13,
             theme::text_muted(),
         ),
         Column::Source => {
@@ -112,7 +117,7 @@ pub(super) fn render_cell(
                 .child(
                     truncated_text(("inst-source", i), source_label(&item.source))
                         .flex_1()
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(dot),
                 )
                 .into_any_element()
@@ -120,13 +125,13 @@ pub(super) fn render_cell(
         Column::Publisher => cell_text(
             ("inst-pub", i),
             non_empty(&item.publisher),
-            13.,
+            theme::FS_13,
             theme::text_muted(),
         ),
         Column::Version => cell_text(
             ("inst-ver", i),
             non_empty(&item.version),
-            13.,
+            theme::FS_13,
             theme::text_muted(),
         ),
         Column::Size => {
@@ -140,60 +145,60 @@ pub(super) fn render_cell(
             } else {
                 "—".to_string()
             };
-            cell_text(("inst-size", i), text, 13., theme::text_muted())
+            cell_text(("inst-size", i), text, theme::FS_13, theme::text_muted())
         }
         Column::Installed => cell_text(
             ("inst-date", i),
             non_empty(&util::date_label(&item.install_date)),
-            13.,
+            theme::FS_13,
             theme::text_muted(),
         ),
         Column::Website => cell_text(
             ("inst-web", i),
             non_empty(&item.website),
-            12.,
+            theme::FS_12,
             theme::text_subtle(),
         ),
         Column::Comment => cell_text(
             ("inst-comment", i),
             non_empty(&item.comment),
-            13.,
+            theme::FS_13,
             theme::text_muted(),
         ),
         Column::Installer => cell_text(
             ("inst-installer", i),
             non_empty(&item.installer),
-            13.,
+            theme::FS_13,
             theme::text_subtle(),
         ),
         Column::Scope => cell_text(
             ("inst-scope", i),
             non_empty(&item.scope),
-            13.,
+            theme::FS_13,
             theme::text_muted(),
         ),
         Column::Arch => cell_text(
             ("inst-arch", i),
             non_empty(&item.arch),
-            13.,
+            theme::FS_13,
             theme::text_subtle(),
         ),
         Column::Location => cell_text(
             ("inst-loc", i),
             non_empty(&item.install_location),
-            13.,
+            theme::FS_13,
             theme::text_subtle(),
         ),
         Column::Uninstall => cell_text(
             ("inst-uninst", i),
             non_empty(&item.uninstall_command),
-            13.,
+            theme::FS_13,
             theme::text_subtle(),
         ),
         Column::RegistryKey => cell_text(
             ("inst-key", i),
             non_empty(&item.registry_key),
-            12.,
+            theme::FS_12,
             theme::text_subtle(),
         ),
         _ => Empty.into_any_element(),

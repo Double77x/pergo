@@ -44,6 +44,11 @@ impl PergoApp {
             .px(px(8.))
             .py(px(8.));
         for (source, count) in counts {
+            // A source with nothing installed gets no row: the sidebar
+            // lists only sources that contribute items to the list.
+            if count == 0 {
+                continue;
+            }
             let checked = self.config.is_manager_enabled(source);
             let key = source.to_string();
             if rail {
@@ -97,7 +102,7 @@ impl PergoApp {
                             source_label(source),
                         )
                         .flex_1()
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(if checked {
                             theme::text()
                         } else {
@@ -107,7 +112,7 @@ impl PergoApp {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(12.))
+                            .text_size(rems(0.75))
                             .text_color(theme::text_subtle())
                             .child(util::format_count(count)),
                     ),

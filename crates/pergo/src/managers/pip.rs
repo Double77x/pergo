@@ -1,5 +1,7 @@
 use crate::base::model::{InstalledItem, Package};
-use crate::managers::{PackageManager, command, json_slice, metadata, run_checked};
+use crate::managers::{
+    PackageManager, column_rows, command, json_slice, metadata, pin_eq, run_checked,
+};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -48,6 +50,27 @@ fn pip_module_command() -> std::process::Command {
     cmd
 }
 
+/// `pip install` the pinned spec, through `python -m pip` when the target is
+/// pip itself (the launcher refuses to change pip). `--upgrade` is added only
+/// on the upgrade path.
+fn pip_install(pkg: &Package, upgrade: bool, out: &mut dyn FnMut(String)) -> Result<(), String> {
+    let spec = pin_eq(&pkg.id, &pkg.available);
+    let mut cmd = if pkg.id.eq_ignore_ascii_case("pip") {
+        let mut cmd = pip_module_command();
+        cmd.args(["pip", "install"]);
+        cmd
+    } else {
+        let mut cmd = command("pip");
+        cmd.arg("install");
+        cmd
+    };
+    if upgrade {
+        cmd.arg("--upgrade");
+    }
+    cmd.arg(&spec);
+    run_checked(&mut cmd, out)
+}
+
 pub struct Pip;
 
 impl PackageManager for Pip {
@@ -61,8 +84,7 @@ impl PackageManager for Pip {
             .map_err(|e| e.to_string())?;
         let text = String::from_utf8_lossy(&out.stdout).to_string();
         let mut outp = Vec::new();
-        for l in text.lines().skip(2) {
-            let cols: Vec<&str> = l.split_whitespace().collect();
+        for cols in column_rows(&text, 2) {
             if cols.len() >= 3 {
                 outp.push(Package {
                     name: cols[0].to_string(),
@@ -127,34 +149,10 @@ impl PackageManager for Pip {
         run_checked(&mut cmd, out).map(|()| true)
     }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        let spec = format!("{}=={}", pkg.id, pkg.available);
-        let mut cmd = if pkg.id.eq_ignore_ascii_case("pip") {
-            let mut cmd = pip_module_command();
-            cmd.args(["pip", "install", "--upgrade", &spec]);
-            cmd
-        } else {
-            let mut cmd = command("pip");
-            cmd.args(["install", "--upgrade", &spec]);
-            cmd
-        };
-        run_checked(&mut cmd, out)
+        pip_install(pkg, true, out)
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        let spec = if pkg.available.trim().is_empty() {
-            pkg.id.clone()
-        } else {
-            format!("{}=={}", pkg.id, pkg.available.trim())
-        };
-        let mut cmd = if pkg.id.eq_ignore_ascii_case("pip") {
-            let mut cmd = pip_module_command();
-            cmd.args(["pip", "install", &spec]);
-            cmd
-        } else {
-            let mut cmd = command("pip");
-            cmd.args(["install", &spec]);
-            cmd
-        };
-        run_checked(&mut cmd, out)
+        pip_install(pkg, false, out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         let mut cmd = if pkg.id.eq_ignore_ascii_case("pip") {

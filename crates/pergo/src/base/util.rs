@@ -431,13 +431,6 @@ pub fn dir_stats(root: &Path) -> (u64, usize) {
     dir_stats_inner(root, false, true)
 }
 
-/// Like `dir_stats`, but walked on the calling thread only. For callers that
-/// already run a thread pool over many folders, where nesting a second
-/// fan-out per folder would multiply the thread count.
-pub fn dir_stats_serial(root: &Path) -> (u64, usize) {
-    dir_stats_inner(root, false, false)
-}
-
 /// Byte and file count of a directory tree, also counting empty folders.
 /// Links and unreadable entries are ignored; the root folder itself is not
 /// counted.
@@ -564,6 +557,122 @@ fn dir_stats_inner(root: &Path, count_empty: bool, parallel: bool) -> (u64, usiz
     bytes += indexed.0;
     files += indexed.1;
     (bytes, files)
+}
+
+/// Byte and file count of several directory trees in one shared parallel
+/// walk, calling `on_root_done(index, stats)` as each tree completes, in
+/// completion order. Counting rules match [`dir_stats`]: symlinks and
+/// unreadable entries are skipped. One work queue serves every tree, so a
+/// large tree cannot strand idle workers while small trees wait behind it.
+pub fn dir_stats_many<F>(roots: &[PathBuf], on_root_done: F)
+where
+    F: Fn(usize, (u64, usize)) + Sync + Send,
+{
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::sync::{Condvar, Mutex};
+
+    struct Shared {
+        queue: Mutex<Vec<(usize, PathBuf)>>,
+        empty: Condvar,
+        pending: AtomicUsize,
+    }
+    if roots.is_empty() {
+        return;
+    }
+    let totals: Vec<(AtomicU64, AtomicUsize)> = roots
+        .iter()
+        .map(|_| (AtomicU64::new(0), AtomicUsize::new(0)))
+        .collect();
+    // Folders queued or being walked per root; a root is done at zero.
+    let root_pending: Vec<AtomicUsize> = roots.iter().map(|_| AtomicUsize::new(1)).collect();
+    let shared = Shared {
+        queue: Mutex::new(
+            roots
+                .iter()
+                .enumerate()
+                .map(|(index, root)| (index, root.clone()))
+                .collect(),
+        ),
+        empty: Condvar::new(),
+        pending: AtomicUsize::new(roots.len()),
+    };
+    let workers = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .min(8);
+    std::thread::scope(|scope| {
+        let shared = &shared;
+        let totals = &totals;
+        let root_pending = &root_pending;
+        let on_root_done = &on_root_done;
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let item = {
+                        let mut queue = shared
+                            .queue
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        loop {
+                            if let Some(item) = queue.pop() {
+                                break item;
+                            }
+                            if shared.pending.load(Ordering::Acquire) == 0 {
+                                return;
+                            }
+                            queue = shared
+                                .empty
+                                .wait(queue)
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        }
+                    };
+                    let (index, dir) = item;
+                    if let Ok(entries) = std::fs::read_dir(&dir) {
+                        for entry in entries.flatten() {
+                            let Ok(ft) = entry.file_type() else {
+                                continue;
+                            };
+                            if ft.is_symlink() {
+                                continue;
+                            }
+                            if ft.is_dir() {
+                                root_pending[index].fetch_add(1, Ordering::AcqRel);
+                                shared.pending.fetch_add(1, Ordering::AcqRel);
+                                let mut queue = shared
+                                    .queue
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                queue.push((index, entry.path()));
+                                shared.empty.notify_one();
+                            } else if ft.is_file()
+                                && let Ok(meta) = entry.metadata()
+                            {
+                                totals[index].0.fetch_add(meta.len(), Ordering::Relaxed);
+                                totals[index].1.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                    if root_pending[index].fetch_sub(1, Ordering::AcqRel) == 1 {
+                        on_root_done(
+                            index,
+                            (
+                                totals[index].0.load(Ordering::Acquire),
+                                totals[index].1.load(Ordering::Acquire),
+                            ),
+                        );
+                    }
+                    if shared.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
+                        // Notify under the queue lock so a waiter cannot miss
+                        // the final wakeup between checking and sleeping.
+                        let _queue = shared
+                            .queue
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        shared.empty.notify_all();
+                    }
+                }
+            });
+        }
+    });
 }
 
 /// Case-insensitive `*` and `?` wildcard match for file names.
@@ -1112,6 +1221,41 @@ mod tests {
         // 3 + 4 + 5 + 6 bytes in four files, plus one empty folder.
         assert_eq!(stats, (18, 4));
         assert_eq!(with_empty, (18, 5));
+    }
+
+    #[test]
+    fn dir_stats_many_reports_each_root() {
+        let base =
+            std::env::temp_dir().join(format!("pergo-util-dir-stats-many-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let first = base.join("first");
+        let second = base.join("second");
+        assert!(std::fs::create_dir_all(first.join("sub")).is_ok());
+        assert!(std::fs::create_dir_all(&second).is_ok());
+        assert!(std::fs::write(first.join("one.txt"), b"1234").is_ok());
+        assert!(std::fs::write(first.join("sub").join("two.txt"), b"12345").is_ok());
+        assert!(std::fs::write(second.join("three.txt"), b"12").is_ok());
+        // A missing root reports zero, like `dir_stats`.
+        let roots = vec![first, second, base.join("missing")];
+        let done = std::sync::Mutex::new(Vec::new());
+        dir_stats_many(&roots, |index, stats| {
+            done.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push((index, stats));
+        });
+        let mut reported = done
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        reported.sort_by_key(|(index, _)| *index);
+        let expected: Vec<(usize, (u64, usize))> = roots
+            .iter()
+            .enumerate()
+            .map(|(index, root)| (index, dir_stats(root)))
+            .collect();
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(reported, expected);
+        assert_eq!(expected[2].1, (0, 0));
     }
 
     #[test]

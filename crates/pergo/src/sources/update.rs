@@ -340,7 +340,7 @@ pub fn run_apply_helper(pid: u32, target: &str) -> i32 {
     if pid != 0 && !wait_for_exit(pid) {
         update_log(
             &target,
-            "old app still running after the wait; starting it again",
+            "old app still running after the wait, starting it again",
         );
         show_error(
             "Pergo is still running, so the update was not installed. Close Pergo, then run the update again.",

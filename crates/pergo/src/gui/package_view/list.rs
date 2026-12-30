@@ -188,7 +188,7 @@ impl PergoApp {
             .child(source_icon_sized(source, 20.0))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(rems(0.8125))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text())
                     .child(source.to_string()),
@@ -203,7 +203,7 @@ impl PergoApp {
                     .justify_center()
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(rems(0.75))
                             .text_color(theme::text_muted())
                             .child(count_label),
                     ),

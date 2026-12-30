@@ -1,7 +1,7 @@
 //! Registry, filesystem, and Store scan rules for one target.
 
 use super::guard::{Guard, is_protected_location};
-use super::tokens::{Tokens, compact_alnum};
+use super::tokens::{Tokens, compact_alnum, lower_for_match};
 use super::{FsRoots, RegHandle, RegistryAccess, preview};
 use crate::base::model::{CleanupTarget, LeftoverItem, LeftoverKind};
 use crate::base::util;
@@ -118,7 +118,12 @@ impl Scan {
     }
 
     fn matches_value(&self, text: &str) -> bool {
-        !text.is_empty() && self.tokens.any_word(text, true) && !self.guard.mentions_installed(text)
+        if text.is_empty() {
+            return false;
+        }
+        // One normalized copy serves the token match and the mention check.
+        let lower = lower_for_match(text);
+        self.tokens.any_word_lower(&lower, true) && !self.guard.mentions_installed_lower(&lower)
     }
 
     fn scan_values(&mut self, root: Root, key_path: &str, key: &RegHandle) {
@@ -129,9 +134,13 @@ impl Scan {
             if value_name.is_empty() && data.is_empty() {
                 continue;
             }
-            let name_match = !value_name.is_empty()
-                && self.tokens.any_word(&value_name, true)
-                && !self.guard.mentions_installed(&value_name);
+            let name_match = if value_name.is_empty() {
+                false
+            } else {
+                let lower = lower_for_match(&value_name);
+                self.tokens.any_word_lower(&lower, true)
+                    && !self.guard.mentions_installed_lower(&lower)
+            };
             let data_match = self.matches_value(&data);
             if name_match || data_match {
                 self.push_reg_value(root, key_path, &value_name, &data);
@@ -229,10 +238,8 @@ impl Scan {
                     .reg
                     .get_string(&child, "DisplayName")
                     .unwrap_or_default();
-                let matched = self.tokens.any_word(&name, true)
-                    || (!display_name.is_empty()
-                        && self.tokens.any_word(&display_name, true)
-                        && !self.guard.mentions_installed(&display_name));
+                let matched =
+                    self.tokens.any_word(&name, true) || self.matches_value(&display_name);
                 if matched {
                     let label = if display_name.trim().is_empty() {
                         name.clone()

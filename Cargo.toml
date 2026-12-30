@@ -40,6 +40,7 @@ wildcard_imports = "allow"
 [workspace.dependencies]
 ratatui = "0.30"
 crossterm = "0.29"
+aho-corasick = "1"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -101,11 +102,14 @@ panic = "abort"
 [profile.fast-dev.build-override]
 opt-level = 3
 
-# Optimised release: maximum runtime performance at the cost of build time.
+# Optimised release. Thin LTO instead of fat: pergo's runtime is dominated
+# by waiting on package-manager processes and the network, where fat LTO's
+# extra cross-crate inlining is not measurable, while it multiplies release
+# build time several-fold. `codegen-units = 16` keeps codegen parallel.
 [profile.release]
 opt-level = 3
-lto = "fat"
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 panic = "unwind"
 strip = "symbols"
 

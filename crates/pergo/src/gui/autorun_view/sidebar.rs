@@ -76,7 +76,7 @@ impl PergoApp {
             .child(
                 truncated_text(label_id, label)
                     .flex_1()
-                    .text_size(px(13.))
+                    .text_size(rems(0.8125))
                     .text_color(if active {
                         theme::text()
                     } else {
@@ -86,7 +86,7 @@ impl PergoApp {
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(12.))
+                    .text_size(rems(0.75))
                     .text_color(theme::text_subtle())
                     .child(util::format_count(count)),
             )

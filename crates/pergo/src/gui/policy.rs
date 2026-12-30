@@ -69,6 +69,9 @@ impl PergoApp {
     pub(super) fn on_release_info(&mut self, source: &str, id: &str, info: ReleaseInfo) {
         let key = info_key(source, id);
         self.info_pending.remove(&key);
+        // Install search results enrich through the same lookup queue, so
+        // the same metadata also fills any matching result row.
+        self.on_install_details(source, id, &info);
         self.package_info.insert(key, info);
         self.bump_packages_generation();
         if self.config.min_release_age_days > 0

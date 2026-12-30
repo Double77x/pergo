@@ -5,9 +5,10 @@ use crate::base::config::{BackdropMaterial, ColorScheme};
 use crate::ui::backdrop::{self, BackdropMode};
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::themes::{self, ThemeEntry};
-use crate::ui::widgets::{icon_button, loading_spinner, section_label, truncated_text};
+use crate::ui::widgets::{icon_button, search_box, section_label, truncated_text};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::input::Input;
+use gpui_kit::component::slider::Slider;
 use gpui_kit::component::{Icon, IconName};
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
@@ -22,6 +23,14 @@ fn rgba_of(hex: u32, alpha: f32) -> gpui::Rgba {
         a: alpha,
     }
 }
+
+/// Wrap width each theme card starts from; cards grow from this basis so
+/// every row fills the full width of the search box above the grid.
+const THEME_CARD_BASIS: f32 = 184.;
+
+/// Skeleton cards shown while the theme list loads: same shell and
+/// proportions as a real card, so nothing shifts when the real cards land.
+const THEME_SKELETON_COUNT: usize = 6;
 
 /// Everything one theme picker card needs to render and apply.
 struct ThemeCardSpec {
@@ -70,14 +79,23 @@ impl PergoApp {
                 .child(bar(dark, 34.))
                 .child(bar(dark, 44.))
         };
+        // The overflow clip is rectangular, so the preview fills carry the
+        // frame's top-corner radius themselves instead of painting square
+        // over the rounded border corners.
         let preview_row = match scheme {
             ColorScheme::System => div()
                 .flex()
                 .flex_1()
-                .child(preview(false))
-                .child(preview(true)),
-            ColorScheme::Light => div().flex().flex_1().child(preview(false)),
-            ColorScheme::Dark => div().flex().flex_1().child(preview(true)),
+                .child(preview(false).rounded_tl(theme::R_8))
+                .child(preview(true).rounded_tr(theme::R_8)),
+            ColorScheme::Light => div()
+                .flex()
+                .flex_1()
+                .child(preview(false).rounded_tl(theme::R_8).rounded_tr(theme::R_8)),
+            ColorScheme::Dark => div()
+                .flex()
+                .flex_1()
+                .child(preview(true).rounded_tl(theme::R_8).rounded_tr(theme::R_8)),
         };
         div()
             .id(SharedString::from(format!("scheme-{label}")))
@@ -118,7 +136,7 @@ impl PergoApp {
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(rems(0.75))
                             .text_color(theme::text_muted())
                             .child(label),
                     ),
@@ -161,8 +179,8 @@ impl PergoApp {
         }
         let mut card = div()
             .id(id)
-            .w(px(184.))
-            .flex_none()
+            .w_full()
+            .h_full()
             .flex()
             .flex_col()
             .gap(theme::GAP_SM)
@@ -190,7 +208,7 @@ impl PergoApp {
                     SharedString::from(format!("theme-card-name-{label}")),
                     label.clone(),
                 )
-                .text_size(px(13.))
+                .text_size(rems(0.8125))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text()),
             )
@@ -199,7 +217,7 @@ impl PergoApp {
                     SharedString::from(format!("theme-card-detail-{label}")),
                     detail,
                 )
-                .text_size(px(12.))
+                .text_size(rems(0.75))
                 .text_color(theme::text_subtle()),
             );
         if let Some(entry) = imported {
@@ -218,7 +236,58 @@ impl PergoApp {
                 ),
             );
         }
-        div().relative().child(card)
+        Self::theme_card_wrapper().child(card)
+    }
+
+    /// Flex shell shared by theme cards and their skeletons: starts at
+    /// [`THEME_CARD_BASIS`], then grows/shrinks so each wrapped row fills
+    /// the grid width instead of leaving a blank tail.
+    fn theme_card_wrapper() -> Div {
+        div()
+            .relative()
+            .flex_grow(1.)
+            .flex_shrink(1.)
+            .flex_basis(px(THEME_CARD_BASIS))
+            .min_w(px(THEME_CARD_BASIS))
+    }
+
+    fn theme_card_skeleton(id: SharedString) -> Div {
+        let mut circles = div().flex().items_center().gap(px(-8.));
+        for _ in 0..2 {
+            circles = circles.child(
+                div()
+                    .size(px(40.))
+                    .flex_none()
+                    .rounded(px(999.))
+                    .border_1()
+                    .border_color(theme::line_strong())
+                    .bg(theme::wash_strong()),
+            );
+        }
+        let bar = |width: f32| {
+            div()
+                .h(px(12.) * theme::font_scale())
+                .w(px(width))
+                .flex_none()
+                .rounded(px(999.))
+                .bg(theme::wash_strong())
+        };
+        let card = div()
+            .id(id)
+            .w_full()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap(theme::GAP_SM)
+            .p(theme::GAP_MD)
+            .rounded(theme::R_8)
+            .border_1()
+            .border_color(theme::line())
+            .bg(theme::wash())
+            .child(circles)
+            .child(bar(96.))
+            .child(bar(128.));
+        Self::theme_card_wrapper().child(card)
     }
 
     pub(super) fn render_settings_appearance(
@@ -238,11 +307,11 @@ impl PergoApp {
         } else {
             match mode {
                 BackdropMode::Acrylic => {
-                    "Blurs the windows behind the panels. Glassiest look; uses more GPU."
+                    "Blurs the windows behind the panels. Glassiest look, but uses more GPU."
                         .to_string()
                 }
                 BackdropMode::Mica => {
-                    "Tints with the wallpaper only, no blur. Fast; subtler on dark wallpapers."
+                    "Tints with the wallpaper only, no blur. Fast, but subtler on dark wallpapers."
                         .to_string()
                 }
                 BackdropMode::LegacyAcrylic => {
@@ -262,37 +331,39 @@ impl PergoApp {
         let light_default = theme::Palette::light_default();
         let dark_default = theme::Palette::default();
         let builtin_active = self.config.theme_light.is_none() && self.config.theme_dark.is_none();
-        let mut grid = div()
-            .flex()
-            .flex_wrap()
-            .gap(theme::GAP_MD)
-            .child(Self::theme_card(
-                "theme-card-builtin".into(),
-                ThemeCardSpec {
-                    label: themes::DEFAULT_THEME_NAME.to_string(),
-                    detail: "Built in · Light + Dark".to_string(),
-                    swatches: vec![
-                        Some((light_default.ground, light_default.signal)),
-                        Some((dark_default.ground, dark_default.signal)),
-                    ],
-                    active: builtin_active,
-                    imported: None,
-                    entries: Vec::new(),
-                },
-                cx,
-            ));
+        let mut grid =
+            div()
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .gap(theme::GAP_MD)
+                .child(Self::theme_card(
+                    "theme-card-builtin".into(),
+                    ThemeCardSpec {
+                        label: themes::DEFAULT_THEME_NAME.to_string(),
+                        detail: "Built in · Light + Dark".to_string(),
+                        swatches: vec![
+                            Some((light_default.ground, light_default.signal)),
+                            Some((dark_default.ground, dark_default.signal)),
+                        ],
+                        active: builtin_active,
+                        imported: None,
+                        entries: Vec::new(),
+                    },
+                    cx,
+                ));
         let query = self.theme_query.trim().to_lowercase();
         let groups = themes::theme_groups(&self.themes);
         for group in &groups {
             let matches = query.is_empty()
-                || group.label.to_lowercase().contains(&query)
+                || super::super::table::contains_ci(&group.label, &query)
                 || group.light.as_ref().is_some_and(|e| {
-                    e.name.to_lowercase().contains(&query)
-                        || e.detail.to_lowercase().contains(&query)
+                    super::super::table::contains_ci(&e.name, &query)
+                        || super::super::table::contains_ci(&e.detail, &query)
                 })
                 || group.dark.as_ref().is_some_and(|e| {
-                    e.name.to_lowercase().contains(&query)
-                        || e.detail.to_lowercase().contains(&query)
+                    super::super::table::contains_ci(&e.name, &query)
+                        || super::super::table::contains_ci(&e.detail, &query)
                 });
             if !matches {
                 continue;
@@ -363,40 +434,13 @@ impl PergoApp {
             ));
         }
         if self.themes_loading && self.themes.is_empty() {
-            grid = grid.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme::GAP_SM)
-                    .child(loading_spinner(14.0))
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(theme::text_subtle())
-                            .child("Loading themes…"),
-                    ),
-            );
+            for idx in 0..THEME_SKELETON_COUNT {
+                grid = grid.child(Self::theme_card_skeleton(SharedString::from(format!(
+                    "theme-card-skeleton-{idx}"
+                ))));
+            }
         }
-        let search_box = div()
-            .h(theme::H_CTL)
-            .w_full()
-            .flex_none()
-            .px(theme::GAP_MD)
-            .flex()
-            .items_center()
-            .rounded(theme::R_8)
-            .bg(theme::wash())
-            .border_1()
-            .border_color(theme::line())
-            .child(
-                Input::new(&self.theme_filter)
-                    .appearance(false)
-                    .bordered(false)
-                    .h_full()
-                    .px(px(0.))
-                    .cleanable(true)
-                    .text_size(px(13.)),
-            );
+        let search_box = search_box(&self.theme_filter, !self.theme_query.is_empty());
         let mut interface_rows = Vec::new();
         interface_rows.push(
             div()
@@ -417,13 +461,13 @@ impl PergoApp {
                         .gap(theme::GAP_XS)
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(rems(0.8125))
                                 .text_color(theme::text())
                                 .child("Glass material"),
                         )
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(rems(0.75))
                                 .text_color(theme::text_muted())
                                 .child(backdrop_detail),
                         ),
@@ -451,13 +495,13 @@ impl PergoApp {
                         .gap(theme::GAP_XS)
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(rems(0.8125))
                                 .text_color(theme::text())
                                 .child("Glass opacity"),
                         )
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(rems(0.75))
                                 .text_color(theme::text_muted())
                                 .child(glass_detail),
                         ),
@@ -488,13 +532,13 @@ impl PergoApp {
                                     .bordered(false)
                                     .h_full()
                                     .px(px(0.))
-                                    .text_size(px(12.)),
+                                    .text_size(rems(0.75)),
                             ),
                         )
                         .child(
                             div()
                                 .flex_none()
-                                .text_size(px(12.))
+                                .text_size(rems(0.75))
                                 .text_color(theme::text_subtle())
                                 .child("%"),
                         ),
@@ -518,12 +562,12 @@ impl PergoApp {
                 .px(theme::LIST_ROW_PAD)
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::wash_strong()))
-                .on_click(cx.listener(|this, _, window, cx| this.open_fonts(window, cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_font_picker(window, cx)))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(theme::text())
                         .child("Font"),
                 )
@@ -531,13 +575,115 @@ impl PergoApp {
                     truncated_text("set-font-value", self.current_font())
                         .flex_none()
                         .max_w(px(180.))
-                        .text_size(px(12.))
+                        .text_size(rems(0.75))
                         .text_color(theme::text_muted()),
                 )
                 .child(
-                    Icon::new(IconName::ChevronRight)
-                        .size(px(14.))
-                        .text_color(theme::text_subtle()),
+                    Icon::new(if self.font_expanded {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .size(px(14.))
+                    .text_color(theme::text_subtle()),
+                )
+                .into_any_element(),
+        );
+        if self.font_expanded {
+            interface_rows.push(
+                div()
+                    .flex_none()
+                    .px(theme::LIST_ROW_PAD)
+                    .pt(theme::GAP_MD)
+                    .pb(theme::GAP_MD)
+                    .border_t_1()
+                    .border_color(theme::line())
+                    .child(self.render_font_picker(cx))
+                    .into_any_element(),
+            );
+        }
+        interface_rows.push(
+            div()
+                .min_h(theme::H_ROW_TALL)
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(theme::GAP_SM)
+                .px(theme::LIST_ROW_PAD)
+                .py(theme::GAP_SM)
+                .border_t_1()
+                .border_color(theme::line())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(theme::GAP_XS)
+                        .child(
+                            div()
+                                .text_size(theme::FS_13)
+                                .text_color(theme::text())
+                                .child("Font size"),
+                        )
+                        .child(
+                            div()
+                                .text_size(theme::FS_12)
+                                .text_color(theme::text_muted())
+                                .child("Scales interface text. Default 100%."),
+                        ),
+                )
+                .child(
+                    div()
+                        .w(px(208.))
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .gap(theme::GAP_XS)
+                        .child(Slider::new(&self.font_size_slider).w_full())
+                        .child(
+                            div().flex().justify_between().children(
+                                ["80%", "90%", "100%", "110%", "120%", "130%"]
+                                    .into_iter()
+                                    .map(|label| {
+                                        div()
+                                            .text_size(theme::FS_12)
+                                            .text_color(theme::text_subtle())
+                                            .child(label)
+                                    }),
+                            ),
+                        ),
+                )
+                .child(
+                    div()
+                        .w(px(72.))
+                        .h(px(28.))
+                        .flex_none()
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(2.))
+                        .rounded(theme::R_8)
+                        .bg(theme::wash())
+                        .border_1()
+                        .border_color(theme::line())
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                Input::new(&self.font_scale_input)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .h_full()
+                                    .px(px(0.))
+                                    .text_size(theme::FS_12),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(theme::FS_12)
+                                .text_color(theme::text_subtle())
+                                .child("%"),
+                        ),
                 )
                 .into_any_element(),
         );
@@ -572,7 +718,7 @@ impl PergoApp {
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(rems(0.75))
                     .text_color(theme::text_muted())
                     .child(
                         "Themes come in light and dark variants. Picking a pair fills both slots. The active one follows the colour scheme above.",
@@ -583,7 +729,7 @@ impl PergoApp {
         if let Some(error) = &self.theme_error {
             page = page.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(rems(0.75))
                     .text_color(theme::danger())
                     .child(error.clone()),
             );

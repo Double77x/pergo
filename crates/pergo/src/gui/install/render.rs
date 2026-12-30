@@ -1,10 +1,10 @@
 //! Install tab sidebar, results table card, and result rows.
 
+use super::super::PergoApp;
 use super::super::table::{
     GroupedRow, source_group_header, table_head_scroll_area, table_row, table_virtual_scroll_area,
     virtual_grouped_body, virtual_table_body,
 };
-use super::super::{PergoApp, plural};
 use super::columns::InstallColumn;
 use super::{COL_ACTION, TABLE_GAP};
 use crate::base::util;
@@ -94,7 +94,7 @@ impl PergoApp {
                     .child(
                         truncated_text("install-src-all-label", "All sources")
                             .flex_1()
-                            .text_size(px(13.))
+                            .text_size(rems(0.8125))
                             .text_color(if all_active {
                                 theme::text()
                             } else {
@@ -104,13 +104,16 @@ impl PergoApp {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(12.))
+                            .text_size(rems(0.75))
                             .text_color(theme::text_subtle())
                             .child(util::format_count(total)),
                     ),
             );
         }
-        for name in ["winget", "scoop", "choco", "npm", "pnpm", "pip", "uv"] {
+        for name in [
+            "winget", "scoop", "choco", "npm", "pnpm", "yarn", "bun", "pip", "uv", "pipx",
+            "uvtool", "dotnet", "cargo",
+        ] {
             let count = self
                 .install
                 .results
@@ -176,7 +179,7 @@ impl PergoApp {
                             name.to_string(),
                         )
                         .flex_1()
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(if is_active {
                             theme::text()
                         } else {
@@ -186,7 +189,7 @@ impl PergoApp {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(12.))
+                            .text_size(rems(0.75))
                             .text_color(theme::text_subtle())
                             .child(util::format_count(count)),
                     ),
@@ -212,35 +215,8 @@ impl PergoApp {
         let widths = self.fitted_install_widths(&cols);
         let table_width = self.install_table_width(&cols);
         let busy_install = self.install_job_running();
-        let waiting = if self.install.pending_sources.is_empty() {
-            "package managers".to_string()
-        } else {
-            self.install.pending_sources.join(", ")
-        };
-        let status_text = if self.install.searching && self.install.results.is_empty() {
-            format!(
-                "Searching for \"{}\"... waiting for {waiting}",
-                self.install.query
-            )
-        } else if self.install.searching {
-            let n = self.install.results.len();
-            format!(
-                "{} {} for \"{}\". Waiting for {waiting}...",
-                util::format_count(n),
-                plural(n, "result", "results"),
-                self.install.query
-            )
-        } else if !self.install.searched {
-            "Search the enabled package managers. Press Enter to search.".to_string()
-        } else {
-            let n = self.install.results.len();
-            format!(
-                "{} {} for \"{}\". Select a row for details.",
-                util::format_count(n),
-                plural(n, "result", "results"),
-                self.install.query
-            )
-        };
+        // Search progress lives in the log (and its header summary), not
+        // in a second status text in this toolbar.
         let loading = self.install.searching || busy_install;
         let compact = self.toolbar_compact(800.0);
         let mut toolbar_right = div().flex_none().flex().items_center().gap(px(8.));
@@ -251,7 +227,7 @@ impl PergoApp {
                 .child(
                     div()
                         .flex_none()
-                        .text_size(px(12.))
+                        .text_size(rems(0.75))
                         .text_color(theme::text_subtle())
                         .child(format!(
                             "{}/{}",
@@ -260,11 +236,16 @@ impl PergoApp {
                         )),
                 );
         }
-        let search_kind = if loading || self.install.text.trim().is_empty() {
-            ButtonKind::Disabled
-        } else {
-            ButtonKind::Primary
-        };
+        let search_enabled = !(loading || self.install.text.trim().is_empty());
+        let search_pill = crate::ui::widgets::search_pill_button(
+            "install-search",
+            "Search",
+            search_enabled,
+            !compact,
+        )
+        .when(search_enabled, |el| {
+            el.on_click(cx.listener(|this, _, _, cx| this.run_install_search(cx)))
+        });
         let toolbar = div()
             .h(theme::H_CARD_HEAD)
             .flex_none()
@@ -279,27 +260,13 @@ impl PergoApp {
             .border_b_1()
             .border_color(theme::divider())
             .child(theme::type_card_heading(div()).flex_none().child("Install"))
-            .child(Self::search_field(
+            .child(crate::ui::widgets::search_field(
                 &self.install.input,
-                if compact { 64.0 } else { 120.0 },
+                if compact { 110.0 } else { 180.0 },
+                !self.install.text.is_empty(),
+                Some(search_pill.into_any_element()),
             ))
-            .child(
-                truncated_text("install-status", status_text)
-                    .flex_1()
-                    .text_size(px(12.))
-                    .text_color(theme::text_subtle()),
-            )
             .child(toolbar_right)
-            .child(
-                crate::ui::widgets::adaptive_button(
-                    "install-search",
-                    AssetIconName::Search,
-                    "Search",
-                    search_kind,
-                    !compact,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.run_install_search(cx))),
-            )
             .child(toolbar_group(vec![
                 crate::ui::widgets::adaptive_button(
                     "install-group-toggle",
@@ -392,7 +359,7 @@ impl PergoApp {
             (
                 AssetIconName::PackagePlus,
                 "Search for packages",
-                "Type a name above and press Enter to search.",
+                "Results from the enabled package managers appear here.",
             )
         } else if self.install.results.is_empty() {
             (
@@ -552,12 +519,12 @@ impl PergoApp {
                     .child(
                         truncated_text(("inst-name", idx), c.name.clone())
                             .flex_1()
-                            .text_size(theme::FS_14)
+                            .text_size(theme::FS_13)
                             .text_color(theme::text()),
                     )
                     .into_any_element(),
                 InstallColumn::Id => truncated_text(("inst-id", idx), c.id.clone())
-                    .text_size(px(13.))
+                    .text_size(rems(0.8125))
                     .text_color(theme::text_muted())
                     .into_any_element(),
                 InstallColumn::Version => {
@@ -567,7 +534,7 @@ impl PergoApp {
                         c.version.clone()
                     };
                     truncated_text(("inst-version", idx), version)
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(theme::text_muted())
                         .into_any_element()
                 }
@@ -579,7 +546,7 @@ impl PergoApp {
                     .child(
                         truncated_text(("inst-source", idx), c.source.clone())
                             .flex_1()
-                            .text_size(px(13.))
+                            .text_size(rems(0.8125))
                             .text_color(dot),
                     )
                     .into_any_element(),
@@ -606,7 +573,7 @@ impl PergoApp {
                     };
                     let id = SharedString::from(format!("inst-{}-{idx}", col.key()));
                     truncated_text(id, text)
-                        .text_size(px(13.))
+                        .text_size(rems(0.8125))
                         .text_color(if empty {
                             theme::text_subtle()
                         } else {
@@ -622,6 +589,20 @@ impl PergoApp {
                 .w(px(COL_ACTION))
                 .flex_none()
                 .child(self.job_cell(state, &c.source, &c.id))
+                .into_any_element(),
+            // Already installed (matched at search time, or installed
+            // during this session): the button greys out instead of
+            // offering a reinstall that every manager would refuse.
+            None if c.installed => div()
+                .w(px(COL_ACTION))
+                .flex_none()
+                .flex()
+                .justify_end()
+                .child(theme::button(
+                    ("install-btn", idx),
+                    "Installed",
+                    ButtonKind::Disabled,
+                ))
                 .into_any_element(),
             None => div()
                 .w(px(COL_ACTION))

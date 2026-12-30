@@ -85,7 +85,14 @@ pub const MAX_DEPTH: usize = 3;
 /// Junk file matching rules.
 #[derive(Clone, Debug)]
 pub struct JunkRules {
-    extension_patterns: Vec<String>,
+    /// Lowercased `*.ext` suffixes, dot included, matched on the name tail.
+    extension_suffixes: Vec<String>,
+    /// Lowercased whole-name patterns without wildcards (e.g. `thumbs.db`).
+    extension_names: Vec<String>,
+    /// Patterns containing `?` (e.g. `*.??$`), matched with the wildcard
+    /// matcher. Their literal characters are caseless, so the file name
+    /// needs no lowering for them.
+    extension_wildcards: Vec<String>,
     exclude_patterns: Vec<String>,
     /// Skip files changed within [`Self::recent_window`].
     pub ignore_recent: bool,
@@ -97,11 +104,27 @@ impl JunkRules {
     /// Build the default rules. Environment variables in exclude patterns are
     /// expanded with `lookup` so tests do not depend on the host environment.
     pub fn defaults(lookup: &dyn Fn(&str) -> Option<PathBuf>) -> Self {
+        // Classify each pattern once so the per-file check below never
+        // allocates: most patterns are plain `*.ext` suffixes.
+        let mut extension_suffixes = Vec::new();
+        let mut extension_names = Vec::new();
+        let mut extension_wildcards = Vec::new();
+        for pattern in EXTENSION_PATTERNS {
+            let pattern = pattern.to_ascii_lowercase();
+            if let Some(rest) = pattern.strip_prefix("*.")
+                && !rest.contains(['*', '?'])
+            {
+                extension_suffixes.push(format!(".{rest}"));
+            } else if !pattern.contains(['*', '?']) {
+                extension_names.push(pattern);
+            } else {
+                extension_wildcards.push(pattern);
+            }
+        }
         Self {
-            extension_patterns: EXTENSION_PATTERNS
-                .iter()
-                .map(|p| p.to_ascii_lowercase())
-                .collect(),
+            extension_suffixes,
+            extension_names,
+            extension_wildcards,
             exclude_patterns: EXCLUDE_PATTERNS
                 .iter()
                 .map(|p| expand_pattern(p, lookup))
@@ -111,12 +134,22 @@ impl JunkRules {
         }
     }
 
-    /// True when the file name matches a junk extension pattern.
+    /// True when the file name matches a junk extension pattern. Compares
+    /// bytes in place (ASCII case-insensitive, like the previous
+    /// lowercased wildcard match) so the scan allocates nothing per file.
     pub fn matches_extension(&self, file_name: &str) -> bool {
-        let name = file_name.to_ascii_lowercase();
-        self.extension_patterns
+        let bytes = file_name.as_bytes();
+        self.extension_suffixes.iter().any(|suffix| {
+            bytes.len() >= suffix.len()
+                && bytes[bytes.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
+        }) || self
+            .extension_names
             .iter()
-            .any(|pattern| wildcard_match(pattern, &name))
+            .any(|name| bytes.eq_ignore_ascii_case(name.as_bytes()))
+            || self
+                .extension_wildcards
+                .iter()
+                .any(|pattern| wildcard_match(pattern, file_name))
     }
 
     /// True when `path` or one of its parent folders matches an exclude
@@ -658,6 +691,15 @@ mod tests {
             "file.tmp.old.bak",
             "a.x$",
         ] {
+            assert!(!rules.matches_extension(name), "unexpected match {name}");
+        }
+        // Edge cases: the `*` in `*.ext` may match empty, `?` patterns are
+        // case-insensitive through their caseless literals, and a name with
+        // no dot never matches a suffix pattern.
+        for name in [".tmp", "a.XY$", "a.XY~", "x.TMP"] {
+            assert!(rules.matches_extension(name), "did not match {name}");
+        }
+        for name in ["tmp", "a.x~", "thumbsXdb"] {
             assert!(!rules.matches_extension(name), "unexpected match {name}");
         }
     }

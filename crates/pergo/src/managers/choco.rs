@@ -3,6 +3,13 @@ use crate::managers::{PackageManager, command, metadata, run_checked};
 
 pub struct Choco;
 
+/// `choco <verb> <id> -y` for the install, upgrade, and uninstall paths.
+fn run_verb(verb: &str, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+    let mut cmd = command("choco");
+    cmd.args([verb, &pkg.id, "-y"]);
+    run_checked(&mut cmd, out)
+}
+
 impl PackageManager for Choco {
     fn name(&self) -> &'static str {
         "choco"
@@ -42,19 +49,13 @@ impl PackageManager for Choco {
         run_checked(&mut cmd, out).map(|()| true)
     }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        let mut cmd = command("choco");
-        cmd.args(["upgrade", &pkg.id, "-y"]);
-        run_checked(&mut cmd, out)
+        run_verb("upgrade", pkg, out)
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        let mut cmd = command("choco");
-        cmd.args(["install", &pkg.id, "-y"]);
-        run_checked(&mut cmd, out)
+        run_verb("install", pkg, out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        let mut cmd = command("choco");
-        cmd.args(["uninstall", &pkg.id, "-y"]);
-        run_checked(&mut cmd, out)
+        run_verb("uninstall", pkg, out)
     }
 }
 

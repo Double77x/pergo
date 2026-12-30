@@ -1,9 +1,7 @@
 //! Cargo cache folder cleanup.
 //!
-//! Cargo is not a package manager in pergo: it has no outdated command, so it
-//! has no scans on the Updates, Installed, or Install tabs. It has a Caches
-//! tab row only. Cargo has no cache clean command, so pergo deletes the crate
-//! cache folders directly.
+//! Cargo has no cache clean command, so pergo deletes the crate cache
+//! folders directly. The Cargo manager backend lives in `cargo.rs`.
 
 use crate::base::cancel;
 use crate::base::util;

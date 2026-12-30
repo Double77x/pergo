@@ -4,7 +4,7 @@
 //! Settings can load a user theme (VS Code JSON or a simple flat JSON) through
 //! [`crate::ui::themes`]; call [`set_palette`] and then [`refresh`] to apply it.
 
-use gpui::{BoxShadow, Div, ElementId, Hsla, Pixels, Rgba, point, px};
+use gpui::{BoxShadow, Div, ElementId, Hsla, Pixels, Rems, Rgba, Window, point, px, rems};
 use gpui_kit::component::{Icon, IconName, Theme, ThemeMode};
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
@@ -411,15 +411,44 @@ pub fn elev_dialog() -> Vec<BoxShadow> {
 }
 
 // --- Type roles
+//
+// The app uses three text sizes only, expressed in rems against the
+// 16 px root: captions/details, body text, and titles. At 100% they are
+// 12, 13 and 15 px; the font size setting scales the window rem size so
+// the three tiers grow and shrink together (see [`set_font_scale`]).
 
-/// Font size for captions, details and helper values.
-pub const FS_12: Pixels = px(12.);
-/// Font size for body text, rows and settings.
-pub const FS_13: Pixels = px(13.);
-/// Font size for list names and dialog text.
-pub const FS_14: Pixels = px(14.);
-/// Font size for dialog, preview and window titles.
-pub const FS_15: Pixels = px(15.);
+/// Font size for captions, details and helper values (12 px at 100%).
+pub const FS_12: Rems = rems(0.75);
+/// Font size for body text, rows and settings (13 px at 100%).
+pub const FS_13: Rems = rems(0.8125);
+/// Font size for dialog, preview and window titles (15 px at 100%).
+pub const FS_15: Rems = rems(0.9375);
+
+static FONT_SCALE: LazyLock<RwLock<f32>> = LazyLock::new(|| RwLock::new(1.0));
+
+/// Current interface font scale (1.0 at 100%).
+pub fn font_scale() -> f32 {
+    match FONT_SCALE.read() {
+        Ok(scale) => *scale,
+        Err(e) => *e.into_inner(),
+    }
+}
+
+/// Apply a font size percentage: scale the window rem size (which every
+/// rem text size resolves against) and the gpui-kit base font sizes, so
+/// library menus and dialogs scale with the app's own text.
+pub fn set_font_scale(window: &mut Window, cx: &mut App, percent: u32) {
+    let scale = (percent as f32 / 100.).clamp(0.8, 1.3);
+    match FONT_SCALE.write() {
+        Ok(mut guard) => *guard = scale,
+        Err(e) => *e.into_inner() = scale,
+    }
+    window.set_rem_size(px(16.) * scale);
+    Theme::update(cx, |theme| {
+        theme.font_size = px(16.) * scale;
+        theme.mono_font_size = px(12.) * scale;
+    });
+}
 
 /// Dialog or preview title: 15 px semibold.
 pub fn type_title<E: Styled>(el: E) -> E {
@@ -546,8 +575,8 @@ pub fn apply(cx: &mut App) {
     Theme::update(cx, |theme| {
         theme.font_family = DEFAULT_FONT.into();
         theme.mono_font_family = "Cascadia Mono".into();
-        theme.font_size = px(16.);
-        theme.mono_font_size = px(12.);
+        theme.font_size = px(16.) * font_scale();
+        theme.mono_font_size = px(12.) * font_scale();
         theme.radius = R_8;
         theme.radius_lg = R_12;
         theme.window_radius = R_12;
@@ -632,11 +661,31 @@ pub enum ButtonKind {
     Quiet,
     /// Quiet but greyed out and inert, for disabled buttons in a toolbar group.
     QuietDisabled,
+    /// Segment of an action badge group: keeps the standard look (hover
+    /// wash) but drops its own border and radius for the group's outline.
+    JoinedStandard,
+    /// Action-group segment filled with the accent (see above).
+    JoinedPrimary,
+    /// Action-group segment filled with the danger color (see above).
+    JoinedDanger,
+    /// Action-group segment greyed out and inert (see above).
+    JoinedDisabled,
 }
 
 /// Shared size and radius for a toolbar button.
 fn button_base(id: impl Into<ElementId>, kind: ButtonKind) -> Stateful<Div> {
     let quiet = matches!(kind, ButtonKind::Quiet | ButtonKind::QuietDisabled);
+    // Group segments (quiet or joined) take the group's shared radius
+    // instead of their own; joined segments keep the wider action padding.
+    let square = matches!(
+        kind,
+        ButtonKind::Quiet
+            | ButtonKind::QuietDisabled
+            | ButtonKind::JoinedStandard
+            | ButtonKind::JoinedPrimary
+            | ButtonKind::JoinedDanger
+            | ButtonKind::JoinedDisabled
+    );
     div()
         .id(id)
         .h(H_CTL_SM)
@@ -645,37 +694,39 @@ fn button_base(id: impl Into<ElementId>, kind: ButtonKind) -> Stateful<Div> {
         .flex_none()
         .items_center()
         .justify_center()
-        .rounded(if quiet { px(0.) } else { R_8 })
+        .rounded(if square { px(0.) } else { R_8 })
         .whitespace_nowrap()
-        .text_size(px(12.))
+        .text_size(rems(0.75))
 }
 
 /// Icon color that matches a button kind.
 fn button_icon_color(kind: ButtonKind) -> Rgba {
     match kind {
-        ButtonKind::Primary => on_signal(),
-        ButtonKind::Danger => on_danger(),
-        ButtonKind::Disabled | ButtonKind::QuietDisabled => text_disabled(),
-        ButtonKind::Standard | ButtonKind::Quiet => text(),
+        ButtonKind::Primary | ButtonKind::JoinedPrimary => on_signal(),
+        ButtonKind::Danger | ButtonKind::JoinedDanger => on_danger(),
+        ButtonKind::Disabled | ButtonKind::QuietDisabled | ButtonKind::JoinedDisabled => {
+            text_disabled()
+        }
+        ButtonKind::Standard | ButtonKind::Quiet | ButtonKind::JoinedStandard => text(),
     }
 }
 
 /// Apply the fill, outline, hover, and text styles of a button kind.
 fn style_button(el: Stateful<Div>, kind: ButtonKind) -> Stateful<Div> {
     match kind {
-        ButtonKind::Primary => el
+        ButtonKind::Primary | ButtonKind::JoinedPrimary => el
             .cursor_pointer()
             .bg(signal())
             .text_color(on_signal())
             .hover(|s| s.bg(accent_hover()))
             .active(|s| s.bg(accent_pressed())),
-        ButtonKind::Danger => el
+        ButtonKind::Danger | ButtonKind::JoinedDanger => el
             .cursor_pointer()
             .bg(danger())
             .text_color(on_danger())
             .hover(|s| s.bg(danger_hover()))
             .active(|s| s.bg(danger_active())),
-        ButtonKind::Disabled => el
+        ButtonKind::Disabled | ButtonKind::JoinedDisabled => el
             .bg(alpha(current().ink, 0.10))
             .text_color(text_disabled()),
         ButtonKind::Standard => el
@@ -685,7 +736,7 @@ fn style_button(el: Stateful<Div>, kind: ButtonKind) -> Stateful<Div> {
             .text_color(text())
             .hover(|s| s.bg(wash()))
             .active(|s| s.bg(wash_strong())),
-        ButtonKind::Quiet => el
+        ButtonKind::Quiet | ButtonKind::JoinedStandard => el
             .cursor_pointer()
             .text_color(text())
             .hover(|s| s.bg(wash_strong()))

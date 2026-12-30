@@ -1,6 +1,6 @@
 //! Worker message handling for `PergoApp::drain`.
 
-use super::super::{JobKind, PergoApp, ToastAction, cleaner_label, plural};
+use super::super::{JobKind, Modal, PergoApp, Tab, ToastAction, cleaner_label, plural};
 use crate::base::cancel;
 use crate::base::config::AutoSelect;
 use crate::base::util;
@@ -15,12 +15,19 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// Messages one drain tick may process before yielding to the poll loop.
+/// Bounds the work a verbose job (a cargo build can emit thousands of
+/// lines in a burst) can pile onto one UI tick; anything past the budget
+/// stays queued for the next tick a few milliseconds later, in order.
+const DRAIN_BATCH: usize = 500;
+
 impl PergoApp {
     /// Handle messages from background workers. Returns true when any message
     /// arrived.
     pub(super) fn drain(&mut self, cx: &mut Context<Self>) -> bool {
         let mut any = false;
         let mut release_info_seen = false;
+        let mut processed = 0usize;
         while let Ok(m) = self.rx.try_recv() {
             any = true;
             match m {
@@ -59,6 +66,7 @@ impl PergoApp {
                     if !lookup.is_empty() {
                         release::spawn_lookup(self.tx.clone(), lookup);
                     }
+                    self.mark_installed_candidates();
                     self.load_missing_icons();
                 }
                 AppMsg::ScanError(e) => {
@@ -138,6 +146,7 @@ impl PergoApp {
                 }
                 AppMsg::InstalledSource { source, result } => {
                     self.on_installed_source(&source, result);
+                    self.mark_installed_candidates();
                 }
                 AppMsg::InstalledScanDone => self.on_installed_scan_done(),
                 AppMsg::LeftoversStarted { names } => self.on_leftovers_started(&names),
@@ -179,6 +188,81 @@ impl PergoApp {
                     self.themes = list;
                     self.themes_loading = false;
                     self.themes_loaded = true;
+                }
+                AppMsg::Fonts(list) => {
+                    self.fonts = list;
+                    self.fonts_loading = false;
+                }
+                AppMsg::SupplyChainProbed(statuses) => {
+                    *self.supply_chain_cache.borrow_mut() = Some(statuses);
+                    self.supply_chain_probing = false;
+                }
+                AppMsg::SupplyChainApplied { result } => {
+                    self.supply_chain_busy = false;
+                    *self.supply_chain_cache.borrow_mut() = None;
+                    self.supply_chain_probing = true;
+                    super::super::workers::spawn_supply_probe(self.tx.clone());
+                    match result {
+                        Ok(message) => {
+                            self.persist_supply_chain_days();
+                            self.push_log(message.clone());
+                            self.show_toast(message, None, Duration::from_millis(3000), cx);
+                        }
+                        Err(error) => {
+                            self.log_error(&error);
+                            self.show_toast(error, None, Duration::from_millis(3600), cx);
+                        }
+                    }
+                }
+                AppMsg::RuntimeToolLoaded { tool, state } => {
+                    match state {
+                        Some(new_state) => {
+                            if let Some(existing) =
+                                self.runtimes.iter_mut().find(|t| t.tool == tool)
+                            {
+                                *existing = new_state;
+                            } else {
+                                self.runtimes.push(new_state);
+                            }
+                        }
+                        None => self.runtimes.retain(|t| t.tool != tool),
+                    }
+                    let order = crate::sources::runtimes::TOOL_IDS;
+                    self.runtimes.sort_by_key(|t| {
+                        order
+                            .iter()
+                            .position(|id| *id == t.tool)
+                            .unwrap_or(usize::MAX)
+                    });
+                    if !self.runtimes.iter().any(|t| t.tool == self.runtime_tool) {
+                        self.runtime_tool = self
+                            .runtimes
+                            .first()
+                            .map_or_else(String::new, |t| t.tool.to_string());
+                    }
+                    self.runtimes_pending = self.runtimes_pending.saturating_sub(1);
+                    if self.runtimes_pending == 0 {
+                        self.runtimes_loading = false;
+                        self.runtimes_loaded = true;
+                        self.push_log("Runtimes scan finished.".to_string());
+                    }
+                }
+                AppMsg::RuntimeAvailable { tool, sections } => {
+                    if matches!(&self.modal, Some(Modal::RuntimeInstall(t)) if *t == tool) {
+                        self.runtime_available = sections;
+                    }
+                    self.runtime_available_loading = false;
+                }
+                AppMsg::RuntimeActionDone { label, result } => {
+                    self.runtime_action_busy = false;
+                    self.runtime_pending_uninstall.clear();
+                    match result {
+                        Ok(()) => self.push_log(format!("{label} finished.")),
+                        Err(e) => self.log_error(format!("{label} failed: {e}")),
+                    }
+                    self.runtimes_loading = true;
+                    self.runtimes_pending = crate::sources::runtimes::TOOL_IDS.len();
+                    super::super::workers::spawn_runtime_scan(&self.tx);
                 }
                 AppMsg::JunkGroups(groups) => {
                     self.busy = None;
@@ -469,6 +553,12 @@ impl PergoApp {
                         .retain(|p| !(p.source == source && p.id == id));
                     self.bump_installed_generation();
                     self.bump_packages_generation();
+                    // The row was just dropped from the lists above, so
+                    // record its new state on any matching search result
+                    // directly: installed after install/upgrade, and
+                    // installable again after uninstall.
+                    let installed_now = !matches!(self.job, JobKind::Uninstall);
+                    self.mark_candidate_installed(&source, &id, installed_now);
                     if matches!(
                         self.job,
                         JobKind::Upgrade
@@ -536,7 +626,19 @@ impl PergoApp {
                         self.set_cleaner_scanned(kind, false);
                         self.start_cleaner_scan(kind);
                     }
+                    // A manager installed through winget from the Runtimes
+                    // sidebar should appear without a restart or manual
+                    // refresh.
+                    if self.tab == Tab::Runtimes {
+                        self.runtimes_loading = true;
+                        self.runtimes_pending = crate::sources::runtimes::TOOL_IDS.len();
+                        super::super::workers::spawn_runtime_scan(&self.tx);
+                    }
                 }
+            }
+            processed += 1;
+            if processed >= DRAIN_BATCH {
+                break;
             }
         }
         // The poll loop calls drain on every tick, so a prompt deferred
@@ -549,10 +651,14 @@ impl PergoApp {
             self.refresh_upgrade_status();
         }
         self.flush_auto_log();
+        // Runs every poll tick, so scrolling the log (wheel or scrollbar)
+        // pauses/resumes follow and an idle-paused log resumes by itself,
+        // even with no new messages.
+        let follow_changed = self.sync_log_follow();
         self.show_next_installer_prompt();
         if any {
             self.maybe_start_next_queued(cx);
         }
-        any
+        any || follow_changed
     }
 }

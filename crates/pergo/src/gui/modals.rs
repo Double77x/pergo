@@ -45,7 +45,7 @@ pub(super) fn modal_list_height(viewport_height: f32, chrome_height: f32) -> Pix
 /// Muted body text inside a modal.
 pub(super) fn modal_text(text: impl Into<SharedString>) -> Div {
     div()
-        .text_size(px(13.))
+        .text_size(rems(0.8125))
         .text_color(theme::text_muted())
         .child(text.into())
 }
@@ -55,9 +55,6 @@ impl PergoApp {
     pub(super) fn dismiss_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.modal.clone() {
             None => {}
-            Some(Modal::Fonts) => {
-                self.open_settings_page(super::settings::SettingsPage::Appearance, window, cx);
-            }
             Some(Modal::ClearAppCache) => {
                 self.open_settings_page(super::settings::SettingsPage::General, window, cx);
             }
@@ -95,7 +92,6 @@ impl PergoApp {
     ) -> Div {
         let panel = match modal {
             Modal::Settings => self.render_settings(window, cx),
-            Modal::Fonts => self.render_fonts(cx),
             Modal::Confirm => self.render_confirm(cx),
             Modal::ClearAppCache => Self::render_clear_app_cache_confirm(cx),
             Modal::ClearUninstalls => Self::render_clear_uninstalls_confirm(cx),
@@ -114,6 +110,9 @@ impl PergoApp {
             Modal::InstallerTypeChanged(pkg) => {
                 self.render_installer_type_changed_confirm(&pkg, cx)
             }
+            Modal::RuntimeInstall(tool) => self.render_runtime_install_modal(&tool, window, cx),
+            Modal::RuntimeManagers => self.render_runtime_managers_modal(cx),
+            Modal::RuntimeRemove(list) => Self::render_runtime_remove_confirm(&list, cx),
         };
         div()
             .absolute()
@@ -184,7 +183,7 @@ impl PergoApp {
                 crate::ui::theme::type_mono(
                     crate::ui::widgets::truncated_text("app-cache-path", folder),
                 )
-                .text_size(px(12.))
+                .text_size(rems(0.75))
                 .text_color(theme::text_subtle()),
             )
             .child(

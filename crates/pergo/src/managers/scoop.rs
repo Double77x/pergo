@@ -3,6 +3,14 @@ use crate::managers::{PackageManager, command, metadata, run_checked, strip_ansi
 
 pub struct Scoop;
 
+/// `scoop <verb> <id>` through `cmd /c` (scoop is a PowerShell shim) for the
+/// install, update, and uninstall paths.
+fn run_verb(verb: &str, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+    let mut cmd = command("cmd");
+    cmd.args(["/c", "scoop", verb, &pkg.id]);
+    run_checked(&mut cmd, out)
+}
+
 impl PackageManager for Scoop {
     fn name(&self) -> &'static str {
         "scoop"
@@ -50,19 +58,13 @@ impl PackageManager for Scoop {
         run_checked(&mut cmd, out).map(|()| true)
     }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        let mut cmd = command("cmd");
-        cmd.args(["/c", "scoop", "update", &pkg.id]);
-        run_checked(&mut cmd, out)
+        run_verb("update", pkg, out)
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        let mut cmd = command("cmd");
-        cmd.args(["/c", "scoop", "install", &pkg.id]);
-        run_checked(&mut cmd, out)
+        run_verb("install", pkg, out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        let mut cmd = command("cmd");
-        cmd.args(["/c", "scoop", "uninstall", &pkg.id]);
-        run_checked(&mut cmd, out)
+        run_verb("uninstall", pkg, out)
     }
 }
 

@@ -163,7 +163,7 @@ impl PergoApp {
             Tab::Installed => self.render_installed_preview(cx),
             Tab::Install => self.render_install_preview(cx),
             Tab::Caches => self.render_cache_preview(cx),
-            Tab::Autorun | Tab::Tools => return None,
+            Tab::Autorun | Tab::Tools | Tab::Runtimes => return None,
         };
         let progress = sample.progress.clamp(0.0, 1.0);
         let width = preview_width(self.viewport_width);
@@ -234,6 +234,7 @@ impl PergoApp {
                     .flex_1()
                     .min_w_0()
                     .whitespace_nowrap()
+                    .text_center()
                     .text_size(theme::FS_12)
                     .text_color(theme::text_muted())
                     .child(format!(

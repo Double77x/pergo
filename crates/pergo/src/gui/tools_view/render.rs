@@ -6,7 +6,9 @@ use crate::base::util;
 use crate::cleanup::cleaner::CleanKind;
 use crate::system::tools::{self, TOOLS};
 use crate::ui::theme::{self, ButtonKind};
-use crate::ui::widgets::{rail_row, toolbar_group, truncated_text};
+use crate::ui::widgets::{
+    group_segment_end, group_segment_start, rail_row, toolbar_group, truncated_text,
+};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName};
@@ -83,7 +85,7 @@ impl PergoApp {
                     page.label(),
                 )
                 .flex_1()
-                .text_size(px(13.))
+                .text_size(rems(0.8125))
                 .font_weight(if active {
                     FontWeight::SEMIBOLD
                 } else {
@@ -98,7 +100,7 @@ impl PergoApp {
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(12.))
+                    .text_size(rems(0.75))
                     .text_color(theme::text_subtle())
                     .child(count),
             )
@@ -232,7 +234,7 @@ impl PergoApp {
         let toolbar = toolbar("Windows tools").child(self.filter_box()).child(
             div()
                 .flex_none()
-                .text_size(px(12.))
+                .text_size(rems(0.75))
                 .text_color(theme::text_subtle())
                 .child(count),
         );
@@ -283,12 +285,12 @@ impl PergoApp {
                             .gap(theme::GAP_XS)
                             .child(
                                 truncated_text(("tool-name", i), tool.name)
-                                    .text_size(px(13.))
+                                    .text_size(rems(0.8125))
                                     .text_color(theme::text()),
                             )
                             .child(
                                 truncated_text(("tool-detail", i), tool.detail)
-                                    .text_size(px(12.))
+                                    .text_size(rems(0.75))
                                     .text_color(theme::text_subtle()),
                             ),
                     )
@@ -319,41 +321,45 @@ impl PergoApp {
             });
         let toolbar = toolbar("Broken entries")
             .child(self.filter_box())
-            .child(
-                theme::button_with_icon(
-                    "broken-scan",
-                    AssetIconName::ScanSearch,
-                    "Scan",
-                    // Read-only scan: a running job does not disable it;
-                    // another lightweight scan does.
-                    if self.busy.is_some() {
-                        ButtonKind::Disabled
-                    } else {
-                        ButtonKind::Standard
-                    },
+            .child(toolbar_group(vec![
+                group_segment_start(
+                    theme::button_with_icon(
+                        "broken-scan",
+                        AssetIconName::ScanSearch,
+                        "Scan",
+                        // Read-only scan: a running job does not disable it;
+                        // another lightweight scan does.
+                        if self.busy.is_some() {
+                            ButtonKind::JoinedDisabled
+                        } else {
+                            ButtonKind::JoinedStandard
+                        },
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.start_broken_scan();
+                        cx.notify();
+                    })),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.start_broken_scan();
-                    cx.notify();
-                })),
-            )
-            .child(
-                theme::button_with_icon(
-                    "broken-remove",
-                    AssetIconName::Trash,
-                    "Remove selected",
-                    if busy || selected == 0 {
-                        ButtonKind::Disabled
-                    } else {
-                        ButtonKind::Danger
-                    },
+                .into_any_element(),
+                group_segment_end(
+                    theme::button_with_icon(
+                        "broken-remove",
+                        AssetIconName::Trash,
+                        "Remove selected",
+                        if busy || selected == 0 {
+                            ButtonKind::JoinedDisabled
+                        } else {
+                            ButtonKind::JoinedDanger
+                        },
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !this.is_busy() {
+                            this.start_broken_entry_delete(cx);
+                        }
+                    })),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if !this.is_busy() {
-                        this.start_broken_entry_delete(cx);
-                    }
-                })),
-            )
+                .into_any_element(),
+            ]))
             .child(toolbar_group(vec![
                 theme::button_with_icon(
                     "broken-toggle-all",
@@ -461,7 +467,7 @@ impl PergoApp {
                                 .gap(theme::GAP_XS)
                                 .child(
                                     truncated_text(("broken-name", i), entry.name.clone())
-                                        .text_size(px(13.))
+                                        .text_size(rems(0.8125))
                                         .text_color(theme::text()),
                                 )
                                 .child(
@@ -469,7 +475,7 @@ impl PergoApp {
                                         ("broken-reason", i),
                                         format!("{} · {}", entry.reason, meta),
                                     )
-                                    .text_size(px(12.))
+                                    .text_size(rems(0.75))
                                     .text_color(theme::text_subtle()),
                                 ),
                         ),
