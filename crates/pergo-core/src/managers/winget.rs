@@ -8,10 +8,12 @@
 
 use crate::base::model::{InstalledItem, Package, RegistryRef};
 use crate::managers::{
-    PackageManager, command, metadata, run_streaming, run_streaming_unelevated, strip_ansi,
+    PackageManager, command, metadata, run_checked, run_streaming, run_streaming_unelevated,
+    strip_ansi,
 };
 use crate::system::registry::{Root, View};
 use std::collections::HashSet;
+use std::io::Read as _;
 
 /// One installed package from `winget list --details`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -102,6 +104,9 @@ impl PackageManager for Winget {
         Ok(false)
     }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        if is_rustup_package(pkg) {
+            return install_rustup(pkg, out);
+        }
         run_winget_with_retries(
             &mut || upgrade_command(pkg, false),
             &mut || upgrade_command(pkg, true),
@@ -110,6 +115,9 @@ impl PackageManager for Winget {
         )
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        if is_rustup_package(pkg) {
+            return install_rustup(pkg, out);
+        }
         let (status, mut first) = run_attempt(&mut || install_command(pkg), false, out)?;
         if status.success() {
             return Ok(());
@@ -117,7 +125,14 @@ impl PackageManager for Winget {
         if status.code() == Some(ADMIN_CONTEXT_NOT_PERMITTED) {
             // User-scope package refused from an administrator context:
             // retry once without administrator rights.
-            let (retry_status, mut retry) = run_attempt(&mut || install_command(pkg), true, out)?;
+            let (retry_status, mut retry) =
+                match run_attempt(&mut || install_command(pkg), true, out) {
+                    Ok(pair) => pair,
+                    Err(e) => {
+                        let message = first.error(status.code(), out);
+                        return Err(format!("{message} (unelevated retry could not start: {e})"));
+                    }
+                };
             if retry_status.success() {
                 return Ok(());
             }
@@ -279,7 +294,13 @@ fn run_winget_with_retries(
     let mut code = status.code();
     if code == Some(ADMIN_CONTEXT_NOT_PERMITTED) || current.admin_context {
         unelevated = true;
-        let (retry_status, retry) = run_attempt(&mut by_id, true, out)?;
+        let (retry_status, retry) = match run_attempt(&mut by_id, true, out) {
+            Ok(pair) => pair,
+            Err(e) => {
+                let message = current.error(code, out);
+                return Err(format!("{message} (unelevated retry could not start: {e})"));
+            }
+        };
         if retry_status.success() {
             return Ok(());
         }
@@ -360,6 +381,88 @@ fn uninstall_command(pkg: &Package, by_name: bool) -> std::process::Command {
         "--disable-interactivity",
     ]);
     cmd
+}
+
+/// Winget package id of the Rustup installer.
+const RUSTUP_PACKAGE_ID: &str = "Rustlang.Rustup";
+
+/// True for the Rustup package, whose installer needs special handling.
+fn is_rustup_package(pkg: &Package) -> bool {
+    pkg.id.trim().eq_ignore_ascii_case(RUSTUP_PACKAGE_ID)
+}
+
+/// Download URL of `rustup-init.exe` for one Rust host architecture,
+/// optionally pinned to a Rustup release version (the winget `--version`
+/// the user picked) instead of the latest from `dist`.
+fn rustup_init_url(arch: &str, version: &str) -> Option<String> {
+    let target = match arch {
+        "x86_64" => "x86_64-pc-windows-msvc",
+        "aarch64" => "aarch64-pc-windows-msvc",
+        "x86" => "i686-pc-windows-msvc",
+        _ => return None,
+    };
+    let version = version.trim();
+    if version.is_empty() {
+        Some(format!(
+            "https://static.rust-lang.org/rustup/dist/{target}/rustup-init.exe"
+        ))
+    } else {
+        Some(format!(
+            "https://static.rust-lang.org/rustup/archive/{version}/{target}/rustup-init.exe"
+        ))
+    }
+}
+
+/// Install (or update) Rustup by running `rustup-init.exe -y` directly.
+///
+/// Winget launches that console installer without `CREATE_NO_WINDOW`, so
+/// it allocates its own terminal window and its output never reaches
+/// Pergo's log. Running it here keeps it hidden (the shared streaming
+/// path sets `CREATE_NO_WINDOW`, pipes stdio, and nulls stdin) and
+/// streams everything into the log like any other job.
+fn install_rustup(pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+    fn run(pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        let url = rustup_init_url(std::env::consts::ARCH, &pkg.available)
+            .ok_or_else(|| format!("no rustup-init for architecture {}", std::env::consts::ARCH))?;
+        let dest =
+            std::env::temp_dir().join(format!("pergo-rustup-init-{}.exe", std::process::id()));
+        let dest_text = dest.to_string_lossy().into_owned();
+        let _ = std::fs::remove_file(&dest);
+        out("Downloading rustup-init…".to_string());
+        let mut curl = command("curl.exe");
+        curl.args([
+            "-fsSL",
+            "--retry",
+            "1",
+            "--max-time",
+            "600",
+            "-o",
+            dest_text.as_str(),
+            url.as_str(),
+        ]);
+        let downloaded = run_streaming(&mut curl, out);
+        let result = (|| -> Result<(), String> {
+            let status = downloaded?;
+            if !status.success() {
+                return Err(format!("rustup-init download failed ({status})"));
+            }
+            let mut file = std::fs::File::open(&dest)
+                .map_err(|e| format!("could not read the rustup-init download: {e}"))?;
+            let mut magic = [0u8; 2];
+            let mz = file.read_exact(&mut magic).is_ok() && &magic == b"MZ";
+            drop(file);
+            if !mz {
+                return Err("The rustup-init download is not a valid exe.".to_string());
+            }
+            out("Installing Rustup…".to_string());
+            let mut cmd = crate::base::util::hidden_command(&dest_text);
+            cmd.arg("-y");
+            run_checked(&mut cmd, out)
+        })();
+        let _ = std::fs::remove_file(&dest);
+        result
+    }
+    run(pkg, out)
 }
 
 fn find_substr(hay: &[char], needle: &str) -> Option<usize> {
@@ -667,8 +770,8 @@ mod tests {
         ADMIN_CONTEXT_NOT_PERMITTED, INSTALLER_TYPE_CHANGED, INSTALLER_TYPE_CHANGED_MESSAGE,
         NO_INSTALLED_PACKAGE, UNINSTALL_FAILED, UpgradeAttempt, WINGET_UNINSTALL_FAILED_MESSAGE,
         WingetInstalled, install_command, is_admin_context, is_installer_type_changed,
-        is_no_installed_package, is_winget_owned, local_identifier_ref, parse_details,
-        uninstall_command, upgrade_command,
+        is_no_installed_package, is_rustup_package, is_winget_owned, local_identifier_ref,
+        parse_details, rustup_init_url, uninstall_command, upgrade_command,
     };
     use crate::base::model::Package;
     use crate::system::registry::{Root, View};
@@ -790,6 +893,47 @@ mod tests {
             error,
             "exit code Some(-1978335100): Install failed with error 0x80070005"
         );
+    }
+
+    #[test]
+    fn rustup_package_is_matched_case_insensitively_with_trim() {
+        let rustup = |id: &str| Package {
+            name: "Rustup".to_string(),
+            id: id.to_string(),
+            current: String::new(),
+            available: String::new(),
+            source: "winget".to_string(),
+            selected: false,
+        };
+        assert!(is_rustup_package(&rustup("Rustlang.Rustup")));
+        assert!(is_rustup_package(&rustup(" rustlang.rustup ")));
+        assert!(!is_rustup_package(&rustup("Rustlang.Rustup2")));
+        assert!(!is_rustup_package(&rustup("schniz.fnm")));
+    }
+
+    #[test]
+    fn rustup_init_url_maps_known_architectures() {
+        assert_eq!(
+            rustup_init_url("x86_64", "").as_deref(),
+            Some("https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe")
+        );
+        assert_eq!(
+            rustup_init_url("aarch64", " ").as_deref(),
+            Some(
+                "https://static.rust-lang.org/rustup/dist/aarch64-pc-windows-msvc/rustup-init.exe"
+            )
+        );
+        assert_eq!(
+            rustup_init_url("x86", "").as_deref(),
+            Some("https://static.rust-lang.org/rustup/dist/i686-pc-windows-msvc/rustup-init.exe")
+        );
+        assert_eq!(
+            rustup_init_url("x86_64", "1.29.0").as_deref(),
+            Some(
+                "https://static.rust-lang.org/rustup/archive/1.29.0/x86_64-pc-windows-msvc/rustup-init.exe"
+            )
+        );
+        assert_eq!(rustup_init_url("riscv64", ""), None);
     }
 
     #[test]

@@ -441,12 +441,18 @@ fn env_block(entries: &[(std::ffi::OsString, Option<std::ffi::OsString>)]) -> Ve
 /// A primary token for the interactive user without administrator rights:
 /// a duplicate of the Explorer shell token (already medium integrity
 /// with the session's groups), falling back to a restricted LUA token
-/// derived from this process when Explorer is not running.
+/// derived from this process when Explorer is not running. The flag
+/// says the token may go through `CreateProcessWithTokenW`: from an
+/// elevated caller `CreateProcessAsUserW` fails with
+/// `ERROR_PRIVILEGE_NOT_HELD` (0x80070522) even with
+/// `SeImpersonatePrivilege` enabled, while `WithTokenW` works with the
+/// Explorer token. Restricted LUA tokens are rejected by `WithTokenW`,
+/// so they keep the `AsUser` path.
 #[cfg(windows)]
-fn unelevated_token() -> Result<windows::Win32::Foundation::HANDLE, String> {
+fn unelevated_token() -> Result<(windows::Win32::Foundation::HANDLE, bool), String> {
     match explorer_token() {
-        Ok(token) => Ok(token),
-        Err(_) => restricted_token(),
+        Ok(token) => Ok((token, true)),
+        Err(_) => restricted_token().map(|token| (token, false)),
     }
 }
 
@@ -519,6 +525,58 @@ fn explorer_token() -> Result<windows::Win32::Foundation::HANDLE, String> {
     Ok(duplicated)
 }
 
+/// Enable the privileges `CreateProcessAsUserW` needs on this process's
+/// token when they are assigned but disabled, as they are in an elevated
+/// administrator token. Without this the call fails with
+/// `ERROR_PRIVILEGE_NOT_HELD` (0x80070522) and the unelevated retry never
+/// starts. Absent privileges (a standard medium-integrity token) are
+/// simply not enabled; the spawn then reports its own error.
+#[cfg(windows)]
+fn enable_create_process_privileges() {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, LUID};
+    use windows::Win32::Security::{
+        AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED,
+        TOKEN_ACCESS_MASK, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
+    };
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use windows::core::PWSTR;
+    let mut token = HANDLE::default();
+    #[allow(unsafe_code)]
+    if unsafe {
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_ACCESS_MASK(TOKEN_ADJUST_PRIVILEGES.0 | TOKEN_QUERY.0),
+            &raw mut token,
+        )
+    }
+    .is_err()
+    {
+        return;
+    }
+    for name in ["SeImpersonatePrivilege", "SeAssignPrimaryTokenPrivilege"] {
+        let mut luid = LUID::default();
+        let mut wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        #[allow(unsafe_code)]
+        if unsafe { LookupPrivilegeValueW(None, PWSTR(wide.as_mut_ptr()), &raw mut luid) }.is_err()
+        {
+            continue;
+        }
+        let privileges = TOKEN_PRIVILEGES {
+            PrivilegeCount: 1,
+            Privileges: [LUID_AND_ATTRIBUTES {
+                Luid: luid,
+                Attributes: SE_PRIVILEGE_ENABLED,
+            }],
+        };
+        #[allow(unsafe_code)]
+        let _ = unsafe {
+            AdjustTokenPrivileges(token, false, Some(&raw const privileges), 0, None, None)
+        };
+    }
+    #[allow(unsafe_code)]
+    let _ = unsafe { CloseHandle(token) };
+}
+
 #[cfg(windows)]
 fn restricted_token() -> Result<windows::Win32::Foundation::HANDLE, String> {
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -570,14 +628,16 @@ fn run_streaming_unelevated_windows(
         PSID, SID_AND_ATTRIBUTES, SetTokenInformation, TOKEN_MANDATORY_LABEL, TokenIntegrityLevel,
     };
     use windows::Win32::System::Threading::{
-        CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, GetExitCodeProcess,
-        PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW, WaitForSingleObject,
+        CREATE_NO_WINDOW, CREATE_PROCESS_LOGON_FLAGS, CREATE_UNICODE_ENVIRONMENT,
+        CreateProcessAsUserW, CreateProcessWithTokenW, GetExitCodeProcess, PROCESS_INFORMATION,
+        STARTF_USESTDHANDLES, STARTUPINFOW, WaitForSingleObject,
     };
     use windows::core::PWSTR;
 
     if cancel::is_cancelled() {
         return Err("stopped".to_string());
     }
+    enable_create_process_privileges();
     let program = cmd.get_program().to_string_lossy().into_owned();
     let mut command_line: String = quote_arg(&program);
     for arg in cmd.get_args() {
@@ -608,7 +668,7 @@ fn run_streaming_unelevated_windows(
         let err = |what: &str, e: windows::core::Error| {
             format!("could not start {program} unelevated ({what}): {e}")
         };
-        let restricted = unelevated_token()
+        let (restricted, use_with_token) = unelevated_token()
             .map_err(|e| format!("could not start {program} unelevated (token): {e}"))?;
         // Drop the integrity label to medium (S-1-16-8192) as well, so the
         // child also loses high-integrity-only access paths.
@@ -653,23 +713,46 @@ fn run_streaming_unelevated_windows(
             });
         #[allow(unsafe_code)]
         let spawned = unsafe {
-            CreateProcessAsUserW(
-                Some(restricted),
-                windows::core::PCWSTR::null(),
-                Some(PWSTR(command_line_wide.as_mut_ptr())),
-                None,
-                None,
-                true,
-                CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
-                Some(env_wide.as_ptr().cast::<core::ffi::c_void>()),
-                current_dir,
-                &raw const startup,
-                process_info,
-            )
+            if use_with_token {
+                CreateProcessWithTokenW(
+                    restricted,
+                    CREATE_PROCESS_LOGON_FLAGS(0),
+                    windows::core::PCWSTR::null(),
+                    Some(PWSTR(command_line_wide.as_mut_ptr())),
+                    CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                    Some(env_wide.as_ptr().cast::<core::ffi::c_void>()),
+                    current_dir,
+                    &raw const startup,
+                    process_info,
+                )
+            } else {
+                CreateProcessAsUserW(
+                    Some(restricted),
+                    windows::core::PCWSTR::null(),
+                    Some(PWSTR(command_line_wide.as_mut_ptr())),
+                    None,
+                    None,
+                    true,
+                    CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                    Some(env_wide.as_ptr().cast::<core::ffi::c_void>()),
+                    current_dir,
+                    &raw const startup,
+                    process_info,
+                )
+            }
         };
         #[allow(unsafe_code)]
         let _ = unsafe { CloseHandle(restricted) };
-        spawned.map_err(|e| err("CreateProcessAsUser", e))
+        spawned.map_err(|e| {
+            err(
+                if use_with_token {
+                    "CreateProcessWithTokenW"
+                } else {
+                    "CreateProcessAsUser"
+                },
+                e,
+            )
+        })
     };
     let spawned = spawn(&mut process_info);
     drop(out_writer);
@@ -811,6 +894,9 @@ fn forward_line(text: &str) -> String {
     // Some Windows tools write UTF-16LE text. Drop NUL bytes so the ASCII
     // text stays readable in the log.
     let text = text.replace('\0', "");
+    // Drop the line terminator first: with CRLF endings the segment after
+    // the last '\r' would be just "\n", losing the whole line.
+    let text = text.trim_end_matches(['\r', '\n']);
     let last = text.rsplit('\r').next().unwrap_or("");
     strip_ansi(last).trim_end().to_string()
 }
@@ -966,6 +1052,14 @@ mod tests {
         );
         assert_eq!(forward_line("\r\n"), "");
         assert_eq!(forward_line("  indented output  \n"), "  indented output");
+        // CRLF-terminated lines keep their text (cmd.exe and other
+        // Windows tools write these; the final segment after the '\r'
+        // would otherwise be just the '\n').
+        assert_eq!(forward_line("plain line\r\n"), "plain line");
+        assert_eq!(
+            forward_line("Building 1/450\rBuilding 450/450\r\n"),
+            "Building 450/450"
+        );
     }
 
     #[test]
@@ -1113,6 +1207,40 @@ mod tests {
             assert!(elapsed < Duration::from_secs(5), "stop took {elapsed:?}");
         }
         let _ = handle.join();
+        cancel::reset();
+    }
+
+    /// Needs a token holding `SeImpersonatePrivilege` (an elevated admin
+    /// shell): a medium-integrity test process cannot enable a privilege
+    /// it was never assigned, so `CreateProcessAsUser` fails there.
+    /// Run with `cargo test -- --ignored unelevated` from an admin shell.
+    #[test]
+    #[ignore = "needs an elevated token with SeImpersonatePrivilege"]
+    fn unelevated_child_streams_output() {
+        use crate::base::cancel::{self, TEST_LOCK};
+        use std::cell::RefCell;
+        use std::process::Command;
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        cancel::reset();
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", "echo unelevated-ok"]);
+        let lines: RefCell<Vec<String>> = RefCell::new(Vec::new());
+        let Ok(status) = super::run_streaming_unelevated(&cmd, &mut |line| {
+            lines.borrow_mut().push(line);
+        }) else {
+            panic!("unelevated child should start from an elevated token");
+        };
+        assert!(status.success(), "unelevated child failed: {status}");
+        assert!(
+            lines
+                .borrow()
+                .iter()
+                .any(|line| line.contains("unelevated-ok")),
+            "missing echo output: {:?}",
+            lines.borrow()
+        );
         cancel::reset();
     }
 
