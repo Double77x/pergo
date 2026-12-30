@@ -175,6 +175,8 @@ install_cargo_tool cargo-audit cargo-audit
 install_cargo_tool cargo-machete cargo-machete
 install_cargo_tool cargo-sweep cargo-sweep
 command -v cargo-deny >/dev/null 2>&1 || install_cargo_tool cargo-deny cargo-deny
+# Optional compiler cache; quality-gates.sh uses it automatically when present.
+command -v sccache >/dev/null 2>&1 || install_cargo_tool sccache sccache
 
 install_system_tool() {
   local bin="$1" pkg="$2"

@@ -28,20 +28,26 @@
 
 ## Project Overview
 
-pergo is a single application crate (`crates/pergo`) with a GPUI desktop GUI
+pergo is a workspace of library crates — `crates/pergo-core` (settings,
+managers, sources, cleanup, system), `crates/pergo-gui` (GPUI desktop GUI),
+`crates/pergo-tui` (ratatui TUI) — wired together by the thin `pergo` binary
+crate (`crates/pergo`). It has a GPUI desktop GUI
 (six tabs: Updates, Installed, Install, Caches, Autorun, Tools), a ratatui TUI
 (updates only), and text list modes. The portable executable is `pergo.exe`.
 Installed merges nine sources (winget, scoop, choco, npm, pnpm, pip, uv, Registry
 programs, Microsoft Store) with uninstall and leftover cleanup. Caches merges
 manager cache clearing with junk cleanup. Package manager logic lives in
-`crates/pergo/src/managers/`. The GUI asks for administrator rights at startup;
+`crates/pergo-core/src/managers/`. The GUI asks for administrator rights at startup;
 Chocolatey updates then run without more UAC prompts. Settings, imported themes,
 registry backups, and cache live in the data folder (`%APPDATA%\pergo` by
 default).
 
 ## Repository Map
 
-- `crates/pergo/`: application crate (GUI, TUI, managers, elevation, settings, assets)
+- `crates/pergo/`: binary crate (CLI dispatch, embedded icon assets)
+- `crates/pergo-core/`: core library (managers, sources, cleanup, system, settings, elevation)
+- `crates/pergo-gui/`: GPUI desktop GUI and shared UI widgets/themes
+- `crates/pergo-tui/`: ratatui terminal UI
 - `crates/xtask/`: quality-gate engine and release automation
 - `.agents/skills/`: 27 agent skills; index in `.agents/SKILLS.md`
 - `.agents/agent-adapters.toml`: agent contract manifest (AGENTS.md, skills directory)
@@ -399,39 +405,42 @@ Pergo is a verb from classical Latin. *Pergo* (infinitive *pergere*) means "to g
 
 ## Project Structure
 
-- `crates/pergo/`: the application crate.
+- `crates/pergo/`: the thin binary crate (CLI dispatch, icon assets, `build.rs`).
+  Libraries: `crates/pergo-core/` (settings/storage, managers, sources, cleanup,
+  system, worker `messages`), `crates/pergo-gui/` (GPUI desktop GUI and shared
+  `ui/` widgets/themes), `crates/pergo-tui/` (ratatui TUI and its run loop).
   - `src/main.rs`: entry point, CLI flags, `--elevated-job` helper entry. The
     source tree is grouped by domain; `main.rs` is the only file at the root.
-    - `src/base/`: `config.rs` (settings), `storage.rs` (data folder:
+    - `crates/pergo-core/src/base/`: `config.rs` (settings), `storage.rs` (data folder:
       `%APPDATA%\pergo` by default, custom folder in HKCU, move), `model.rs` (`Package`,
     `InstalledItem`, `Program`, `CleanupTarget`, and feature types), `util.rs`
     (formatting, env expansion, command parsing), `elevate.rs` (administrator
     relaunch and UAC helper for Chocolatey jobs), `console.rs` (parent console
     attach).
-  - `src/sources/`: `inventory.rs` (fifteen Installed sources, dedupe, registry
+  - `crates/pergo-core/src/sources/`: `inventory.rs` (fifteen Installed sources, dedupe, registry
     matching), `scan.rs` (update and installed scans), `cache.rs` (Installed
     cache), `programs.rs` (Registry programs, MSI/built-in uninstall),
     `store.rs` (Microsoft Store), `catalog.rs` (Install search sources),
     `release.rs` (release metadata lookups), `update.rs` (GitHub Releases
     self-update check and changelog), `runtimes.rs` (rustup/PyManager/fnm
     detection and actions), `supply_chain.rs` (global cooldown policies).
-  - `src/cleanup/`: `leftover.rs` (cleanup targets and delete), `leftover_scan/`
+  - `crates/pergo-core/src/cleanup/`: `leftover.rs` (cleanup targets and delete), `leftover_scan/`
     (`mod.rs` scan API, `tokens.rs` token rules, `guard.rs` installed-program
     guard, `scan.rs` registry/filesystem scan rules, `tests.rs`),
     `leftover_data.rs` (stop words, unsafe folders, skip lists, and registry
     locations), `junk.rs` + `junk_targets.rs` (junk groups and fixed paths),
     `junk_rules.rs` (extension and exclude rules), `cleaner.rs`, `free_space.rs`
     (Zero Write and Trim), `unrecoverable.rs`.
-  - `src/system/`: `registry.rs`, `registry_paths.rs` (shared uninstall roots),
+  - `crates/pergo-core/src/system/`: `registry.rs`, `registry_paths.rs` (shared uninstall roots),
     `backup.rs`, `logs.rs` (auto-saved session logs), `retention.rs` (shared
     old-file cleanup), `autorun.rs`, `tools.rs`, `hunter.rs`.
-  - `src/ui/`: `theme.rs` (runtime palette tokens and `set_palette`/`refresh`),
+  - `crates/pergo-gui/src/ui/`: `theme.rs` (runtime palette tokens and `set_palette`/`refresh`),
     `themes.rs` (theme file loading, import, VS Code discovery), `theme_data.rs`
     (built-in theme palettes and VS Code default colour tables), `widgets.rs`
     (shared small widgets), `dialogs.rs` (native file dialogs), `fonts.rs`
     (font listing), `icons.rs` (icon extraction).
-  - `src/tui/`: `app.rs` (TUI state and messages), `ui.rs` (ratatui rendering).
-  - `src/gui/`: the desktop GUI. `mod.rs` is the shell (seven tabs, sidebar,
+  - `crates/pergo-tui/src/`: `app.rs` (TUI state and messages), `ui.rs` (ratatui rendering).
+  - `crates/pergo-gui/src/gui/`: the desktop GUI. `mod.rs` is the shell (seven tabs, sidebar,
     modals, job kinds, window setup). `state/` holds shared state: `mod.rs`
     declares the modules, `init.rs` handles startup, `messages.rs` drains
     worker messages, `progress.rs` has progress math, `queue.rs` queues
@@ -472,7 +481,7 @@ Pergo is a verb from classical Latin. *Pergo* (infinitive *pergere*) means "to g
     unrecoverable jobs), `scan.rs`, `policy.rs`. `preview/` (`mod.rs` shared
     helpers, `panel.rs` shell/toggle/Info/pager, `package.rs`, `installed.rs`,
     `install.rs`, `caches.rs`) is the shared details pane.
-  - `src/managers/`: package manager implementations (winget, scoop, choco,
+  - `crates/pergo-core/src/managers/`: package manager implementations (winget, scoop, choco,
     npm, pnpm, yarn, bun, pip, uv, pipx, uvtool, dotnet, cargo).
   - `assets/`: app icon (`icon.svg`, `icon.ico`, `icon.png`, `app.rc`).
     `build.rs`: embeds the icon.
@@ -509,7 +518,7 @@ All agents read `.agents/skills/` directly. The repository has no tool-specific 
 - **Errors:** `anyhow` in binary paths; package manager failures are `String` messages. No `unwrap()` or `expect()` (clippy denies both). Use `?`, `match`, or explicit handling.
 - **Child processes:** never show a console window. Use `CREATE_NO_WINDOW` for child processes. The GUI and TUI are windowed apps.
 - **Elevation:** The GUI asks for administrator rights once at startup with `elevate::relaunch_elevated()` (`ShellExecuteExW("runas")`) when `Config::run_as_admin` is true. Updates then run in the elevated process with no more UAC prompts. If the user declines, the GUI continues unelevated: when `elevate::is_elevated()` is false, run all choco packages of a job in one hidden elevated copy of `pergo.exe --elevated-job <plan.json>` (one UAC prompt). Never run choco directly from an unelevated worker.
-- **GUI:** GPUI + gpui-kit, default theme from `src/ui/theme.rs`. Use the app's own tokens and widgets; do not hand-roll new colors. Any label that can truncate must use `widgets::truncated_text` or `column_label`; both show the themed full-text hover tooltip. Every table uses `gui/table/` (sortable headers, resizable columns, Columns popover) with keys namespaced per view (`updates.`, `installed.`, `install.`, `leftovers.`, `autorun.`, `services.`, `caches.`). Every list card has a filter box in its toolbar. The Cargo package and the release binary are both named `pergo` (`pergo.exe`).
+- **GUI:** GPUI + gpui-kit, default theme from `crates/pergo-gui/src/ui/theme.rs`. Use the app's own tokens and widgets; do not hand-roll new colors. Any label that can truncate must use `widgets::truncated_text` or `column_label`; both show the themed full-text hover tooltip. Every table uses `gui/table/` (sortable headers, resizable columns, Columns popover) with keys namespaced per view (`updates.`, `installed.`, `install.`, `leftovers.`, `autorun.`, `services.`, `caches.`). Every list card has a filter box in its toolbar. The Cargo package and the release binary are both named `pergo` (`pergo.exe`).
 - **UI style:** follow `docs/style.md`. It lists the 24 UI principles (no colored left borders, delete extra text, never nest modals, plain copy, no layout shift, full-row click, one skeleton, no gradients, no emoji icons, no fake live dots, no eyebrow labels, working scrollbars, action-named buttons, fewer font sizes, plain characters, real numbers, reuse components), the 4 px spacing scale (`GAP_XS` 4, `GAP_SM` 8, `GAP_MD` 12, `GAP_LG` 16, `CARD_PAD` 16, `MODAL_PAD` 20), the modal skeleton (`MODAL_W` 440, `MODAL_LIST_H` 300, one-line rows with `check_slot`) and the table standard (sortable headers, resizable columns, Columns popover). Every new table and modal must use this standard. Do not use off-grid spacing values (1, 2, 6, 10, 14) except for borders.
 - **Themes:** selected theme path is stored in `Config.theme`. Imported files are copied to `<data folder>/themes`; VS Code themes are read in place from installed extension folders. Load with `themes::load_theme`, then `theme::set_palette` and `theme::refresh`.
 - **Settings:** stored in `pergo.config.json` in the data folder (`%APPDATA%\pergo` by default). A custom data folder is saved in `HKCU\Software\Pergo\DataDir`; backups live in `<data folder>/backups`. Add `#[serde(deny_unknown_fields)]` to new config structs.
@@ -529,7 +538,7 @@ All agents read `.agents/skills/` directly. The repository has no tool-specific 
 
 ## Change Workflow
 
-1. **Discover:** read the relevant files under `crates/pergo/src/`, `docs/architecture.md`, and `.agents/SKILLS.md`.
+1. **Discover:** read the relevant files under `crates/pergo-core/src/`, `crates/pergo-gui/src/`, and `crates/pergo-tui/src/`, `docs/architecture.md`, and `.agents/SKILLS.md`.
 2. **Plan:** identify affected files and required test coverage.
 3. **Test-first:** add or update tests before logic changes.
 4. **Implement:** follow the conventions above.
@@ -620,14 +629,22 @@ Dependencies are audited with `cargo audit` and `cargo deny check` (see `deny.to
 
 # Pergo architecture
 
-Pergo is a single Windows application crate (`crates/pergo`) plus a developer
-tooling crate (`crates/xtask`). UI style rules and the spacing scale live in
-`docs/style.md`. Source files are grouped by domain under `src/`
-(`base/`, `sources/`, `cleanup/`, `system/`, `ui/`, `tui/`, `gui/`,
-`managers/`).
+Pergo is a Windows workspace: a thin binary crate (`crates/pergo`, CLI
+dispatch and embedded icon assets), three libraries — `crates/pergo-core`
+(settings, managers, sources, cleanup, system, worker messages),
+`crates/pergo-gui` (the GPUI desktop GUI and shared `ui/` widgets/themes),
+and `crates/pergo-tui` (the ratatui TUI) — plus a developer tooling crate
+(`crates/xtask`). UI style rules and the spacing scale live in
+`docs/style.md`. Source files are grouped by domain; the tree below lists
+them by domain across the crates (core: `base/`, `sources/`, `cleanup/`,
+`system/`, `managers/`, `messages.rs`; GUI: `ui/`, `gui/`; TUI: `app.rs`,
+`ui.rs`).
 
 ```text
-crates/pergo/src/
+crates/pergo/src/       bin crate: main.rs only (see the crate map above)
+crates/pergo-core/src/  core library: base/, managers/, sources/, cleanup/, system/, messages.rs
+crates/pergo-gui/src/   GUI library: ui/, gui/
+crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
   main.rs        CLI flags (--tui, --list, --list-programs, --help, --version),
                  --elevated-job helper mode; the only file at the root
   base/
@@ -785,8 +802,8 @@ crates/pergo/src/
     cargo_cache.rs    `cargo` cache row: `registry\cache` and
                       `registry\src` are deleted directly because cargo has
                       no cache clean command
-crates/pergo/assets/  icon.svg, icon.ico, icon.png, app.rc (embedded by build.rs),
-                      sources/*.svg (package source icons from include_bytes!)
+crates/pergo/assets/    app.rc, icon.ico, icon.svg (embedded by the bin crate's build.rs)
+crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_bytes!)
 ```
 
 ## Update flow

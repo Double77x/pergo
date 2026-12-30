@@ -1,13 +1,21 @@
 # Pergo architecture
 
-Pergo is a single Windows application crate (`crates/pergo`) plus a developer
-tooling crate (`crates/xtask`). UI style rules and the spacing scale live in
-`docs/style.md`. Source files are grouped by domain under `src/`
-(`base/`, `sources/`, `cleanup/`, `system/`, `ui/`, `tui/`, `gui/`,
-`managers/`).
+Pergo is a Windows workspace: a thin binary crate (`crates/pergo`, CLI
+dispatch and embedded icon assets), three libraries — `crates/pergo-core`
+(settings, managers, sources, cleanup, system, worker messages),
+`crates/pergo-gui` (the GPUI desktop GUI and shared `ui/` widgets/themes),
+and `crates/pergo-tui` (the ratatui TUI) — plus a developer tooling crate
+(`crates/xtask`). UI style rules and the spacing scale live in
+`docs/style.md`. Source files are grouped by domain; the tree below lists
+them by domain across the crates (core: `base/`, `sources/`, `cleanup/`,
+`system/`, `managers/`, `messages.rs`; GUI: `ui/`, `gui/`; TUI: `app.rs`,
+`ui.rs`).
 
 ```text
-crates/pergo/src/
+crates/pergo/src/       bin crate: main.rs only (see the crate map above)
+crates/pergo-core/src/  core library: base/, managers/, sources/, cleanup/, system/, messages.rs
+crates/pergo-gui/src/   GUI library: ui/, gui/
+crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
   main.rs        CLI flags (--tui, --list, --list-programs, --help, --version),
                  --elevated-job helper mode; the only file at the root
   base/
@@ -165,8 +173,8 @@ crates/pergo/src/
     cargo_cache.rs    `cargo` cache row: `registry\cache` and
                       `registry\src` are deleted directly because cargo has
                       no cache clean command
-crates/pergo/assets/  icon.svg, icon.ico, icon.png, app.rc (embedded by build.rs),
-                      sources/*.svg (package source icons from include_bytes!)
+crates/pergo/assets/    app.rc, icon.ico, icon.svg (embedded by the bin crate's build.rs)
+crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_bytes!)
 ```
 
 ## Update flow

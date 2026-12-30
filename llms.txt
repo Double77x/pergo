@@ -18,20 +18,26 @@
 
 ## Project Overview
 
-pergo is a single application crate (`crates/pergo`) with a GPUI desktop GUI
+pergo is a workspace of library crates — `crates/pergo-core` (settings,
+managers, sources, cleanup, system), `crates/pergo-gui` (GPUI desktop GUI),
+`crates/pergo-tui` (ratatui TUI) — wired together by the thin `pergo` binary
+crate (`crates/pergo`). It has a GPUI desktop GUI
 (six tabs: Updates, Installed, Install, Caches, Autorun, Tools), a ratatui TUI
 (updates only), and text list modes. The portable executable is `pergo.exe`.
 Installed merges nine sources (winget, scoop, choco, npm, pnpm, pip, uv, Registry
 programs, Microsoft Store) with uninstall and leftover cleanup. Caches merges
 manager cache clearing with junk cleanup. Package manager logic lives in
-`crates/pergo/src/managers/`. The GUI asks for administrator rights at startup;
+`crates/pergo-core/src/managers/`. The GUI asks for administrator rights at startup;
 Chocolatey updates then run without more UAC prompts. Settings, imported themes,
 registry backups, and cache live in the data folder (`%APPDATA%\pergo` by
 default).
 
 ## Repository Map
 
-- `crates/pergo/`: application crate (GUI, TUI, managers, elevation, settings, assets)
+- `crates/pergo/`: binary crate (CLI dispatch, embedded icon assets)
+- `crates/pergo-core/`: core library (managers, sources, cleanup, system, settings, elevation)
+- `crates/pergo-gui/`: GPUI desktop GUI and shared UI widgets/themes
+- `crates/pergo-tui/`: ratatui terminal UI
 - `crates/xtask/`: quality-gate engine and release automation
 - `.agents/skills/`: 27 agent skills; index in `.agents/SKILLS.md`
 - `.agents/agent-adapters.toml`: agent contract manifest (AGENTS.md, skills directory)
