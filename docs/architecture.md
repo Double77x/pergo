@@ -162,7 +162,7 @@ crates/pergo/src/
     winget.rs scoop.rs choco.rs npm.rs pnpm.rs pip.rs uv.rs
                       `winget.rs` filters Installed rows with `is_winget_owned`
                       so winget keeps only portable, MSIX, and WinGet rows
-    cargo_cache.rs    cache-only `cargo` row: `registry\cache` and
+    cargo_cache.rs    `cargo` cache row: `registry\cache` and
                       `registry\src` are deleted directly because cargo has
                       no cache clean command
 crates/pergo/assets/  icon.svg, icon.ico, icon.png, app.rc (embedded by build.rs),
@@ -192,12 +192,21 @@ crates/pergo/assets/  icon.svg, icon.ico, icon.png, app.rc (embedded by build.rs
    update", "Queue clear", ...) instead of disabling: `queue_or_run`
    captures the payload and appends a `QueuedAction` per item (bulk actions
    expand via `QueuedAction::expand`, so a multi-select queued in one go
-   looks like queueing each item independently), and logs it. When the
+   looks like queueing each item independently), and logs it. Rows queued
+   from Updates, Installed, Install, and Caches show a small badge with
+   their 1-based queue position next to the row icon
+   (`widgets::queue_badge_slot`, positions from `queue_position_*` in
+   `state/queue.rs`) until they dispatch and the job cell takes over, and
+   their selection clears as they enter the queue
+   (`deselect_queued_targets`). When the
    current job finishes, `drain` dispatches the next queued action through
    the same start paths. The app logo is a popover trigger (`queue_modal.rs`):
    its badge shows the waiting count (with a hover tooltip naming the queue),
    and the flyout offers pause/resume, reorder, and cancel. The queue is
-   in-memory only.
+   in-memory only. Winget install/upgrade/uninstall attempts that fail
+   with the administrator-context refusal (user-scope packages while
+   Pergo runs elevated, exit `0x8A150011`) retry once unelevated via a
+   duplicated Explorer token (`managers::run_streaming_unelevated`).
 4. The GUI asks for administrator rights once at startup with
    `elevate::relaunch_elevated()` when `run_as_admin` is on. That process
    restarts itself elevated and exits; updates in the elevated GUI need no more
@@ -397,8 +406,10 @@ disk.
 
 - The Caches tab has two sidebar sections: Package caches (All caches and each
   enabled manager with a cache command from `managers::cache_info`, plus the
-  cache-only `cargo` row) and Junk files (All junk and each category with its
-  size). The `cargo` row always shows and measures `registry\cache` (downloaded
+  `cargo` row) and Junk files (All junk and each category with its
+  size). A package cache row shows only when the size scan finds files in its
+  cache folders, so missing managers and empty caches leave no zero rows,
+  matching the empty junk groups the junk scan drops. The `cargo` row measures `registry\cache` (downloaded
   crates) and `registry\src` (unpacked crate sources) under `CARGO_HOME` or
   `%USERPROFILE%\.cargo`; the `registry\index` folder stays. Cargo has no cache
   clean command, so `managers::clear_cache` deletes those two folders directly
@@ -406,7 +417,8 @@ disk.
   confirmation runs manager cache clears and junk cleaning in one job
   (`workers::spawn_clean_gui`), writes the shared log, and refreshes sizes. Each row has a right-click menu
   and a details pane with a Clear button and copy actions. Opening the tab starts a background junk scan while cache rows show
-  at once. The Recycle bin row gets its size and item count from
+  at once; the scan is read-only, so it also runs while a queued job is
+  running. The Recycle bin row gets its size and item count from
   `SHQueryRecycleBinW` (`util::recycle_bin_stats`). Junk rows show real icons:
   browser executables for browser caches, Windows tool or folder icons for
   system caches, and the shell Recycle Bin icon; unknown groups and loose junk
@@ -571,10 +583,11 @@ auto-save write it as `== label ==`.
   `scan_source` routes manager sources through `list_installed_details`; add a
   branch only for a new non-manager source. Add dedupe rules in
   `sources/inventory.rs` when the new source can match registry or Store rows.
-  For a cache-only entry with no manager backend, add its name to
-  `CACHE_ONLY_MANAGERS`, `CACHE_MANAGERS`, and `cache_info` in
-  `managers/mod.rs`, route it in `managers::clear_cache`, and add its folders to
-  `managers/cache_size.rs` (see `managers/cargo_cache.rs`).
+  For a cache entry with no manager backend (like `cargo`), add its name to
+  `CACHE_MANAGERS` and `cache_info` in `managers/mod.rs`, to the enabled
+  defaults in `base/config.rs` and the Settings Sources list, route it in
+  `managers::clear_cache`, and add its folders to `managers/cache_size.rs`
+  (see `managers/cargo_cache.rs`).
 - **Add a table or column:** use `gui/table/` column definitions and the
   per-view key namespace. Build rows with `table_row` and `table_cells`, use
   `virtual_table_body` for long tables, wrap the body with `TableScroll` and

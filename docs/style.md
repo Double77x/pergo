@@ -142,7 +142,10 @@ action itself, and a popover on Maximise would break the snap-layouts flyout.
 Every modal uses the same structure:
 
 - Panel width `MODAL_W` (440), padding `MODAL_PAD` (20), panel gap
-  `GAP_MD` (12), radius `R_12`, background `theme::overlay()`.
+  `GAP_MD` (12), radius `R_12`, background `theme::overlay()`. Panels cap
+  at the window size minus `MODAL_MARGIN` (48) on each side, so they keep
+  a margin on small laptop windows; list boxes shrink first
+  (`modal_list_height`) and scroll.
 - Title at 15 px, then the body at 13 px.
 - A list box is `MODAL_LIST_H` (300) high, bordered and rounded `R_8`.
   Rows are `H_ROW` (32) high: inset `LIST_INSET`, padding `LIST_ROW_PAD`,
@@ -154,15 +157,16 @@ Every modal uses the same structure:
 - Empty states are centered or padded with `LIST_ROW_PAD` and `GAP_MD`.
 - Help uses grouped sections: a `section_label` over a bordered `R_8` box
   with a `wash` fill. Rows use `H_ROW`, `LIST_ROW_PAD` and hairline dividers,
-  and stack a 13 px title over a 12 px detail. Long modal bodies cap at 720 px
-  and scroll inside.
+  and stack a 13 px title over a 12 px detail. Help scrolls inside the
+  Settings panel.
 - Settings is a wide two-pane panel (sidebar nav: General, Appearance, Help;
   breadcrumb header `Settings / <page>`). Pages use bordered `R_8` `wash`
   groups with `section_label` headings. Rows use `H_ROW`, or `H_ROW_TALL` for
   a title and hint, with `LIST_ROW_PAD` and hairline dividers. Settings rows
   put the label on the left and the control on the right (checkbox, value and
-  chevron, stepper, or input). Long modal bodies cap at 720 px and scroll
-  inside.
+  chevron, stepper, or input). The panel is 620 px high on tall windows and
+  shrinks to the window height minus the modal margins on short ones; page
+  bodies scroll inside.
 - A modal close button is a full touch target in the corner: 46 px wide, the
   full height of the header, flush with the panel's top and right edges (the
   panel's `overflow_hidden` rounds its exposed corner). Never a small floating
