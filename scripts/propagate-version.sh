@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # scripts/propagate-version.sh
-# Reads VERSION file and propagates to workspace.package.version in root Cargo.toml.
+# Reads VERSION file and propagates to workspace.package.version and the
+# internal pergo-* path-dependency pins in root Cargo.toml.
 # Validates consistency across all workspace members.
 # Usage: ./scripts/propagate-version.sh [--check]
 set -euo pipefail
@@ -119,6 +120,52 @@ with open('Cargo.toml', 'w') as f:
   fi
 else
   echo -e "${GREEN}[OK]${NC} Versions match: $VERSION"
+fi
+
+# --- Sync internal path-dependency version pins ---
+# workspace.dependencies pins pergo-core/pergo-gui/pergo-tui with explicit
+# versions (cargo-deny rejects wildcard path dependencies); keep the pins
+# at VERSION so a bump cannot silently break the deny check.
+echo ""
+echo "Checking internal crate version pins..."
+PIN_MISMATCH=$(python3 -c "
+import tomllib
+with open('Cargo.toml', 'rb') as f:
+    data = tomllib.load(f)
+deps = data.get('workspace', {}).get('dependencies', {})
+for name in ('pergo-core', 'pergo-gui', 'pergo-tui'):
+    pin = deps.get(name, {}).get('version', 'MISSING')
+    if pin != '$VERSION':
+        print(f'{name}={pin}')
+" 2>/dev/null || echo "PARSE_ERROR")
+
+if [[ "$PIN_MISMATCH" == "PARSE_ERROR" ]]; then
+  echo -e "${YELLOW}[SKIP]${NC} Could not parse internal version pins"
+elif [[ -n "$PIN_MISMATCH" ]]; then
+  if $CHECK_ONLY; then
+    echo -e "${RED}[FAIL]${NC} Internal version pins out of sync with VERSION=$VERSION:"
+    echo "$PIN_MISMATCH"
+    exit 1
+  fi
+  echo -e "${YELLOW}[UPDATE]${NC} Syncing internal crate version pins to $VERSION"
+  python3 -c "
+import re
+with open('Cargo.toml', 'r') as f:
+    content = f.read()
+content = re.sub(
+    r'^(pergo-(?:core|gui|tui)\s*=\s*\{[^}]*?version\s*=\s*\")[^\"]*(\")',
+    r'\g<1>$VERSION\g<2>',
+    content,
+    flags=re.MULTILINE,
+)
+with open('Cargo.toml', 'w') as f:
+    f.write(content)
+" 2>/dev/null || {
+    sed -i -E "s/^(pergo-(core|gui|tui)[[:space:]]*=.*version[[:space:]]*=[[:space:]]*\")[^\"]*/\1$VERSION/" Cargo.toml
+  }
+  echo -e "${GREEN}[OK]${NC} Internal version pins updated to $VERSION"
+else
+  echo -e "${GREEN}[OK]${NC} Internal version pins match $VERSION"
 fi
 
 # --- Check member crates inherit workspace version ---
