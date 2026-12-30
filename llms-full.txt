@@ -32,7 +32,7 @@ pergo is a workspace of library crates — `crates/pergo-core` (settings,
 managers, sources, cleanup, system), `crates/pergo-gui` (GPUI desktop GUI),
 `crates/pergo-tui` (ratatui TUI) — wired together by the thin `pergo` binary
 crate (`crates/pergo`). It has a GPUI desktop GUI
-(six tabs: Updates, Installed, Install, Caches, Autorun, Tools), a ratatui TUI
+(seven tabs: Updates, Installed, Install, Caches, Autorun, Tools, Runtimes), a ratatui TUI
 (updates only), and text list modes. The portable executable is `pergo.exe`.
 Installed merges nine sources (winget, scoop, choco, npm, pnpm, pip, uv, Registry
 programs, Microsoft Store) with uninstall and leftover cleanup. Caches merges
@@ -64,7 +64,7 @@ default).
 - Rust edition 2024, MSRV 1.100, Windows only.
 - No `unwrap()` or `expect()`; `anyhow` errors in binary paths.
 - `unsafe` only in small blocks with `#[allow(unsafe_code)]`.
-- Every table uses `gui/table.rs` with per-view config keys; every list card has a filter box.
+- Every table uses `gui/table/` with per-view config keys; every list card has a filter box.
 - Destructive actions stay confirmed; files go to the Recycle Bin and registry keys are backed up first.
 - Child processes never show a console window.
 - Use `&raw mut` / `&raw const` for raw-pointer arguments.
@@ -172,7 +172,7 @@ Registry programs and MS Store apps are also Installed sources, for uninstall an
 ### Across the app
 
 - **Installed.** One merged list from fifteen sources with app icons, duplicate removal, filters, sorting, and resizable columns. Uninstall, scan leftovers, open the install location, or remove a registry entry from the row menu. Programs you uninstall stay listed in Settings > Uninstalled, so leftovers can be scanned later.
-- **Runtimes.** Installed versions under rustup, the Python Install Manager, uv, pyenv-win, fnm, and nvm-windows in one list, detected on your machine. Install another version (picker grouped by series or channel), uninstall one, or set the default (every manager except the Python Install Manager, which picks its own). Missing managers install through winget from the sidebar. Runs through each tool's own CLI, so PATH and shell setup stay exactly as that tool expects.
+- **Runtimes.** Installed versions under rustup, the Python Install Manager, uv, pyenv-win, fnm, and nvm-windows in one list, detected on your machine. Install another version (picker grouped by series or channel), uninstall one, or set the default (every manager except the Python Install Manager, which picks its own). Missing managers install from the sidebar (Rustup runs its official installer directly, hidden, so its output streams into the log instead of opening a terminal window). Runs through each tool's own CLI, so PATH and shell setup stay exactly as that tool expects.
 - **Tables and details.** Every table has sortable headers, resizable columns, a Columns menu, a filter box, and a group toggle. Updates, Installed, Caches, and Install add a details pane beside the list. Column layout is saved per view.
 - **Queue and stop.** Start another action while a job runs and it waits in a queue. Pause, reorder, or cancel the queue from the app logo. Stop ends a running command and its child processes. The session log header can copy, save, expand, or clear the log, and auto-scroll pauses while you scroll up through history (a floating Latest button resumes it).
 - **One administrator prompt.** The desktop app asks for administrator rights once at startup, so updates run without more UAC prompts. Turn it off in Settings; Chocolatey updates then start one hidden elevated helper per job.
@@ -518,7 +518,7 @@ All agents read `.agents/skills/` directly. The repository has no tool-specific 
 - **Errors:** `anyhow` in binary paths; package manager failures are `String` messages. No `unwrap()` or `expect()` (clippy denies both). Use `?`, `match`, or explicit handling.
 - **Child processes:** never show a console window. Use `CREATE_NO_WINDOW` for child processes. The GUI and TUI are windowed apps.
 - **Elevation:** The GUI asks for administrator rights once at startup with `elevate::relaunch_elevated()` (`ShellExecuteExW("runas")`) when `Config::run_as_admin` is true. Updates then run in the elevated process with no more UAC prompts. If the user declines, the GUI continues unelevated: when `elevate::is_elevated()` is false, run all choco packages of a job in one hidden elevated copy of `pergo.exe --elevated-job <plan.json>` (one UAC prompt). Never run choco directly from an unelevated worker.
-- **GUI:** GPUI + gpui-kit, default theme from `crates/pergo-gui/src/ui/theme.rs`. Use the app's own tokens and widgets; do not hand-roll new colors. Any label that can truncate must use `widgets::truncated_text` or `column_label`; both show the themed full-text hover tooltip. Every table uses `gui/table/` (sortable headers, resizable columns, Columns popover) with keys namespaced per view (`updates.`, `installed.`, `install.`, `leftovers.`, `autorun.`, `services.`, `caches.`). Every list card has a filter box in its toolbar. The Cargo package and the release binary are both named `pergo` (`pergo.exe`).
+- **GUI:** GPUI + gpui-kit, default theme from `crates/pergo-gui/src/ui/theme.rs`. Use the app's own tokens and widgets; do not hand-roll new colors. Any label that can truncate must use `widgets::truncated_text` or `column_label`; both show the themed full-text hover tooltip. Every table uses `gui/table/` (sortable headers, resizable columns, Columns popover) with keys namespaced per view (`updates.`, `installed.`, `install.`, `leftovers.`, `autorun.`, `services.`, `caches.`, `runtimes.`). Every list card has a filter box in its toolbar. The Cargo package and the release binary are both named `pergo` (`pergo.exe`).
 - **UI style:** follow `docs/style.md`. It lists the 24 UI principles (no colored left borders, delete extra text, never nest modals, plain copy, no layout shift, full-row click, one skeleton, no gradients, no emoji icons, no fake live dots, no eyebrow labels, working scrollbars, action-named buttons, fewer font sizes, plain characters, real numbers, reuse components), the 4 px spacing scale (`GAP_XS` 4, `GAP_SM` 8, `GAP_MD` 12, `GAP_LG` 16, `CARD_PAD` 16, `MODAL_PAD` 20), the modal skeleton (`MODAL_W` 440, `MODAL_LIST_H` 300, one-line rows with `check_slot`) and the table standard (sortable headers, resizable columns, Columns popover). Every new table and modal must use this standard. Do not use off-grid spacing values (1, 2, 6, 10, 14) except for borders.
 - **Themes:** selected theme path is stored in `Config.theme`. Imported files are copied to `<data folder>/themes`; VS Code themes are read in place from installed extension folders. Load with `themes::load_theme`, then `theme::set_palette` and `theme::refresh`.
 - **Settings:** stored in `pergo.config.json` in the data folder (`%APPDATA%\pergo` by default). A custom data folder is saved in `HKCU\Software\Pergo\DataDir`; backups live in `<data folder>/backups`. Add `#[serde(deny_unknown_fields)]` to new config structs.
@@ -829,8 +829,12 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    update", "Queue clear", ...) instead of disabling: `queue_or_run`
    captures the payload and appends a `QueuedAction` per item (bulk actions
    expand via `QueuedAction::expand`, so a multi-select queued in one go
-   looks like queueing each item independently), and logs it. Rows queued
-   from Updates, Installed, Install, and Caches show a small badge with
+   looks like queueing each item independently), and logs it. Every
+   mutating view action (Updates, Installed, Install, Caches, Leftovers,
+   Tools cleaners/free-space/unrecoverable/broken entries, Autorun, and
+   Runtimes install/uninstall/set-default) goes through this queue on a
+   worker thread; shell-open launches stay immediate. Rows queued
+   from Updates, Installed, Install, Caches, and Runtimes show a small badge with
    their 1-based queue position next to the row icon
    (`widgets::queue_badge_slot`, positions from `queue_position_*` in
    `state/queue.rs`) until they dispatch and the job cell takes over, and
@@ -842,8 +846,20 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    and the flyout offers pause/resume, reorder, and cancel. The queue is
    in-memory only. Winget install/upgrade/uninstall attempts that fail
    with the administrator-context refusal (user-scope packages while
-   Pergo runs elevated, exit `0x8A150011`) retry once unelevated via a
-   duplicated Explorer token (`managers::run_streaming_unelevated`).
+   Pergo runs elevated, exit `0x8A150011`) retry once unelevated with a
+   duplicated Explorer token, spawned via `CreateProcessWithTokenW`
+   (`managers::run_streaming_unelevated`): `CreateProcessAsUserW` fails
+   with `ERROR_PRIVILEGE_NOT_HELD` from an elevated caller even though
+   the token already has `SeImpersonatePrivilege` enabled, while
+   `WithTokenW` works. When a winget upgrade fails because the new
+   version uses a different install method, the queue pauses for a
+   Reinstall/Skip prompt. Skip hides the package from updates.
+   Reinstall uninstalls then installs, falling back to the program's
+   own ARP uninstaller when winget cannot uninstall (Microsoft Edge),
+   and to installing over the existing version when removal is blocked
+   entirely (sticky Edge, exit 93 from both uninstallers); if that
+   also fails, the package is auto-hidden from updates (restorable
+   from the Hidden view).
 4. The GUI asks for administrator rights once at startup with
    `elevate::relaunch_elevated()` when `run_as_admin` is on. That process
    restarts itself elevated and exits; updates in the elevated GUI need no more
@@ -888,16 +904,28 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    `min-release-age` days, pnpm `minimumReleaseAge` minutes, Yarn
    `npmMinimalAgeGate` minutes, Bun `minimumReleaseAge` seconds in
    `[install]`, Deno `minimumDependencyAge`, uv `exclude-newer`, pip
-   `uploaded-prior-to`). The Runtimes tab (`sources::runtimes`) manages
+   `uploaded-prior-to`). After an Apply/Remove only that row re-probes
+   (`supply_chain::probe_one`): it shows the shared spinner with
+   "Checking…" inside its fixed-height row while the rest of the list
+   keeps its probed state, instead of the whole list reloading. The
+   Runtimes tab (`sources::runtimes`) manages
    installed versions under rustup, the Python Install Manager, uv
    python, pyenv-win, fnm, and nvm-windows: detection shows only
    managers present on the machine, installable versions are prefiltered
    to the machine architecture and grouped into sections
    (Suggested/LTS/Stable/Pre-release for Node, per-series for Python,
    channels for rustup), and install/uninstall/set-default run through
-   the same streaming job path. The Runtimes sidebar's Install managers
-   modal installs missing rustup/PyManager/fnm/uv/nvm-windows through winget
-   via the install queue; detection falls back to well-known install
+   the queue and the same streaming job path as other views (a second
+   action queues behind a running one instead of being locked out).
+   The Runtimes sidebar's Install managers modal installs missing
+   PyManager/fnm/uv/nvm-windows through winget via the install queue;
+   Rustup is the exception: installing or upgrading `Rustlang.Rustup`
+   downloads `rustup-init.exe` from static.rust-lang.org (honoring a
+   pinned winget version) and runs it hidden with `-y` through the
+   streaming path, because winget launches that console installer
+   without `CREATE_NO_WINDOW`, opening its own terminal window where
+   it waits at its prompt and its output never reaches the log.
+   Detection falls back to well-known install
    locations (`~/.cargo/bin`, WinGet's package/link dirs, the Python
    launcher dirs) so a just-installed manager appears in the same
    session without a restart. Installing shows a confirmation modal, then
@@ -979,8 +1007,12 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    newest line by default (`log_follow`): scrolling up pauses it (wheel-up
    immediately in the pane, scrollbar drags via the drain-time
    `sync_log_follow`), a floating Latest pill at the bottom right resumes
-   it, scrolling back to the bottom resumes it too, and 10 s without log
-   output resumes it on its own. Stop calls
+   it, and scrolling back to the bottom resumes it too; follow never
+   resumes on its own while the user is above the bottom. Streamed
+   lines keep only their final carriage-return segment
+   (`managers::forward_line`), with the CRLF terminator stripped first
+   so tools that write CRLF endings (cmd.exe) do not lose whole lines.
+   Stop calls
    `base::cancel::stop()` to set the cancel flag and kill the active child
    process tree; workers check the flag between items, `run_streaming`
    returns `stopped`, and the finished handler resets the job state with the

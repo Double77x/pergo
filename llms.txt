@@ -22,7 +22,7 @@ pergo is a workspace of library crates — `crates/pergo-core` (settings,
 managers, sources, cleanup, system), `crates/pergo-gui` (GPUI desktop GUI),
 `crates/pergo-tui` (ratatui TUI) — wired together by the thin `pergo` binary
 crate (`crates/pergo`). It has a GPUI desktop GUI
-(six tabs: Updates, Installed, Install, Caches, Autorun, Tools), a ratatui TUI
+(seven tabs: Updates, Installed, Install, Caches, Autorun, Tools, Runtimes), a ratatui TUI
 (updates only), and text list modes. The portable executable is `pergo.exe`.
 Installed merges nine sources (winget, scoop, choco, npm, pnpm, pip, uv, Registry
 programs, Microsoft Store) with uninstall and leftover cleanup. Caches merges
@@ -54,7 +54,7 @@ default).
 - Rust edition 2024, MSRV 1.100, Windows only.
 - No `unwrap()` or `expect()`; `anyhow` errors in binary paths.
 - `unsafe` only in small blocks with `#[allow(unsafe_code)]`.
-- Every table uses `gui/table.rs` with per-view config keys; every list card has a filter box.
+- Every table uses `gui/table/` with per-view config keys; every list card has a filter box.
 - Destructive actions stay confirmed; files go to the Recycle Bin and registry keys are backed up first.
 - Child processes never show a console window.
 - Use `&raw mut` / `&raw const` for raw-pointer arguments.

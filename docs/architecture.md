@@ -200,8 +200,12 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    update", "Queue clear", ...) instead of disabling: `queue_or_run`
    captures the payload and appends a `QueuedAction` per item (bulk actions
    expand via `QueuedAction::expand`, so a multi-select queued in one go
-   looks like queueing each item independently), and logs it. Rows queued
-   from Updates, Installed, Install, and Caches show a small badge with
+   looks like queueing each item independently), and logs it. Every
+   mutating view action (Updates, Installed, Install, Caches, Leftovers,
+   Tools cleaners/free-space/unrecoverable/broken entries, Autorun, and
+   Runtimes install/uninstall/set-default) goes through this queue on a
+   worker thread; shell-open launches stay immediate. Rows queued
+   from Updates, Installed, Install, Caches, and Runtimes show a small badge with
    their 1-based queue position next to the row icon
    (`widgets::queue_badge_slot`, positions from `queue_position_*` in
    `state/queue.rs`) until they dispatch and the job cell takes over, and
@@ -213,8 +217,20 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    and the flyout offers pause/resume, reorder, and cancel. The queue is
    in-memory only. Winget install/upgrade/uninstall attempts that fail
    with the administrator-context refusal (user-scope packages while
-   Pergo runs elevated, exit `0x8A150011`) retry once unelevated via a
-   duplicated Explorer token (`managers::run_streaming_unelevated`).
+   Pergo runs elevated, exit `0x8A150011`) retry once unelevated with a
+   duplicated Explorer token, spawned via `CreateProcessWithTokenW`
+   (`managers::run_streaming_unelevated`): `CreateProcessAsUserW` fails
+   with `ERROR_PRIVILEGE_NOT_HELD` from an elevated caller even though
+   the token already has `SeImpersonatePrivilege` enabled, while
+   `WithTokenW` works. When a winget upgrade fails because the new
+   version uses a different install method, the queue pauses for a
+   Reinstall/Skip prompt. Skip hides the package from updates.
+   Reinstall uninstalls then installs, falling back to the program's
+   own ARP uninstaller when winget cannot uninstall (Microsoft Edge),
+   and to installing over the existing version when removal is blocked
+   entirely (sticky Edge, exit 93 from both uninstallers); if that
+   also fails, the package is auto-hidden from updates (restorable
+   from the Hidden view).
 4. The GUI asks for administrator rights once at startup with
    `elevate::relaunch_elevated()` when `run_as_admin` is on. That process
    restarts itself elevated and exits; updates in the elevated GUI need no more
@@ -259,16 +275,28 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    `min-release-age` days, pnpm `minimumReleaseAge` minutes, Yarn
    `npmMinimalAgeGate` minutes, Bun `minimumReleaseAge` seconds in
    `[install]`, Deno `minimumDependencyAge`, uv `exclude-newer`, pip
-   `uploaded-prior-to`). The Runtimes tab (`sources::runtimes`) manages
+   `uploaded-prior-to`). After an Apply/Remove only that row re-probes
+   (`supply_chain::probe_one`): it shows the shared spinner with
+   "Checking…" inside its fixed-height row while the rest of the list
+   keeps its probed state, instead of the whole list reloading. The
+   Runtimes tab (`sources::runtimes`) manages
    installed versions under rustup, the Python Install Manager, uv
    python, pyenv-win, fnm, and nvm-windows: detection shows only
    managers present on the machine, installable versions are prefiltered
    to the machine architecture and grouped into sections
    (Suggested/LTS/Stable/Pre-release for Node, per-series for Python,
    channels for rustup), and install/uninstall/set-default run through
-   the same streaming job path. The Runtimes sidebar's Install managers
-   modal installs missing rustup/PyManager/fnm/uv/nvm-windows through winget
-   via the install queue; detection falls back to well-known install
+   the queue and the same streaming job path as other views (a second
+   action queues behind a running one instead of being locked out).
+   The Runtimes sidebar's Install managers modal installs missing
+   PyManager/fnm/uv/nvm-windows through winget via the install queue;
+   Rustup is the exception: installing or upgrading `Rustlang.Rustup`
+   downloads `rustup-init.exe` from static.rust-lang.org (honoring a
+   pinned winget version) and runs it hidden with `-y` through the
+   streaming path, because winget launches that console installer
+   without `CREATE_NO_WINDOW`, opening its own terminal window where
+   it waits at its prompt and its output never reaches the log.
+   Detection falls back to well-known install
    locations (`~/.cargo/bin`, WinGet's package/link dirs, the Python
    launcher dirs) so a just-installed manager appears in the same
    session without a restart. Installing shows a confirmation modal, then
@@ -350,8 +378,12 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    newest line by default (`log_follow`): scrolling up pauses it (wheel-up
    immediately in the pane, scrollbar drags via the drain-time
    `sync_log_follow`), a floating Latest pill at the bottom right resumes
-   it, scrolling back to the bottom resumes it too, and 10 s without log
-   output resumes it on its own. Stop calls
+   it, and scrolling back to the bottom resumes it too; follow never
+   resumes on its own while the user is above the bottom. Streamed
+   lines keep only their final carriage-return segment
+   (`managers::forward_line`), with the CRLF terminator stripped first
+   so tools that write CRLF endings (cmd.exe) do not lose whole lines.
+   Stop calls
    `base::cancel::stop()` to set the cancel flag and kill the active child
    process tree; workers check the flag between items, `run_streaming`
    returns `stopped`, and the finished handler resets the job state with the

@@ -4,6 +4,19 @@ All notable changes to Pergo are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+- Every mutating view action now runs through the shared action queue on a worker thread (Runtimes install/uninstall/set-default, Autorun run/remove/service toggle, and Broken entries delete included): action buttons flip to "Queue …" while work runs instead of disabling, and these actions no longer block the UI thread.
+- Settings > Supply chain: Apply/Remove re-checks only the changed row (spinner with "Checking…" in that row) instead of clearing and reloading the whole list; other rows keep their probed state.
+
+### Fixed
+
+- Log scrolling: wheel-up now actually pauses auto-scroll (the delta sign was inverted for GPUI, where a positive delta scrolls down), and follow no longer resumes on its own after 10 s of quiet, yanking readers back to the bottom; it resumes at the bottom or via the Latest button.
+- Installing Rustup no longer opens a separate terminal window: winget launches `rustup-init.exe` without `CREATE_NO_WINDOW`, where it waits at its prompt and reports failure on close. Pergo now downloads `rustup-init.exe` (honoring a pinned version) and runs it hidden and unattended, streaming output to the log. Winget no longer tracks Rustup after this; `rustup self update` covers it.
+- User-scope winget installs, upgrades, and uninstalls from an elevated Pergo now retry unelevated successfully: the retry spawns via `CreateProcessWithTokenW` with a duplicated Explorer token, because `CreateProcessAsUserW` fails with `ERROR_PRIVILEGE_NOT_HELD` (0x80070522) from elevated callers. When a retry still cannot start, the original administrator-context error is preserved.
+- Log lines from tools that write CRLF endings (for example cmd.exe) were silently dropped; they now reach the log.
+- Reinstalling after an installer-technology change now falls back to the program's own uninstaller when winget cannot uninstall (Microsoft Edge), then to installing over the existing version when removal itself is blocked (sticky Edge, exit 93). If that also fails the package is hidden from updates, and choosing Skip on the prompt hides it too; restore either from the Hidden view.
+
 ## [0.3.3] - 2026-12-30
 
 ### Added
