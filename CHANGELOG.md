@@ -4,6 +4,28 @@ All notable changes to Pergo are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-30
+
+### Added
+
+- Runtimes tab for installed language runtimes (rustup, Python Install Manager, uv python, pyenv-win, fnm, nvm-windows). Only managers present on the machine are shown; versions can be installed, uninstalled, and set as default, with installable versions filtered to the machine architecture. Missing managers can be installed from winget.
+- Supply-chain cooldowns in Settings > Sources: one row per supporting manager (npm, pnpm, Yarn, Bun, Deno, uv, pip) with its detected version, whether a minimum release age is active, and its own days setting, applied in each manager's own units and config.
+- Bun, Yarn Classic, pipx, uv tool, dotnet, and Cargo global-package managers: list, upgrade, install, uninstall, and cache handling like the existing managers.
+
+### Changed
+
+- Registry and metadata fetches now use an in-process HTTP client with connection pooling (gzip, system proxy support), keeping the bundled curl as a fallback. Lookups still run at most eight at a time.
+- Internal restructure into pergo-core, pergo-gui, and pergo-tui library crates under a thin binary (no user-visible change; backend-only checks no longer compile the GUI tree).
+
+### Fixed
+
+- Appearance > Font size slider: the thumb now follows the selected theme instead of an unthemed dark default in light themes, and the scale now has tick marks with 80%, 100%, and 130% labels aligned to the thumb positions.
+
+### Performance
+
+- Leftover scans, installed folder-size fill, junk scans, and list filtering do less repeated work (single-pass matching, one shared parallel size walk, allocation-free filters).
+- Release builds use thin LTO, cutting release build time with no measurable runtime difference for this process-bound app.
+
 ## [0.3.2] - 2026-12-30
 
 ### Added
