@@ -122,6 +122,9 @@ impl App {
             | AppMsg::Fonts(_)
             | AppMsg::SupplyChainProbed(_)
             | AppMsg::SupplyChainApplied { .. }
+            | AppMsg::AutoHidePackage { .. }
+            | AppMsg::AutorunActionDone { .. }
+            | AppMsg::BrokenEntriesDeleted { .. }
             | AppMsg::RuntimeToolLoaded { .. }
             | AppMsg::RuntimeAvailable { .. }
             | AppMsg::RuntimeActionDone { .. }

@@ -278,15 +278,17 @@ impl PergoApp {
                 }),
             )
             // Scrolling up pauses follow immediately, before the next log
-            // line can scroll the view back down. The container's own
-            // scrolling continues (propagation is not stopped); scrolling
-            // back to the bottom resumes follow in `sync_log_follow`.
+            // line can scroll the view back down. GPUI reports a positive
+            // delta for scrolling down, so wheel-up is negative here.
+            // The container's own scrolling continues (propagation is not
+            // stopped); scrolling back to the bottom resumes follow in
+            // `sync_log_follow`.
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 let delta_y = match event.delta {
                     ScrollDelta::Pixels(delta) => delta.y,
                     ScrollDelta::Lines(delta) => px(delta.y),
                 };
-                if delta_y > px(0.) && this.log_follow {
+                if delta_y < px(0.) && this.log_follow {
                     this.log_follow = false;
                     cx.notify();
                 }

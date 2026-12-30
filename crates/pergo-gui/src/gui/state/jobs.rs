@@ -221,7 +221,11 @@ impl PergoApp {
         self.status = format!("Reinstalling {}...", pkg.name);
         let pkgs = self.begin_job(vec![pkg]);
         self.push_log_run(format!("Reinstalling {}", pkgs[0].name));
-        workers::spawn_job_gui(pkgs, JobKind::Reinstall, self.tx.clone(), false, None);
+        // The ARP row for the fallback when winget cannot uninstall the
+        // old version (Microsoft Edge), resolved like a plain uninstall.
+        let cleanup =
+            resolve_uninstall_target(&pkgs[0], &self.installed, &self.installed_raw).cloned();
+        workers::spawn_job_gui(pkgs, JobKind::Reinstall, self.tx.clone(), false, cleanup);
     }
 
     pub(super) fn start_uninstall_package(&mut self, pkg: Package) {

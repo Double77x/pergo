@@ -3,7 +3,7 @@
 //! path on a worker thread; the GUI re-scans when it finishes.
 
 use super::super::modals::{modal_list_height, modal_panel, modal_text};
-use super::super::{Modal, PergoApp, workers};
+use super::super::{JobKind, Modal, PergoApp, QueuedAction, QueuedKind, workers};
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{check_slot, search_box, truncated_text};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -11,6 +11,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::*;
+use pergo_core::messages::Mode;
 use pergo_core::sources::catalog::InstallCandidate;
 use pergo_core::sources::runtimes::{
     MANAGER_INSTALLS, RuntimeAction, RuntimeVersion, supports_set_default,
@@ -20,9 +21,6 @@ impl PergoApp {
     /// Open the install-version modal for the selected tool and fetch its
     /// available versions on a background thread.
     pub(super) fn start_runtime_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.runtime_action_busy {
-            return;
-        }
         let Some(state) = self.runtime_tool_state() else {
             return;
         };
@@ -38,9 +36,6 @@ impl PergoApp {
     }
 
     fn do_runtime_install(&mut self, cx: &mut Context<Self>) {
-        if self.runtime_action_busy {
-            return;
-        }
         let version = self.runtime_install_query.trim().to_string();
         if version.is_empty() {
             return;
@@ -51,16 +46,64 @@ impl PergoApp {
         let tool = state.tool.to_string();
         let label = state.label;
         self.modal = None;
-        self.push_log_run(format!("Installing {label} {version}"));
-        self.runtime_action_busy = true;
-        workers::spawn_runtime_action(self.tx.clone(), tool, RuntimeAction::Install(version));
+        let action_label = format!("Install {label} {version}");
+        self.queue_or_run(
+            QueuedAction {
+                label: action_label,
+                kind: QueuedKind::Runtime {
+                    tool,
+                    tool_label: label.to_string(),
+                    action: RuntimeAction::Install(version),
+                },
+            },
+            cx,
+        );
+    }
+
+    /// Run one runtime action now (the shared queue dispatch target):
+    /// streams through the job path like every other job, so Stop, the
+    /// progress ticker, and queue sequencing all apply.
+    pub(in crate::gui) fn start_runtime_action(
+        &mut self,
+        tool: String,
+        tool_label: &str,
+        action: RuntimeAction,
+        cx: &mut Context<Self>,
+    ) {
+        self.prepare_job();
+        self.mode = Mode::Updating;
+        self.job = JobKind::Runtime;
+        self.log_expanded = true;
+        self.progress = (0, 1);
+        let (status, heading) = match &action {
+            RuntimeAction::Install(version) => (
+                format!("Installing {tool_label} {version}..."),
+                format!("Installing {tool_label} {version}"),
+            ),
+            RuntimeAction::Uninstall(specs) => {
+                let joined = specs.join(", ");
+                (
+                    format!("Removing {tool_label} {joined}..."),
+                    format!(
+                        "Removing {} {tool_label} version{}",
+                        specs.len(),
+                        super::super::plural(specs.len(), "", "s")
+                    ),
+                )
+            }
+            RuntimeAction::SetDefault(version) => (
+                format!("Setting {tool_label} default to {version}..."),
+                format!("Setting {tool_label} default to {version}"),
+            ),
+        };
+        self.status = status;
+        self.push_log_run(heading);
+        self.runtime_running = Some((tool.clone(), action.clone()));
+        workers::spawn_runtime_action(self.tx.clone(), tool, action);
         cx.notify();
     }
 
     pub(super) fn start_runtime_uninstall(&mut self, cx: &mut Context<Self>) {
-        if self.runtime_action_busy {
-            return;
-        }
         let selected = self.selected_runtime_versions();
         if selected.is_empty() {
             self.push_log("Select a runtime version first.".to_string());
@@ -70,6 +113,10 @@ impl PergoApp {
         if selected.iter().any(|v| !v.managed) {
             self.push_log("Only runtimes managed by this tool can be removed here.".to_string());
             cx.notify();
+            return;
+        }
+        if self.progress_active() {
+            self.do_runtime_uninstall(&selected, cx);
             return;
         }
         if self.config.confirm_before_uninstall {
@@ -85,7 +132,7 @@ impl PergoApp {
         versions: &[RuntimeVersion],
         cx: &mut Context<Self>,
     ) {
-        if self.runtime_action_busy || versions.is_empty() {
+        if versions.is_empty() {
             return;
         }
         let Some(state) = self.runtime_tool_state() else {
@@ -94,29 +141,27 @@ impl PergoApp {
         let tool = state.tool.to_string();
         let label = state.label;
         self.modal = None;
-        self.push_log_run(format!(
-            "Removing {} {} version{}",
-            versions.len(),
-            label,
-            super::super::plural(versions.len(), "", "s")
-        ));
-        self.runtime_action_busy = true;
         let specs: Vec<String> = versions.iter().map(|v| v.spec.clone()).collect();
-        // Like a queued uninstall elsewhere: the rows deselect at once
-        // and carry the queue badge until the action finishes.
-        self.runtime_pending_uninstall = specs
-            .iter()
-            .map(|spec| (tool.clone(), spec.clone()))
-            .collect();
-        if let Some(state) = self.runtimes.iter_mut().find(|t| t.tool == tool) {
-            for version in &mut state.versions {
-                if specs.contains(&version.spec) {
-                    version.selected = false;
-                }
-            }
-        }
-        workers::spawn_runtime_action(self.tx.clone(), tool, RuntimeAction::Uninstall(specs));
-        cx.notify();
+        let action_label = if specs.len() == 1 {
+            format!("Uninstall {} {}", label, specs[0])
+        } else {
+            format!(
+                "Uninstall {} {} versions",
+                label,
+                pergo_core::base::util::format_count(specs.len())
+            )
+        };
+        self.queue_or_run(
+            QueuedAction {
+                label: action_label,
+                kind: QueuedKind::Runtime {
+                    tool,
+                    tool_label: label.to_string(),
+                    action: RuntimeAction::Uninstall(specs),
+                },
+            },
+            cx,
+        );
     }
 
     /// Select exactly one version (the context-menu row), clearing the rest.
@@ -134,9 +179,6 @@ impl PergoApp {
     }
 
     pub(super) fn set_default_selected_runtime(&mut self, cx: &mut Context<Self>) {
-        if self.runtime_action_busy {
-            return;
-        }
         let selected = self.selected_runtime_versions();
         if selected.len() != 1 || !selected[0].managed || selected[0].default {
             cx.notify();
@@ -152,14 +194,18 @@ impl PergoApp {
         let tool = state.tool.to_string();
         let label = state.label;
         let version = selected[0].clone();
-        self.push_log_run(format!("Setting {label} default to {}", version.version));
-        self.runtime_action_busy = true;
-        workers::spawn_runtime_action(
-            self.tx.clone(),
-            tool,
-            RuntimeAction::SetDefault(version.spec),
+        let action_label = format!("Set {label} default to {}", version.version);
+        self.queue_or_run(
+            QueuedAction {
+                label: action_label,
+                kind: QueuedKind::Runtime {
+                    tool,
+                    tool_label: label.to_string(),
+                    action: RuntimeAction::SetDefault(version.spec),
+                },
+            },
+            cx,
         );
-        cx.notify();
     }
 
     /// Picker modal: a version filter box over the manager's available
@@ -283,10 +329,15 @@ impl PergoApp {
                 );
             }
         }
-        let install_kind = if chosen.is_empty() || self.runtime_action_busy {
+        let install_kind = if chosen.is_empty() {
             ButtonKind::Disabled
         } else {
             ButtonKind::Primary
+        };
+        let install_label = if self.progress_active() {
+            "Queue install"
+        } else {
+            "Install"
         };
         modal_panel("Install runtime version")
             .child(modal_text(format!(
@@ -310,7 +361,7 @@ impl PergoApp {
                             })),
                     )
                     .child(
-                        theme::button("rt-install-ok", "Install", install_kind).on_click(
+                        theme::button("rt-install-ok", install_label, install_kind).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.do_runtime_install(cx);
                             }),

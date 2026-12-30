@@ -39,7 +39,7 @@ impl PergoApp {
             && selected[0].managed
             && !selected[0].default
             && state.is_some_and(|s| runtimes::supports_set_default(s.tool));
-        let busy = self.runtime_action_busy;
+        let busy = self.progress_active();
         let compact = self.toolbar_compact(900.0);
         let toolbar = div()
             .h(theme::H_CARD_HEAD)
@@ -68,9 +68,17 @@ impl PergoApp {
                 group_segment_start(
                     adaptive_button(
                         "rt-install",
-                        AssetIconName::PackagePlus,
-                        "Install version",
-                        if busy || state.is_none() {
+                        if busy {
+                            AssetIconName::ListPlus
+                        } else {
+                            AssetIconName::PackagePlus
+                        },
+                        if busy {
+                            "Queue install"
+                        } else {
+                            "Install version"
+                        },
+                        if state.is_none() {
                             ButtonKind::JoinedDisabled
                         } else {
                             ButtonKind::JoinedStandard
@@ -84,12 +92,20 @@ impl PergoApp {
                 .into_any_element(),
                 adaptive_button(
                     "rt-default",
-                    AssetIconName::Star,
-                    "Set default",
-                    if busy || !can_set_default {
-                        ButtonKind::JoinedDisabled
+                    if busy {
+                        AssetIconName::ListPlus
                     } else {
+                        AssetIconName::Star
+                    },
+                    if busy {
+                        "Queue set default"
+                    } else {
+                        "Set default"
+                    },
+                    if can_set_default {
                         ButtonKind::JoinedStandard
+                    } else {
+                        ButtonKind::JoinedDisabled
                     },
                     !compact,
                 )
@@ -100,10 +116,16 @@ impl PergoApp {
                 group_segment_end(
                     adaptive_button(
                         "rt-uninstall",
-                        AssetIconName::Trash,
-                        "Uninstall",
-                        if busy || !all_managed {
+                        if busy {
+                            AssetIconName::ListPlus
+                        } else {
+                            AssetIconName::Trash
+                        },
+                        if busy { "Queue uninstall" } else { "Uninstall" },
+                        if !all_managed {
                             ButtonKind::JoinedDisabled
+                        } else if busy {
+                            ButtonKind::JoinedStandard
                         } else {
                             ButtonKind::JoinedDanger
                         },

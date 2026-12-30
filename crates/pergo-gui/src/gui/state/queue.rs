@@ -6,15 +6,13 @@ use super::super::{Modal, PergoApp, QueuedAction, QueuedKind};
 use gpui_kit::prelude::*;
 use pergo_core::base::model::Package;
 use pergo_core::messages::{ItemState, Mode};
+use pergo_core::sources::runtimes::RuntimeAction;
 use std::io::Write as _;
-use std::time::{Duration, Instant};
 
 /// Visible log lines kept in memory for the log card.
 const VISIBLE_LOG_LIMIT: usize = 600;
 /// Session log lines kept for Copy log, Save log, and auto-save.
 const SESSION_LOG_LIMIT: usize = 20_000;
-/// How long the log must go quiet before a paused follow resumes by itself.
-const LOG_FOLLOW_IDLE: Duration = Duration::from_secs(10);
 /// Distance from the bottom (px) that still counts as at the bottom.
 const LOG_BOTTOM_EPS: f32 = 8.0;
 
@@ -47,7 +45,46 @@ fn queued_actions_overlap(a: &QueuedAction, b: &QueuedAction) -> bool {
         (QueuedKind::ClearCaches { names: x, .. }, QueuedKind::ClearCaches { names: y, .. }) => {
             x.iter().any(|name| y.contains(name))
         }
+        (
+            QueuedKind::Runtime {
+                tool: tool_a,
+                action: action_a,
+                ..
+            },
+            QueuedKind::Runtime {
+                tool: tool_b,
+                action: action_b,
+                ..
+            },
+        ) => {
+            tool_a == tool_b
+                && runtime_action_specs(action_a)
+                    .iter()
+                    .any(|spec| runtime_action_specs(action_b).contains(spec))
+        }
+        (QueuedKind::AutorunRun(x), QueuedKind::AutorunRun(y))
+        | (QueuedKind::AutorunRemove(x), QueuedKind::AutorunRemove(y)) => {
+            x.iter().any(|e| y.iter().any(|other| e.id == other.id))
+        }
+        (
+            QueuedKind::AutorunService { entries: x, .. },
+            QueuedKind::AutorunService { entries: y, .. },
+        ) => x.iter().any(|e| y.iter().any(|other| e.id == other.id)),
+        (QueuedKind::BrokenDelete(x), QueuedKind::BrokenDelete(y)) => x.iter().any(|e| {
+            y.iter()
+                .any(|other| e.registry_key.eq_ignore_ascii_case(&other.registry_key))
+        }),
         _ => false,
+    }
+}
+
+/// Version specs a runtime action acts on, for overlap, dedupe, and badges.
+fn runtime_action_specs(action: &RuntimeAction) -> Vec<&str> {
+    match action {
+        RuntimeAction::Install(version) | RuntimeAction::SetDefault(version) => {
+            vec![version.as_str()]
+        }
+        RuntimeAction::Uninstall(specs) => specs.iter().map(String::as_str).collect(),
     }
 }
 
@@ -123,7 +160,6 @@ impl PergoApp {
         self.log.clear();
         self.log_copied = false;
         self.log_follow = true;
-        self.log_last_activity = Instant::now();
         self.log_scroll.scroll_to_bottom();
         cx.notify();
     }
@@ -132,22 +168,17 @@ impl PergoApp {
     /// line, following again from here.
     pub(in crate::gui) fn resume_log_follow(&mut self, cx: &mut Context<Self>) {
         self.log_follow = true;
-        self.log_last_activity = Instant::now();
         self.log_scroll.scroll_to_bottom();
         cx.notify();
     }
 
     /// Keep `log_follow` in step with the scroll handle. Wheel-up pauses
     /// immediately in the log pane; this covers scrollbar drags and
-    /// scrolling back to the bottom, plus the idle resume: after
-    /// [`LOG_FOLLOW_IDLE`] without log output, follow turns back on.
+    /// scrolling back to the bottom. Follow never resumes on its own
+    /// while the user is above the bottom: reading history must not be
+    /// yanked back down when the log goes quiet.
     /// Returns true when the follow state changed.
     pub(super) fn sync_log_follow(&mut self) -> bool {
-        if !self.log_follow && self.log_last_activity.elapsed() >= LOG_FOLLOW_IDLE {
-            self.log_follow = true;
-            self.log_scroll.scroll_to_bottom();
-            return true;
-        }
         if !(self.log_expanded || self.log_fullscreen) {
             return false;
         }
@@ -164,7 +195,6 @@ impl PergoApp {
     }
 
     fn append_log_entry(&mut self, entry: LogLine) {
-        self.log_last_activity = Instant::now();
         if entry.kind == LogKind::Blank
             && self
                 .session_log
@@ -239,10 +269,9 @@ impl PergoApp {
         self.progress_active() || self.install.searching
     }
 
-    /// Clear the selection of the rows `kind` acts on, for the Updates,
-    /// Installed, Install, and Caches views. Called as actions enter the
-    /// queue, so a queued row shows its badge unselected and cannot be
-    /// queued twice by accident.
+    /// Clear the selection of the rows `kind` acts on. Called as actions
+    /// enter the queue, so a queued row shows its badge unselected and
+    /// cannot be queued twice by accident.
     fn deselect_queued_targets(&mut self, kind: &QueuedKind) {
         match kind {
             QueuedKind::Update(pkgs) => {
@@ -289,6 +318,36 @@ impl PergoApp {
             QueuedKind::InstallOne(candidate) => {
                 self.install
                     .clear_selection_for(&candidate.source, &candidate.id);
+            }
+            QueuedKind::Runtime { tool, action, .. } => {
+                let specs = runtime_action_specs(action);
+                if let Some(state) = self.runtimes.iter_mut().find(|t| t.tool == tool) {
+                    for version in &mut state.versions {
+                        if specs.contains(&version.spec.as_str()) {
+                            version.selected = false;
+                        }
+                    }
+                }
+            }
+            QueuedKind::AutorunRun(entries)
+            | QueuedKind::AutorunRemove(entries)
+            | QueuedKind::AutorunService { entries, .. } => {
+                for entry in &mut self.autorun {
+                    if entries.iter().any(|queued| queued.id == entry.id) {
+                        entry.selected = false;
+                    }
+                }
+            }
+            QueuedKind::BrokenDelete(entries) => {
+                for entry in &mut self.broken_entries {
+                    if entries.iter().any(|queued| {
+                        queued
+                            .registry_key
+                            .eq_ignore_ascii_case(&entry.registry_key)
+                    }) {
+                        entry.selected = false;
+                    }
+                }
             }
             _ => {}
         }
@@ -354,14 +413,49 @@ impl PergoApp {
             .map(|idx| idx + 1)
     }
 
-    /// 1-based place of a runtime version in the pending uninstall batch,
-    /// for the badge on its Runtimes row. Runtime actions bypass the
-    /// shared queue (one at a time on their own busy flag), so positions
-    /// come from the pending batch instead.
+    /// 1-based place of a runtime version in the shared waiting queue,
+    /// for the badge on its Runtimes row.
     pub(in crate::gui) fn queue_position_runtime(&self, tool: &str, spec: &str) -> Option<usize> {
-        self.runtime_pending_uninstall
+        self.queue
             .iter()
-            .position(|(pending_tool, pending_spec)| pending_tool == tool && pending_spec == spec)
+            .position(|action| match &action.kind {
+                QueuedKind::Runtime {
+                    tool: queued_tool,
+                    action: queued_action,
+                    ..
+                } => queued_tool == tool && runtime_action_specs(queued_action).contains(&spec),
+                _ => false,
+            })
+            .map(|idx| idx + 1)
+    }
+
+    /// 1-based place of an Autorun entry in the waiting queue.
+    fn queue_position_autorun(&self, id: &str) -> Option<usize> {
+        let contains = |entries: &[pergo_core::base::model::AutorunEntry]| {
+            entries.iter().any(|entry| entry.id == id)
+        };
+        self.queue
+            .iter()
+            .position(|action| match &action.kind {
+                QueuedKind::AutorunRun(entries) | QueuedKind::AutorunRemove(entries) => {
+                    contains(entries)
+                }
+                QueuedKind::AutorunService { entries, .. } => contains(entries),
+                _ => false,
+            })
+            .map(|idx| idx + 1)
+    }
+
+    /// 1-based place of a broken entry in the waiting queue.
+    fn queue_position_broken(&self, registry_key: &str) -> Option<usize> {
+        self.queue
+            .iter()
+            .position(|action| match &action.kind {
+                QueuedKind::BrokenDelete(entries) => entries
+                    .iter()
+                    .any(|entry| entry.registry_key.eq_ignore_ascii_case(registry_key)),
+                _ => false,
+            })
             .map(|idx| idx + 1)
     }
 
@@ -441,6 +535,29 @@ impl PergoApp {
                         .iter()
                         .any(|group| self.queue_position_cache(None, Some(&group.id)).is_some())
             }
+            QueuedKind::Runtime { tool, action, .. } => {
+                let specs = runtime_action_specs(action);
+                specs
+                    .iter()
+                    .any(|spec| self.queue_position_runtime(tool, spec).is_some())
+                    || self
+                        .runtime_running
+                        .as_ref()
+                        .is_some_and(|(running_tool, running)| {
+                            running_tool == tool
+                                && runtime_action_specs(running)
+                                    .iter()
+                                    .any(|spec| specs.contains(spec))
+                        })
+            }
+            QueuedKind::AutorunRun(entries)
+            | QueuedKind::AutorunRemove(entries)
+            | QueuedKind::AutorunService { entries, .. } => entries
+                .iter()
+                .any(|entry| self.queue_position_autorun(&entry.id).is_some()),
+            QueuedKind::BrokenDelete(entries) => entries
+                .iter()
+                .any(|entry| self.queue_position_broken(&entry.registry_key).is_some()),
             _ => false,
         }
     }
@@ -478,9 +595,12 @@ impl PergoApp {
     }
 
     /// Answer the open install method prompt. Reinstalling runs straight
-    /// away, ahead of the paused queue. Skipping resumes the queue at once
-    /// when no prompts remain. When prompts remain after a reinstall, the
-    /// next prompt waits for that job to finish (see `drain`).
+    /// away, ahead of the paused queue. Skipping hides the package from
+    /// updates (it can only be updated this way, so leaving it listed
+    /// would fail the same way on every scan) and resumes the queue at
+    /// once when no prompts remain. When prompts remain after a
+    /// reinstall, the next prompt waits for that job to finish (see
+    /// `drain`).
     pub(in crate::gui) fn resolve_installer_type_changed(
         &mut self,
         reinstall: bool,
@@ -502,6 +622,10 @@ impl PergoApp {
                 pkg.name.clone()
             };
             self.push_log(format!("Skipped {label}. The old version stays installed."));
+            self.hide_package(&pkg);
+            self.push_log(format!(
+                "Hidden {label} from updates. Restore it from Hidden anytime."
+            ));
         }
         if self.installer_type_changed.is_empty() {
             if self.installer_auto_paused {
@@ -549,6 +673,25 @@ impl PergoApp {
             QueuedKind::Tool(index) => {
                 self.start_tool(index, cx);
             }
+            QueuedKind::Runtime {
+                tool,
+                tool_label,
+                action,
+            } => {
+                self.start_runtime_action(tool, &tool_label, action, cx);
+            }
+            QueuedKind::AutorunRun(entries) => {
+                self.start_autorun_run_items(entries, cx);
+            }
+            QueuedKind::AutorunRemove(entries) => {
+                self.start_autorun_remove_items(entries, cx);
+            }
+            QueuedKind::AutorunService { entries, enable } => {
+                self.start_autorun_service_items(entries, enable, cx);
+            }
+            QueuedKind::BrokenDelete(entries) => {
+                self.start_broken_delete_items(entries, cx);
+            }
         }
     }
 }
@@ -564,8 +707,9 @@ impl Drop for PergoApp {
 #[cfg(test)]
 mod tests {
     use super::super::super::{QueuedAction, QueuedKind};
-    use super::{log_at_bottom, queued_actions_overlap};
+    use super::{log_at_bottom, queued_actions_overlap, runtime_action_specs};
     use pergo_core::base::model::Package;
+    use pergo_core::sources::runtimes::RuntimeAction;
 
     fn pkg(id: &str) -> Package {
         Package {
@@ -592,6 +736,44 @@ mod tests {
             kind: QueuedKind::UninstallPackage(pkg("ruff")),
         };
         assert!(queued_actions_overlap(&ruff, &uninstall));
+    }
+
+    fn runtime_action(tool: &str, action: RuntimeAction) -> QueuedAction {
+        QueuedAction {
+            label: "Runtime".to_string(),
+            kind: QueuedKind::Runtime {
+                tool: tool.to_string(),
+                tool_label: tool.to_string(),
+                action,
+            },
+        }
+    }
+
+    #[test]
+    fn runtime_overlap_matches_same_tool_and_spec_only() {
+        let install = runtime_action("fnm", RuntimeAction::Install("24.0.0".to_string()));
+        let same = runtime_action("fnm", RuntimeAction::Install("24.0.0".to_string()));
+        let other_version = runtime_action("fnm", RuntimeAction::Install("22.0.0".to_string()));
+        let other_tool = runtime_action("nvm", RuntimeAction::Install("24.0.0".to_string()));
+        assert!(queued_actions_overlap(&install, &same));
+        assert!(!queued_actions_overlap(&install, &other_version));
+        assert!(!queued_actions_overlap(&install, &other_tool));
+    }
+
+    #[test]
+    fn runtime_uninstall_expands_to_one_action_per_spec() {
+        let batch = runtime_action(
+            "rustup",
+            RuntimeAction::Uninstall(vec!["1.85.0".to_string(), "1.86.0".to_string()]),
+        );
+        let expanded = batch.expand();
+        assert_eq!(expanded.len(), 2);
+        assert_eq!(expanded[0].label, "Uninstall rustup 1.85.0");
+        assert_eq!(expanded[1].label, "Uninstall rustup 1.86.0");
+        assert_eq!(
+            runtime_action_specs(&RuntimeAction::SetDefault("stable".to_string())),
+            vec!["stable"]
+        );
     }
 
     #[test]

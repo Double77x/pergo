@@ -1,44 +1,49 @@
 //! Autorun actions: run, remove, service enable/disable, and open folder.
+//! Mutating actions go through the shared queue on background threads,
+//! like every other view, so they never block the UI or lock out a
+//! second click while work is running.
 
-use super::super::{Modal, PergoApp};
+use super::super::{JobKind, Modal, PergoApp, QueuedAction, QueuedKind, workers};
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
 use pergo_core::base::model::{AutorunEntry, AutorunKind};
+use pergo_core::messages::Mode;
 use pergo_core::system::autorun;
 
 impl PergoApp {
-    /// Add helper output lines to the log under their action.
-    fn log_action_lines(&mut self, lines: Vec<String>) {
-        for line in lines {
-            self.push_log(format!("    {line}"));
-        }
-    }
-
-    pub(super) fn run_selected_autorun(&mut self) {
-        let entries = self.selected_autorun();
-        if entries.is_empty() {
-            self.push_log("Select a startup item first.".to_string());
-            return;
-        }
-        for entry in &entries {
-            self.push_log_run(format!("Running {}", entry.name));
-            let mut lines = Vec::new();
-            let result = autorun::run_entry(entry, &mut |line| lines.push(line));
-            self.log_action_lines(lines);
-            if let Err(e) = result {
-                self.log_error(format!("{}: {e}", entry.name));
-            }
-        }
-    }
-
-    pub(super) fn start_autorun_remove(&mut self, cx: &mut Context<Self>) {
-        if self.is_busy() {
-            return;
-        }
+    pub(super) fn run_selected_autorun(&mut self, cx: &mut Context<Self>) {
         let entries = self.selected_autorun();
         if entries.is_empty() {
             self.push_log("Select a startup item first.".to_string());
             cx.notify();
+            return;
+        }
+        let label = if entries.len() == 1 {
+            format!("Run {}", entries[0].name)
+        } else {
+            format!(
+                "Run {} items",
+                pergo_core::base::util::format_count(entries.len())
+            )
+        };
+        self.queue_or_run(
+            QueuedAction {
+                label,
+                kind: QueuedKind::AutorunRun(entries),
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn start_autorun_remove(&mut self, cx: &mut Context<Self>) {
+        let entries = self.selected_autorun();
+        if entries.is_empty() {
+            self.push_log("Select a startup item first.".to_string());
+            cx.notify();
+            return;
+        }
+        if self.progress_active() {
+            self.do_autorun_remove(&entries, cx);
             return;
         }
         if self.config.confirm_before_uninstall {
@@ -54,25 +59,28 @@ impl PergoApp {
         entries: &[AutorunEntry],
         cx: &mut Context<Self>,
     ) {
-        self.modal = None;
-        for entry in entries {
-            self.push_log_run(format!("Removing {} ({})", entry.name, entry.kind.label()));
-            let mut lines = Vec::new();
-            let result =
-                autorun::remove_entry(entry, self.config.backup_before_delete, &mut |line| {
-                    lines.push(line);
-                });
-            self.log_action_lines(lines);
-            match result {
-                Ok(()) => self.push_log(format!("Removed {}", entry.name)),
-                Err(e) => self.push_log(format!("Failed to remove {}: {e}", entry.name)),
-            }
+        if entries.is_empty() {
+            return;
         }
-        self.refresh_autorun();
-        cx.notify();
+        self.modal = None;
+        let label = if entries.len() == 1 {
+            format!("Remove {}", entries[0].name)
+        } else {
+            format!(
+                "Remove {} items",
+                pergo_core::base::util::format_count(entries.len())
+            )
+        };
+        self.queue_or_run(
+            QueuedAction {
+                label,
+                kind: QueuedKind::AutorunRemove(entries.to_vec()),
+            },
+            cx,
+        );
     }
 
-    pub(super) fn toggle_selected_services(&mut self) {
+    pub(super) fn toggle_selected_services(&mut self, cx: &mut Context<Self>) {
         let services: Vec<AutorunEntry> = self
             .selected_autorun()
             .into_iter()
@@ -80,23 +88,119 @@ impl PergoApp {
             .collect();
         if services.is_empty() {
             self.push_log("Select a service first.".to_string());
+            cx.notify();
             return;
         }
         let enable = services.iter().all(|e| e.start == Some(4));
-        for entry in &services {
-            self.push_log_run(format!(
-                "{} service {}",
-                if enable { "Disable" } else { "Enable" },
-                entry.name
-            ));
-            let mut lines = Vec::new();
-            let result = autorun::set_service_enabled(entry, enable, &mut |line| lines.push(line));
-            self.log_action_lines(lines);
-            if let Err(e) = result {
-                self.log_error(format!("{}: {e}", entry.name));
-            }
-        }
-        self.refresh_autorun();
+        let verb = if enable { "Enable" } else { "Disable" };
+        let label = if services.len() == 1 {
+            format!("{verb} service {}", services[0].name)
+        } else {
+            format!(
+                "{verb} {} services",
+                pergo_core::base::util::format_count(services.len())
+            )
+        };
+        self.queue_or_run(
+            QueuedAction {
+                label,
+                kind: QueuedKind::AutorunService {
+                    entries: services,
+                    enable,
+                },
+            },
+            cx,
+        );
+    }
+
+    /// Shared dispatch setup for one queued autorun batch.
+    fn begin_autorun_job(
+        &mut self,
+        count: usize,
+        status: String,
+        heading: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.prepare_job();
+        self.mode = Mode::Updating;
+        self.job = JobKind::Autorun;
+        self.log_expanded = true;
+        self.progress = (0, count);
+        self.status = status;
+        self.push_log_run(heading);
+        cx.notify();
+    }
+
+    pub(in crate::gui) fn start_autorun_run_items(
+        &mut self,
+        entries: Vec<AutorunEntry>,
+        cx: &mut Context<Self>,
+    ) {
+        let heading = if entries.len() == 1 {
+            format!("Running {}", entries[0].name)
+        } else {
+            format!(
+                "Running {} items",
+                pergo_core::base::util::format_count(entries.len())
+            )
+        };
+        self.begin_autorun_job(
+            entries.len(),
+            "Running autorun items...".to_string(),
+            heading,
+            cx,
+        );
+        workers::spawn_autorun_run(self.tx.clone(), entries);
+    }
+
+    pub(in crate::gui) fn start_autorun_remove_items(
+        &mut self,
+        entries: Vec<AutorunEntry>,
+        cx: &mut Context<Self>,
+    ) {
+        let heading = if entries.len() == 1 {
+            format!("Removing {} ({})", entries[0].name, entries[0].kind.label())
+        } else {
+            format!(
+                "Removing {} autorun items",
+                pergo_core::base::util::format_count(entries.len())
+            )
+        };
+        self.begin_autorun_job(
+            entries.len(),
+            "Removing autorun items...".to_string(),
+            heading,
+            cx,
+        );
+        workers::spawn_autorun_remove(self.tx.clone(), entries, self.config.backup_before_delete);
+    }
+
+    pub(in crate::gui) fn start_autorun_service_items(
+        &mut self,
+        entries: Vec<AutorunEntry>,
+        enable: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let verb = if enable { "Enable" } else { "Disable" };
+        let heading = if entries.len() == 1 {
+            format!("{verb} service {}", entries[0].name)
+        } else {
+            format!(
+                "{verb} {} services",
+                pergo_core::base::util::format_count(entries.len())
+            )
+        };
+        self.begin_autorun_job(
+            entries.len(),
+            if enable {
+                "Enabling services...".to_string()
+            } else {
+                "Disabling services...".to_string()
+            },
+            heading,
+            cx,
+        );
+        workers::spawn_autorun_service(self.tx.clone(), entries, enable);
     }
 
     pub(super) fn open_selected_autorun_folder(&mut self) {

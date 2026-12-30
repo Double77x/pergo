@@ -103,20 +103,26 @@ pub struct PolicyStatus {
 pub fn probe() -> Vec<PolicyStatus> {
     POLICIES
         .iter()
-        .map(|def| {
-            let found_version = version_of(def.program);
-            let state = match &found_version {
-                None => PolicyState::NotFound,
-                Some(version) if version_lt(version, def.min_version) => PolicyState::TooOld,
-                Some(_) => current_minutes(def.manager).unwrap_or(PolicyState::Unset),
-            };
-            PolicyStatus {
-                def,
-                found_version,
-                state,
-            }
-        })
+        .filter_map(|def| probe_one(def.manager))
         .collect()
+}
+
+/// Probe one manager row (version, then its current global setting), so
+/// an Apply/Remove re-checks only the row it changed instead of every
+/// manager. `None` for a manager with no policy.
+pub fn probe_one(manager: &str) -> Option<PolicyStatus> {
+    let def = POLICIES.iter().find(|def| def.manager == manager)?;
+    let found_version = version_of(def.program);
+    let state = match &found_version {
+        None => PolicyState::NotFound,
+        Some(version) if version_lt(version, def.min_version) => PolicyState::TooOld,
+        Some(_) => current_minutes(def.manager).unwrap_or(PolicyState::Unset),
+    };
+    Some(PolicyStatus {
+        def,
+        found_version,
+        state,
+    })
 }
 
 /// Apply `days` as the manager's global minimum release age.

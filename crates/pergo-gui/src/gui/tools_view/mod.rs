@@ -23,10 +23,7 @@ use pergo_core::cleanup::cleaner::CleanKind;
 use pergo_core::cleanup::free_space;
 use pergo_core::cleanup::unrecoverable;
 use pergo_core::messages::Mode;
-use pergo_core::system::backup;
-use pergo_core::system::registry;
 use pergo_core::system::tools::TOOLS;
-use std::collections::HashSet;
 
 fn card(toolbar: Div, list: impl IntoElement) -> Div {
     div()
@@ -112,9 +109,6 @@ impl PergoApp {
     /// Open the confirmation modal for the selected broken entries, or start
     /// the delete directly when confirmation is off.
     pub(super) fn start_broken_entry_delete(&mut self, cx: &mut Context<Self>) {
-        if self.is_busy() {
-            return;
-        }
         let selected: Vec<BrokenEntry> = self
             .broken_entries
             .iter()
@@ -126,6 +120,10 @@ impl PergoApp {
             cx.notify();
             return;
         }
+        if self.progress_active() {
+            self.do_broken_entry_delete(cx);
+            return;
+        }
         if self.config.confirm_before_uninstall {
             self.modal = Some(Modal::BrokenEntriesDelete);
             cx.notify();
@@ -134,8 +132,8 @@ impl PergoApp {
         }
     }
 
-    /// Back up and delete the selected keys, then remove them from the
-    /// Installed list and cache.
+    /// Queue the selected keys for backup and delete on a worker thread;
+    /// the results arrive via `AppMsg::BrokenEntriesDeleted`.
     pub(super) fn do_broken_entry_delete(&mut self, cx: &mut Context<Self>) {
         self.modal = None;
         let entries: Vec<BrokenEntry> = self
@@ -147,65 +145,40 @@ impl PergoApp {
         if entries.is_empty() {
             return;
         }
+        let label = if entries.len() == 1 {
+            format!("Remove broken entry {}", entries[0].name)
+        } else {
+            format!(
+                "Remove {} broken entries",
+                util::format_count(entries.len())
+            )
+        };
+        self.queue_or_run(
+            QueuedAction {
+                label,
+                kind: QueuedKind::BrokenDelete(entries),
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn start_broken_delete_items(
+        &mut self,
+        entries: Vec<BrokenEntry>,
+        cx: &mut Context<Self>,
+    ) {
+        self.prepare_job();
+        self.mode = Mode::Updating;
+        self.job = JobKind::BrokenDelete;
+        self.log_expanded = true;
+        self.progress = (0, entries.len());
+        self.status = "Removing broken registry entries...".to_string();
         self.push_log_run(format!(
             "Removing {} broken registry {}",
             util::format_count(entries.len()),
             plural(entries.len(), "entry", "entries")
         ));
-        let mut removed_keys: HashSet<String> = HashSet::new();
-        let mut ok = 0usize;
-        let mut fail = 0usize;
-        for entry in &entries {
-            let Some(reg) = &entry.registry else {
-                fail += 1;
-                continue;
-            };
-            if self.config.backup_before_delete {
-                match backup::create_registry_backup(&entry.registry_key, &entry.name) {
-                    Ok(saved) => self.push_log(format!("Backup: {}", saved.file)),
-                    Err(e) => {
-                        self.push_log(format!(
-                            "Failed to back up {}: {e}. Entry not removed.",
-                            entry.name
-                        ));
-                        fail += 1;
-                        continue;
-                    }
-                }
-            }
-            match registry::delete_key(reg.root, &reg.key_path, reg.view) {
-                Ok(()) => {
-                    ok += 1;
-                    self.push_log(format!("Removed {}", entry.name));
-                    removed_keys.insert(entry.registry_key.to_ascii_lowercase());
-                }
-                Err(e) => {
-                    fail += 1;
-                    self.push_log(format!("Failed to remove {}: {e}", entry.name));
-                }
-            }
-        }
-        if !removed_keys.is_empty() {
-            self.broken_entries
-                .retain(|entry| !removed_keys.contains(&entry.registry_key.to_ascii_lowercase()));
-            self.installed
-                .retain(|item| !removed_keys.contains(&item.registry_key.to_ascii_lowercase()));
-            self.installed_raw
-                .retain(|item| !removed_keys.contains(&item.registry_key.to_ascii_lowercase()));
-            self.bump_installed_generation();
-            self.save_cache();
-        }
-        for entry in &mut self.broken_entries {
-            entry.selected = false;
-        }
-        self.broken_scanned = true;
-        let summary = format!(
-            "Removed {} broken {}, {} failed.",
-            util::format_count(ok),
-            plural(ok, "entry", "entries"),
-            util::format_count(fail)
-        );
-        self.set_status_and_log(summary);
+        workers::spawn_broken_delete(self.tx.clone(), entries, self.config.backup_before_delete);
         cx.notify();
     }
 

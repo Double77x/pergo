@@ -124,9 +124,26 @@ pub enum AppMsg {
     Fonts(Vec<String>),
     /// Supply-chain policy probe finished (Settings > Sources).
     SupplyChainProbed(Vec<PolicyStatus>),
-    /// A supply-chain Apply/Remove finished on a background thread.
+    /// A supply-chain Apply/Remove finished on a background thread, with
+    /// the one re-probed row it changed so the GUI swaps that row only.
     SupplyChainApplied {
+        manager: &'static str,
         result: Result<String, String>,
+        status: Option<PolicyStatus>,
+    },
+    /// An Autorun batch action finished on a background thread.
+    AutorunActionDone {
+        /// Rescan the autorun list afterwards (remove/service changes).
+        refresh: bool,
+        ok: usize,
+        fail: usize,
+    },
+    /// Broken registry entries were deleted on a background thread.
+    BrokenEntriesDeleted {
+        /// Lowercased registry keys removed, for list/cache cleanup.
+        removed_keys: Vec<String>,
+        ok: usize,
+        fail: usize,
     },
     /// One runtime manager's detection finished (`None` = not present).
     RuntimeToolLoaded {
@@ -193,6 +210,12 @@ pub enum AppMsg {
     /// A winget upgrade failed because the new version uses a different
     /// install method. The GUI offers to uninstall and reinstall instead.
     InstallerTypeChanged {
+        pkg: Package,
+    },
+    /// A reinstall could not uninstall the old version (removal is
+    /// blocked) nor install over it, so the GUI hides the package from
+    /// updates instead of failing on it every scan.
+    AutoHidePackage {
         pkg: Package,
     },
     UpdateFinished {

@@ -26,7 +26,9 @@ use pergo_core::messages::Mode;
 use pergo_core::sources::cache::UninstallRecord;
 use pergo_core::sources::catalog::InstallCandidate;
 use pergo_core::sources::release::ReleaseInfo;
-use pergo_core::sources::runtimes::{AvailableSection, RuntimeToolState, RuntimeVersion};
+use pergo_core::sources::runtimes::{
+    AvailableSection, RuntimeAction, RuntimeToolState, RuntimeVersion,
+};
 use pergo_core::sources::update;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -192,6 +194,21 @@ impl QueuedAction {
                     kind: QueuedKind::UnrecoverableDelete(vec![item]),
                 })
                 .collect(),
+            QueuedKind::Runtime {
+                tool,
+                tool_label,
+                action: RuntimeAction::Uninstall(specs),
+            } if specs.len() > 1 => specs
+                .into_iter()
+                .map(|spec| QueuedAction {
+                    label: format!("Uninstall {tool_label} {spec}"),
+                    kind: QueuedKind::Runtime {
+                        tool: tool.clone(),
+                        tool_label: tool_label.clone(),
+                        action: RuntimeAction::Uninstall(vec![spec]),
+                    },
+                })
+                .collect(),
             kind => vec![QueuedAction { label, kind }],
         }
     }
@@ -215,6 +232,20 @@ pub(super) enum QueuedKind {
     LeftoverDelete(Vec<LeftoverItem>),
     UnrecoverableDelete(Vec<UnrecoverableItem>),
     Tool(usize),
+    /// One runtime manager action (install / uninstall / set default),
+    /// captured with its tool so it can wait in the shared queue.
+    Runtime {
+        tool: String,
+        tool_label: String,
+        action: RuntimeAction,
+    },
+    AutorunRun(Vec<AutorunEntry>),
+    AutorunRemove(Vec<AutorunEntry>),
+    AutorunService {
+        entries: Vec<AutorunEntry>,
+        enable: bool,
+    },
+    BrokenDelete(Vec<BrokenEntry>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -230,6 +261,9 @@ pub(super) enum JobKind {
     FreeSpace,
     Unrecoverable,
     Tool,
+    Runtime,
+    Autorun,
+    BrokenDelete,
 }
 
 impl JobKind {
@@ -242,8 +276,8 @@ impl JobKind {
             Self::Cache | Self::Cleaner => "Cleaning",
             Self::ReinstallPnpm | Self::Reinstall => "Reinstalling",
             Self::Install => "Installing",
-            Self::LeftoverDelete | Self::Unrecoverable => "Deleting",
-            Self::FreeSpace | Self::Tool => "Running",
+            Self::LeftoverDelete | Self::Unrecoverable | Self::BrokenDelete => "Deleting",
+            Self::FreeSpace | Self::Tool | Self::Runtime | Self::Autorun => "Running",
         }
     }
 }
@@ -466,11 +500,9 @@ pub struct PergoApp {
     uninstalled: Vec<UninstallRecord>,
     log_scroll: ScrollHandle,
     /// Auto-scroll the log to the newest line. Paused while the user reads
-    /// above the bottom; resumes on scroll-back-to-bottom, via the floating
-    /// button, or after 10 s without log output. One state for the one log
-    /// card, in every view.
+    /// above the bottom; resumes on scroll-back-to-bottom or via the
+    /// floating button. One state for the one log card, in every view.
     log_follow: bool,
-    log_last_activity: Instant,
     updates_scroll: table::TableScroll,
     installed_scroll: table::TableScroll,
     leftovers_scroll: table::TableScroll,
@@ -530,6 +562,9 @@ pub struct PergoApp {
     supply_chain_days: Vec<u32>,
     supply_chain_probing: bool,
     supply_chain_busy: bool,
+    /// Manager whose row is applying/re-checking after an Apply/Remove,
+    /// so only that row shows a checking state.
+    supply_chain_rechecking: Option<&'static str>,
     data_moving: bool,
     info_pending: HashSet<String>,
     resize_origin: Option<columns::ResizeOrigin>,
@@ -584,10 +619,9 @@ pub struct PergoApp {
     runtime_install_query: String,
     runtime_available: Vec<AvailableSection>,
     runtime_available_loading: bool,
-    runtime_action_busy: bool,
-    /// `(tool, spec)` pairs the running runtime uninstall action is
-    /// removing, for their queue badges. Cleared when the action ends.
-    runtime_pending_uninstall: Vec<(String, String)>,
+    /// The runtime action currently running through the shared queue, if
+    /// any (`Mode::Updating` + `JobKind::Runtime` carry the busy state).
+    runtime_running: Option<(String, RuntimeAction)>,
     tool_page: ToolPage,
     browser_items: Vec<CleanItem>,
     browser_scanned: bool,

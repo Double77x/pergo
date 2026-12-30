@@ -305,7 +305,7 @@ impl PergoApp {
     }
 
     fn render_broken_entries(&self, cx: &mut Context<Self>) -> Div {
-        let busy = self.is_busy();
+        let busy = self.progress_active();
         let selected = self
             .broken_entries
             .iter()
@@ -344,18 +344,26 @@ impl PergoApp {
                 group_segment_end(
                     theme::button_with_icon(
                         "broken-remove",
-                        AssetIconName::Trash,
-                        "Remove selected",
-                        if busy || selected == 0 {
+                        if busy {
+                            AssetIconName::ListPlus
+                        } else {
+                            AssetIconName::Trash
+                        },
+                        if busy {
+                            "Queue remove"
+                        } else {
+                            "Remove selected"
+                        },
+                        if selected == 0 {
                             ButtonKind::JoinedDisabled
+                        } else if busy {
+                            ButtonKind::JoinedStandard
                         } else {
                             ButtonKind::JoinedDanger
                         },
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
-                        if !this.is_busy() {
-                            this.start_broken_entry_delete(cx);
-                        }
+                        this.start_broken_entry_delete(cx);
                     })),
                 )
                 .into_any_element(),

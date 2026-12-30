@@ -46,21 +46,60 @@ fn fail_detail<'a>(rest: &'a str, id: &str) -> &'a str {
 }
 
 /// Uninstall the old version, then install the new version (the package
-/// `available` version when set). The install error says plainly that the
-/// old version is already gone, so the log never hides that state.
+/// `available` version when set). When winget cannot uninstall the old
+/// version (Microsoft Edge), fall back to the program's own (ARP)
+/// uninstaller for `cleanup` first, like a plain uninstall does. Some
+/// packages then still cannot be removed at all (Edge is sticky on
+/// non-EEA systems: `NoRemove=1`, and both uninstallers exit 93), so
+/// when every uninstaller refuses, install the new version over the
+/// existing one instead of aborting. The install error says plainly
+/// whether the old version is already gone, so the log never hides
+/// that state. `uninstall_blocked` is set when removal was refused,
+/// so the caller can auto-hide the package if the install-over fails
+/// too.
 fn reinstall_package(
     mgr: &dyn managers::PackageManager,
     pkg: &Package,
+    cleanup: Option<&InstalledItem>,
+    uninstall_blocked: &mut bool,
     out: &mut dyn FnMut(String),
 ) -> Result<(), String> {
-    mgr.uninstall(pkg, out)
-        .map_err(|e| format!("uninstall failed: {e}"))?;
+    let mut uninstalled = true;
+    match mgr.uninstall(pkg, out) {
+        Ok(()) => {}
+        Err(e) if winget_uninstall_failed(&e) => {
+            let refused = match cleanup {
+                Some(item) => match arp_uninstall_fallback(item, out) {
+                    Ok(()) => None,
+                    Err(fallback) => Some(format!(
+                        "uninstall failed: {e}; its own uninstaller also failed: {fallback}"
+                    )),
+                },
+                None => Some(format!("uninstall failed: {e}")),
+            };
+            if let Some(refused) = refused {
+                out(format!(
+                    "{refused}. Trying to install the new version over the \
+                     existing one instead."
+                ));
+                uninstalled = false;
+                *uninstall_blocked = true;
+            }
+        }
+        Err(e) => return Err(format!("uninstall failed: {e}")),
+    }
     out("Installing the new version.".to_string());
     mgr.install(pkg, out).map_err(|e| {
-        format!(
-            "install failed after the old version was uninstalled: {e}. Install {} again to finish the update.",
-            pkg.id
-        )
+        if uninstalled {
+            format!(
+                "install failed after the old version was uninstalled: {e}. Install {} again to finish the update.",
+                pkg.id
+            )
+        } else {
+            format!(
+                "install failed (the old version could not be uninstalled first): {e}"
+            )
+        }
     })?;
     Ok(())
 }
@@ -118,23 +157,24 @@ pub(in crate::gui) fn spawn_job_gui(
 ) {
     std::thread::spawn(move || {
         let managers = managers::all_managers();
-        let uninstall_items: Vec<(String, String, InstalledItem)> = if kind == JobKind::Uninstall {
-            selected
-                .iter()
-                .map(|p| {
-                    let item = if selected.len() == 1
-                        && let Some(item) = cleanup_source.clone()
-                    {
-                        item
-                    } else {
-                        InstalledItem::from_package(p)
-                    };
-                    (p.source.clone(), p.id.clone(), item)
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let uninstall_items: Vec<(String, String, InstalledItem)> =
+            if matches!(kind, JobKind::Uninstall | JobKind::Reinstall) {
+                selected
+                    .iter()
+                    .map(|p| {
+                        let item = if selected.len() == 1
+                            && let Some(item) = cleanup_source.clone()
+                        {
+                            item
+                        } else {
+                            InstalledItem::from_package(p)
+                        };
+                        (p.source.clone(), p.id.clone(), item)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
         let mut succeeded: Vec<InstalledItem> = Vec::new();
         let mut ok = 0usize;
         let mut fail = 0usize;
@@ -293,6 +333,7 @@ pub(in crate::gui) fn spawn_job_gui(
             )));
             send_pkg_state(&tx, pkg, ItemState::Running(None));
             let mgr = find_manager(&managers, &pkg.source);
+            let mut reinstall_uninstall_blocked = false;
             let res = match mgr {
                 Some(m) => {
                     let mut log = |line: String| {
@@ -305,7 +346,19 @@ pub(in crate::gui) fn spawn_job_gui(
                         JobKind::Upgrade => m.upgrade(pkg, &mut log),
                         JobKind::Uninstall => m.uninstall(pkg, &mut log),
                         JobKind::Install => m.install(pkg, &mut log),
-                        JobKind::Reinstall => reinstall_package(m, pkg, &mut log),
+                        JobKind::Reinstall => {
+                            let item = uninstall_items
+                                .iter()
+                                .find(|(s, id, _)| s == &pkg.source && id == &pkg.id)
+                                .map(|(_, _, item)| item);
+                            reinstall_package(
+                                m,
+                                pkg,
+                                item,
+                                &mut reinstall_uninstall_blocked,
+                                &mut log,
+                            )
+                        }
                         _ => Err("this job kind does not take packages".to_string()),
                     };
                     if kind == JobKind::Uninstall
@@ -358,6 +411,9 @@ pub(in crate::gui) fn spawn_job_gui(
                         && e == managers::winget::INSTALLER_TYPE_CHANGED_MESSAGE
                     {
                         let _ = tx.send(AppMsg::InstallerTypeChanged { pkg: pkg.clone() });
+                    }
+                    if kind == JobKind::Reinstall && reinstall_uninstall_blocked {
+                        let _ = tx.send(AppMsg::AutoHidePackage { pkg: pkg.clone() });
                     }
                     if stop_on_error {
                         break;

@@ -197,11 +197,21 @@ impl PergoApp {
                     *self.supply_chain_cache.borrow_mut() = Some(statuses);
                     self.supply_chain_probing = false;
                 }
-                AppMsg::SupplyChainApplied { result } => {
+                AppMsg::SupplyChainApplied {
+                    manager,
+                    result,
+                    status,
+                } => {
                     self.supply_chain_busy = false;
-                    *self.supply_chain_cache.borrow_mut() = None;
-                    self.supply_chain_probing = true;
-                    super::super::workers::spawn_supply_probe(self.tx.clone());
+                    self.supply_chain_rechecking = None;
+                    // Swap only the row that changed; every other row keeps
+                    // its probed state instead of the whole list reloading.
+                    if let Some(status) = status
+                        && let Some(cache) = self.supply_chain_cache.borrow_mut().as_mut()
+                        && let Some(row) = cache.iter_mut().find(|row| row.def.manager == manager)
+                    {
+                        *row = status;
+                    }
                     match result {
                         Ok(message) => {
                             self.persist_supply_chain_days();
@@ -213,6 +223,38 @@ impl PergoApp {
                             self.show_toast(error, None, Duration::from_millis(3600), cx);
                         }
                     }
+                }
+                AppMsg::AutorunActionDone { refresh, .. } => {
+                    if refresh {
+                        self.refresh_autorun();
+                    }
+                }
+                AppMsg::BrokenEntriesDeleted {
+                    removed_keys,
+                    ok,
+                    fail,
+                } => {
+                    if !removed_keys.is_empty() {
+                        self.broken_entries.retain(|entry| {
+                            !removed_keys.contains(&entry.registry_key.to_ascii_lowercase())
+                        });
+                        self.installed.retain(|item| {
+                            !removed_keys.contains(&item.registry_key.to_ascii_lowercase())
+                        });
+                        self.installed_raw.retain(|item| {
+                            !removed_keys.contains(&item.registry_key.to_ascii_lowercase())
+                        });
+                        self.bump_installed_generation();
+                        self.save_cache();
+                    }
+                    self.broken_scanned = true;
+                    let summary = format!(
+                        "Removed {} broken {}, {} failed.",
+                        util::format_count(ok),
+                        plural(ok, "entry", "entries"),
+                        util::format_count(fail)
+                    );
+                    self.set_status_and_log(summary);
                 }
                 AppMsg::RuntimeToolLoaded { tool, state } => {
                     match state {
@@ -254,11 +296,25 @@ impl PergoApp {
                     self.runtime_available_loading = false;
                 }
                 AppMsg::RuntimeActionDone { label, result } => {
-                    self.runtime_action_busy = false;
-                    self.runtime_pending_uninstall.clear();
-                    match result {
-                        Ok(()) => self.push_log(format!("{label} finished.")),
-                        Err(e) => self.log_error(format!("{label} failed: {e}")),
+                    self.runtime_running = None;
+                    if self.job == JobKind::Runtime {
+                        self.mode = Mode::Ready;
+                    }
+                    let stopped = std::mem::take(&mut self.stop_requested);
+                    cancel::reset();
+                    if stopped {
+                        self.set_status_and_log(format!("{label} stopped."));
+                    } else {
+                        match result {
+                            Ok(()) => {
+                                self.push_log(format!("{label} finished."));
+                                self.status = format!("{label} finished.");
+                            }
+                            Err(e) => {
+                                self.log_error(format!("{label} failed: {e}"));
+                                self.status = format!("{label} failed.");
+                            }
+                        }
                     }
                     self.runtimes_loading = true;
                     self.runtimes_pending = pergo_core::sources::runtimes::TOOL_IDS.len();
@@ -544,6 +600,19 @@ impl PergoApp {
                 AppMsg::InstallerTypeChanged { pkg } => {
                     self.note_installer_type_changed(pkg);
                 }
+                AppMsg::AutoHidePackage { pkg } => {
+                    let label = if pkg.name.trim().is_empty() {
+                        pkg.id.clone()
+                    } else {
+                        pkg.name.clone()
+                    };
+                    self.hide_package(&pkg);
+                    self.push_log(format!(
+                        "Hidden {label} from updates: its old version cannot be \
+                         uninstalled, so Pergo cannot update it this way. \
+                         Restore it from Hidden anytime."
+                    ));
+                }
                 AppMsg::Updated { source, id } => {
                     self.packages
                         .retain(|p| !(p.source == source && p.id == id));
@@ -584,6 +653,9 @@ impl PergoApp {
                         JobKind::FreeSpace => "Zero Write and Trim",
                         JobKind::Unrecoverable => "Unrecoverable delete",
                         JobKind::Tool => "Windows tool",
+                        JobKind::Runtime => "Runtime action",
+                        JobKind::Autorun => "Autorun action",
+                        JobKind::BrokenDelete => "Broken entry delete",
                     };
                     if self.job == JobKind::Tool {
                         if stopped {

@@ -5,6 +5,7 @@
 
 use super::{PergoApp, row_text, section, step_days};
 use crate::ui::theme::{self, ButtonKind};
+use crate::ui::widgets;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::input::Input;
 #[allow(clippy::wildcard_imports)]
@@ -85,34 +86,58 @@ impl PergoApp {
         let version = status.found_version.as_deref().unwrap_or("");
         let wanted = u64::from(days).saturating_mul(1440);
         let manager = status.def.manager;
-        let detail = match &status.state {
-            PolicyState::NotFound => "Not installed".to_string(),
-            PolicyState::TooOld => format!(
-                "Found {version}. Needs {} {} or newer",
-                status.def.label, status.def.min_version
-            ),
-            PolicyState::Unset => {
-                if days == 0 {
-                    format!("{version} · off. Enter days to apply one.")
-                } else {
-                    format!("{version} · not set")
+        let rechecking = self.supply_chain_rechecking == Some(manager);
+        let detail = if rechecking {
+            // Only the row being applied/removed re-checks; the rest of
+            // the list keeps its probed state and stays put.
+            if version.is_empty() {
+                "Checking…".to_string()
+            } else {
+                format!("{version} · Checking…")
+            }
+        } else {
+            match &status.state {
+                PolicyState::NotFound => "Not installed".to_string(),
+                PolicyState::TooOld => format!(
+                    "Found {version}. Needs {} {} or newer",
+                    status.def.label, status.def.min_version
+                ),
+                PolicyState::Unset => {
+                    if days == 0 {
+                        format!("{version} · off. Enter days to apply one.")
+                    } else {
+                        format!("{version} · not set")
+                    }
+                }
+                PolicyState::Set(minutes) if days > 0 && *minutes == wanted => {
+                    format!("{version} · active, {}", supply_chain::format_age(*minutes))
+                }
+                PolicyState::Set(minutes) => {
+                    format!("{version} · set to {}", supply_chain::format_age(*minutes))
+                }
+                PolicyState::Other(raw) => {
+                    format!("{version} · set to {raw} (a fixed date, not a duration)")
                 }
             }
-            PolicyState::Set(minutes) if days > 0 && *minutes == wanted => {
-                format!("{version} · active, {}", supply_chain::format_age(*minutes))
-            }
-            PolicyState::Set(minutes) => {
-                format!("{version} · set to {}", supply_chain::format_age(*minutes))
-            }
-            PolicyState::Other(raw) => {
-                format!("{version} · set to {raw} (a fixed date, not a duration)")
-            }
         };
-        let detail_element = div()
+        let detail_text = div()
             .line_height(rems(1.125))
             .text_size(rems(0.75))
             .text_color(theme::text_subtle())
             .child(detail);
+        // Inline wait on the one re-checking row: shared spinner beside
+        // the text (style principle 24), inside the fixed-height row so
+        // nothing shifts.
+        let detail_element = if rechecking {
+            div()
+                .flex()
+                .items_center()
+                .gap(theme::GAP_XS)
+                .child(widgets::loading_spinner(14.0))
+                .child(detail_text)
+        } else {
+            detail_text
+        };
         let mut row = div()
             .h(theme::H_ROW_TALL)
             .flex_none()
@@ -246,7 +271,8 @@ impl PergoApp {
     /// Apply runs the manager's config command (or file edit) on a worker
     /// thread: npm/pnpm config spawns take hundreds of milliseconds and
     /// must never block the UI. The result arrives as
-    /// `AppMsg::SupplyChainApplied`, which logs it and re-probes.
+    /// `AppMsg::SupplyChainApplied` with the one re-probed row, which the
+    /// GUI swaps in place; the rest of the list is left alone.
     fn apply_supply_chain_policy(
         &mut self,
         manager: &'static str,
@@ -264,10 +290,16 @@ impl PergoApp {
         // fired yet (Apply was clicked while the box still had focus).
         self.persist_supply_chain_days();
         self.supply_chain_busy = true;
+        self.supply_chain_rechecking = Some(manager);
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let result = supply_chain::apply(manager, days);
-            let _ = tx.send(AppMsg::SupplyChainApplied { result });
+            let status = supply_chain::probe_one(manager);
+            let _ = tx.send(AppMsg::SupplyChainApplied {
+                manager,
+                result,
+                status,
+            });
         });
         cx.notify();
     }
@@ -277,10 +309,16 @@ impl PergoApp {
             return;
         }
         self.supply_chain_busy = true;
+        self.supply_chain_rechecking = Some(manager);
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let result = supply_chain::remove(manager);
-            let _ = tx.send(AppMsg::SupplyChainApplied { result });
+            let status = supply_chain::probe_one(manager);
+            let _ = tx.send(AppMsg::SupplyChainApplied {
+                manager,
+                result,
+                status,
+            });
         });
         cx.notify();
     }

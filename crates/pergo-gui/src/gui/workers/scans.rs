@@ -3,11 +3,14 @@
 
 use super::send_output;
 use pergo_core::base::cancel;
-use pergo_core::base::model::{CleanupTarget, InstalledItem, LeftoverItem};
+use pergo_core::base::model::{
+    AutorunEntry, BrokenEntry, CleanupTarget, InstalledItem, LeftoverItem,
+};
 use pergo_core::cleanup::{junk, leftover};
 use pergo_core::managers;
 use pergo_core::messages::AppMsg;
-use pergo_core::system::{autorun, dead_registry};
+use pergo_core::system::{autorun, backup, dead_registry, registry};
+use std::collections::HashSet;
 use std::sync::mpsc::Sender;
 
 /// Scan for leftover items on a background thread.
@@ -79,6 +82,156 @@ pub(in crate::gui) fn spawn_broken_scan(tx: Sender<AppMsg>) {
     std::thread::spawn(move || {
         let entries = dead_registry::scan();
         let _ = tx.send(AppMsg::BrokenEntries(entries));
+    });
+}
+
+/// Back up and delete broken registry entries on a background thread.
+/// A failed backup blocks that entry's delete, like the old inline path.
+pub(in crate::gui) fn spawn_broken_delete(
+    tx: Sender<AppMsg>,
+    entries: Vec<BrokenEntry>,
+    backup_enabled: bool,
+) {
+    std::thread::spawn(move || {
+        let mut removed_keys: HashSet<String> = HashSet::new();
+        let (mut ok, mut fail) = (0usize, 0usize);
+        for entry in &entries {
+            if cancel::is_cancelled() {
+                break;
+            }
+            let Some(reg) = &entry.registry else {
+                fail += 1;
+                continue;
+            };
+            if backup_enabled {
+                match backup::create_registry_backup(&entry.registry_key, &entry.name) {
+                    Ok(saved) => {
+                        let _ = tx.send(AppMsg::UpdateProgress(format!("Backup: {}", saved.file)));
+                    }
+                    Err(e) => {
+                        let _ = tx.send(AppMsg::UpdateProgress(format!(
+                            "Failed to back up {}: {e}. Entry not removed.",
+                            entry.name
+                        )));
+                        fail += 1;
+                        continue;
+                    }
+                }
+            }
+            match registry::delete_key(reg.root, &reg.key_path, reg.view) {
+                Ok(()) => {
+                    ok += 1;
+                    let _ = tx.send(AppMsg::UpdateProgress(format!("Removed {}", entry.name)));
+                    removed_keys.insert(entry.registry_key.to_ascii_lowercase());
+                }
+                Err(e) => {
+                    fail += 1;
+                    let _ = tx.send(AppMsg::UpdateProgress(format!(
+                        "Failed to remove {}: {e}",
+                        entry.name
+                    )));
+                }
+            }
+        }
+        let removed_keys: Vec<String> = removed_keys.into_iter().collect();
+        let _ = tx.send(AppMsg::BrokenEntriesDeleted {
+            removed_keys,
+            ok,
+            fail,
+        });
+        let _ = tx.send(AppMsg::UpdateFinished { ok, fail });
+    });
+}
+
+/// Run autorun entries now on a background thread.
+pub(in crate::gui) fn spawn_autorun_run(tx: Sender<AppMsg>, entries: Vec<AutorunEntry>) {
+    std::thread::spawn(move || {
+        let (mut ok, mut fail) = (0usize, 0usize);
+        for entry in &entries {
+            if cancel::is_cancelled() {
+                break;
+            }
+            let mut line = |text: String| send_output(&tx, &text);
+            match autorun::run_entry(entry, &mut line) {
+                Ok(()) => ok += 1,
+                Err(e) => {
+                    fail += 1;
+                    let _ = tx.send(AppMsg::UpdateProgress(format!("FAIL {}: {e}", entry.name)));
+                }
+            }
+        }
+        let _ = tx.send(AppMsg::AutorunActionDone {
+            refresh: false,
+            ok,
+            fail,
+        });
+        let _ = tx.send(AppMsg::UpdateFinished { ok, fail });
+    });
+}
+
+/// Remove autorun entries on a background thread.
+pub(in crate::gui) fn spawn_autorun_remove(
+    tx: Sender<AppMsg>,
+    entries: Vec<AutorunEntry>,
+    backup_enabled: bool,
+) {
+    std::thread::spawn(move || {
+        let (mut ok, mut fail) = (0usize, 0usize);
+        for entry in &entries {
+            if cancel::is_cancelled() {
+                break;
+            }
+            let mut line = |text: String| send_output(&tx, &text);
+            match autorun::remove_entry(entry, backup_enabled, &mut line) {
+                Ok(()) => {
+                    ok += 1;
+                    let _ = tx.send(AppMsg::UpdateProgress(format!("Removed {}", entry.name)));
+                }
+                Err(e) => {
+                    fail += 1;
+                    let _ = tx.send(AppMsg::UpdateProgress(format!(
+                        "Failed to remove {}: {e}",
+                        entry.name
+                    )));
+                }
+            }
+        }
+        let _ = tx.send(AppMsg::AutorunActionDone {
+            refresh: true,
+            ok,
+            fail,
+        });
+        let _ = tx.send(AppMsg::UpdateFinished { ok, fail });
+    });
+}
+
+/// Enable or disable services on a background thread.
+pub(in crate::gui) fn spawn_autorun_service(
+    tx: Sender<AppMsg>,
+    entries: Vec<AutorunEntry>,
+    enable: bool,
+) {
+    std::thread::spawn(move || {
+        let (mut ok, mut fail) = (0usize, 0usize);
+        for entry in &entries {
+            if cancel::is_cancelled() {
+                break;
+            }
+            let mut line = |text: String| send_output(&tx, &text);
+            match autorun::set_service_enabled(entry, enable, &mut line) {
+                Ok(()) => ok += 1,
+                Err(e) => {
+                    fail += 1;
+                    let _ = tx.send(AppMsg::UpdateProgress(format!("FAIL {}: {e}", entry.name)));
+                }
+            }
+        }
+        let _ = tx.send(AppMsg::AutorunActionDone {
+            refresh: true,
+            ok,
+            fail,
+        });
+        let _ = tx.send(AppMsg::UpdateFinished { ok, fail });
     });
 }
 

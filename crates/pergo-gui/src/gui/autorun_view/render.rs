@@ -45,7 +45,7 @@ impl PergoApp {
         } else {
             (AssetIconName::PowerOff, "Disable service")
         };
-        let busy = self.is_busy();
+        let busy = self.progress_active();
         let title = if self.is_services_view() {
             "Services"
         } else {
@@ -80,9 +80,13 @@ impl PergoApp {
         }
         let run_button = adaptive_button(
             "auto-run",
-            AssetIconName::Play,
-            "Run",
-            if busy || selected_count == 0 {
+            if busy {
+                AssetIconName::ListPlus
+            } else {
+                AssetIconName::Play
+            },
+            if busy { "Queue run" } else { "Run" },
+            if selected_count == 0 {
                 ButtonKind::JoinedDisabled
             } else {
                 ButtonKind::JoinedStandard
@@ -90,10 +94,7 @@ impl PergoApp {
             !compact,
         )
         .on_click(cx.listener(|this, _, _, cx| {
-            if !this.is_busy() {
-                this.run_selected_autorun();
-                cx.notify();
-            }
+            this.run_selected_autorun(cx);
         }));
         // Run leads the group unless Open Services took the first segment.
         let run_button = if services_view {
@@ -105,9 +106,21 @@ impl PergoApp {
         actions.push(
             adaptive_button(
                 "auto-toggle",
-                toggle_icon,
-                toggle_label,
-                if busy || services.is_empty() {
+                if busy {
+                    AssetIconName::ListPlus
+                } else {
+                    toggle_icon
+                },
+                if busy {
+                    if all_disabled {
+                        "Queue enable"
+                    } else {
+                        "Queue disable"
+                    }
+                } else {
+                    toggle_label
+                },
+                if services.is_empty() {
                     ButtonKind::JoinedDisabled
                 } else {
                     ButtonKind::JoinedStandard
@@ -115,10 +128,7 @@ impl PergoApp {
                 !compact,
             )
             .on_click(cx.listener(|this, _, _, cx| {
-                if !this.is_busy() {
-                    this.toggle_selected_services();
-                    cx.notify();
-                }
+                this.toggle_selected_services(cx);
             }))
             .into_any_element(),
         );
@@ -146,19 +156,23 @@ impl PergoApp {
             group_segment_end(
                 adaptive_button(
                     "auto-remove",
-                    AssetIconName::Trash,
-                    "Remove",
-                    if busy || selected_count == 0 {
+                    if busy {
+                        AssetIconName::ListPlus
+                    } else {
+                        AssetIconName::Trash
+                    },
+                    if busy { "Queue remove" } else { "Remove" },
+                    if selected_count == 0 {
                         ButtonKind::JoinedDisabled
+                    } else if busy {
+                        ButtonKind::JoinedStandard
                     } else {
                         ButtonKind::JoinedDanger
                     },
                     !compact,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    if !this.is_busy() {
-                        this.start_autorun_remove(cx);
-                    }
+                    this.start_autorun_remove(cx);
                 })),
             )
             .into_any_element(),
