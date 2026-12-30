@@ -277,7 +277,10 @@ impl PergoApp {
     /// Settings modal: sidebar navigation with General, Sources, Appearance,
     /// Updates, Uninstalled, and Help pages in one wide panel.
     pub(super) fn render_settings(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let width = (self.viewport_width - 96.).clamp(620., 920.);
+        let margin = 2.0 * f32::from(tokens::MODAL_MARGIN);
+        let width = (self.viewport_width - margin).clamp(620., 920.);
+        // Short windows get a shorter panel; the page content scrolls.
+        let height = (self.viewport_height - margin).clamp(360., 620.);
         let mut nav = div()
             .w(px(204.))
             .flex_none()
@@ -346,8 +349,9 @@ impl PergoApp {
             .flex()
             .flex_col()
             .w(px(width))
-            .h(px(620.))
-            .max_h(px(720.))
+            .h(px(height))
+            .max_w_full()
+            .max_h_full()
             .rounded(tokens::R_12)
             .bg(tokens::overlay())
             .border_1()

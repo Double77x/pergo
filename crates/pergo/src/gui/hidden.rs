@@ -26,6 +26,7 @@ impl PergoApp {
     pub(super) fn hide_package(&mut self, pkg: &Package) {
         self.config.hide_package(pkg);
         self.config.save();
+        self.bump_packages_generation();
         if let Some(row) = self
             .packages
             .iter_mut()
@@ -39,11 +40,13 @@ impl PergoApp {
     pub(super) fn restore_hidden(&mut self, source: &str, id: &str) {
         self.config.restore_package(source, id);
         self.config.save();
+        self.bump_packages_generation();
     }
 
     fn restore_all_hidden(&mut self) {
         self.config.hidden_packages.clear();
         self.config.save();
+        self.bump_packages_generation();
     }
 
     fn filtered_hidden(&self) -> Vec<HiddenPackage> {

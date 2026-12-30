@@ -18,7 +18,7 @@ use std::time::Duration;
 
 impl PergoApp {
     pub(super) fn render_settings_sources(&self, cx: &mut Context<Self>) -> Div {
-        const MANAGERS: [(&str, &str); 9] = [
+        const MANAGERS: [(&str, &str); 10] = [
             ("winget", "Winget"),
             ("scoop", "Scoop"),
             ("choco", "Chocolatey"),
@@ -26,6 +26,7 @@ impl PergoApp {
             ("pnpm", "pnpm"),
             ("pip", "pip"),
             ("uv", "uv"),
+            ("cargo", "Cargo"),
             ("programs", "EXE installs"),
             ("ms_store", "MS Store"),
         ];
@@ -56,14 +57,16 @@ impl PergoApp {
                     .text_size(px(13.))
                     .text_color(theme::text_muted())
                     .child(
-                        "Enabled sources are scanned for updates and the Installed list. Changes apply on the next scan.",
+                        "Enabled sources are scanned for updates and the Installed list. Cargo covers the Caches tab only. Changes apply on the next scan.",
                     ),
             )
             .child(section("Managers", manager_rows))
     }
 
     pub(super) fn render_settings_general(&self, cx: &mut Context<Self>) -> Div {
-        let mut behavior_rows = Vec::new();
+        let mut update_rows = Vec::new();
+        let mut safety_rows = Vec::new();
+        let mut log_rows = Vec::new();
         let behaviors = [
             (
                 "auto",
@@ -99,30 +102,37 @@ impl PergoApp {
             ),
         ];
         for (idx, (key, label, checked)) in behaviors.into_iter().enumerate() {
-            behavior_rows.push(
-                toggle_row(("beh", idx), ("beh-cb", idx), label, checked, true)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_behavior(key);
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            );
+            // The last row of the Safety and Logs sections takes no divider.
+            let divider = !matches!(key, "admin" | "system");
+            let row = toggle_row(("beh", idx), ("beh-cb", idx), label, checked, divider)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.toggle_behavior(key);
+                    cx.notify();
+                }))
+                .into_any_element();
+            match key {
+                "auto" | "confirm" | "stop" => update_rows.push(row),
+                "logs" | "system" => log_rows.push(row),
+                _ => safety_rows.push(row),
+            }
             if key == "backup" {
-                behavior_rows.push(
+                safety_rows.push(
                     self.render_backup_retention_row(true, cx)
                         .into_any_element(),
                 );
             }
             if key == "logs" {
-                behavior_rows.push(self.render_log_retention_row(true, cx).into_any_element());
+                log_rows.push(self.render_log_retention_row(true, cx).into_any_element());
             }
         }
-        behavior_rows.push(self.render_age_policy_row(cx).into_any_element());
+        update_rows.push(self.render_age_policy_row(cx).into_any_element());
         div()
             .flex()
             .flex_col()
             .gap(theme::GAP_LG)
-            .child(section("Behavior", behavior_rows))
+            .child(section("Updates", update_rows))
+            .child(section("Safety", safety_rows))
+            .child(section("Logs and lists", log_rows))
             .child(section(
                 "Storage",
                 vec![

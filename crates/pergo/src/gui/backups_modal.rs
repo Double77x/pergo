@@ -1,6 +1,6 @@
 //! Backups modal: saved registry keys that can be restored or deleted.
 
-use super::modals::{modal_panel, modal_text};
+use super::modals::{modal_list_height, modal_panel, modal_text};
 use super::settings::{DayStepper, day_stepper_row, step_days};
 use super::{Modal, PergoApp, plural};
 use crate::base::config::MAX_BACKUP_RETENTION_DAYS;
@@ -157,7 +157,9 @@ impl PergoApp {
             .child(modal_text(retention))
             .child(
                 div()
-                    .h(theme::MODAL_LIST_H)
+                    // Panel padding, gaps, title, two text lines, the
+                    // retention row and the footer take about 244 px.
+                    .h(modal_list_height(self.viewport_height, 244.0))
                     .flex_none()
                     .flex()
                     .flex_col()

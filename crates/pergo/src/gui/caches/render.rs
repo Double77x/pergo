@@ -13,8 +13,8 @@ use crate::tui::app::Mode;
 use crate::ui::icons;
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{
-    adaptive_button, menu_item, rail_row, section_label, selected_pill, source_icon, toolbar_group,
-    truncated_text,
+    adaptive_button, menu_item, queue_badge_slot, rail_row, section_label, selected_pill,
+    source_icon, toolbar_group, truncated_text,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::Icon;
@@ -295,7 +295,9 @@ impl PergoApp {
                     "cache-scan",
                     AssetIconName::ScanSearch,
                     "Scan",
-                    if busy {
+                    // The scan is read-only, so a running job does not
+                    // disable it; another lightweight scan does.
+                    if self.busy.is_some() {
                         ButtonKind::Disabled
                     } else {
                         ButtonKind::Standard
@@ -303,7 +305,7 @@ impl PergoApp {
                     !compact,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    if !this.is_busy() {
+                    if this.busy.is_none() {
                         this.start_junk_scan();
                         cx.notify();
                     }
@@ -554,6 +556,12 @@ impl PergoApp {
                 )
             }
         };
+        let queue_position = match key {
+            CacheRowKey::Manager(name) => self.queue_position_cache(Some(name), None),
+            CacheRowKey::Junk(i) => {
+                self.queue_position_cache(None, self.junk.get(*i).map(|group| group.id.as_str()))
+            }
+        };
         let toggle_key = key.clone();
         let ctx_key = key.clone();
         let ctx_name = name.clone();
@@ -679,6 +687,7 @@ impl PergoApp {
                                 .into_any_element(),
                             None => source_icon(icon_src),
                         })
+                        .child(queue_badge_slot(queue_position, self.queue_paused))
                         .child(
                             truncated_text(("cache-name", pos), name.clone())
                                 .flex_1()

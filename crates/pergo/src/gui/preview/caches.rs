@@ -136,17 +136,16 @@ impl PergoApp {
                 theme::button(
                     "preview-clear",
                     data.clear_label,
+                    // Queues behind a running job, like the toolbar button.
                     if ready {
                         ButtonKind::Danger
                     } else {
-                        ButtonKind::Disabled
+                        ButtonKind::Standard
                     },
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.is_busy() {
-                        this.request_clear_cache_row(&clear_target, cx);
-                        cx.notify();
-                    }
+                    this.request_clear_cache_row(&clear_target, cx);
+                    cx.notify();
                 })),
             )
             .child(toolbar_group(icon_actions));

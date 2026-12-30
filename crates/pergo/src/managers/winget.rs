@@ -7,7 +7,9 @@
 //! and rows under `WinGet\Packages` stay as winget rows.
 
 use crate::base::model::{InstalledItem, Package, RegistryRef};
-use crate::managers::{PackageManager, command, metadata, run_checked, run_streaming, strip_ansi};
+use crate::managers::{
+    PackageManager, command, metadata, run_streaming, run_streaming_unelevated, strip_ansi,
+};
 use crate::system::registry::{Root, View};
 use std::collections::HashSet;
 
@@ -100,90 +102,37 @@ impl PackageManager for Winget {
         Ok(false)
     }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        let mut first = UpgradeAttempt::default();
-        let status = {
-            let mut log = |line: String| first.log(line, out);
-            let mut cmd = upgrade_command(pkg, false);
-            run_streaming(&mut cmd, &mut log)?
-        };
-        if status.success() {
-            return Ok(());
-        }
-        let name = pkg.name.trim();
-        let can_retry = !name.is_empty() && !name.eq_ignore_ascii_case(pkg.id.trim());
-        if (first.missing || status.code() == Some(NO_INSTALLED_PACKAGE)) && can_retry {
-            // winget may fail to match an MSI/ARP package installed outside
-            // winget when filtered by id. Retry with the exact listed name.
-            let mut retry = UpgradeAttempt::default();
-            let result = {
-                let mut log = |line: String| retry.log(line, out);
-                let mut cmd = upgrade_command(pkg, true);
-                run_streaming(&mut cmd, &mut log)
-            };
-            let status = match result {
-                Ok(status) => status,
-                Err(e) => {
-                    first.flush(out);
-                    return Err(e);
-                }
-            };
-            if status.success() {
-                return Ok(());
-            }
-            return Err(retry.error(status.code(), out));
-        }
-        Err(first.error(status.code(), out))
+        run_winget_with_retries(
+            &mut || upgrade_command(pkg, false),
+            &mut || upgrade_command(pkg, true),
+            pkg,
+            out,
+        )
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        let mut cmd = command("winget");
-        cmd.args([
-            "install",
-            "--id",
-            &pkg.id,
-            "--exact",
-            "--silent",
-            "--accept-package-agreements",
-            "--accept-source-agreements",
-            "--disable-interactivity",
-        ]);
-        if !pkg.available.trim().is_empty() {
-            cmd.args(["--version", pkg.available.trim()]);
-        }
-        run_checked(&mut cmd, out)
-    }
-    fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        let mut first = UpgradeAttempt::default();
-        let status = {
-            let mut log = |line: String| first.log(line, out);
-            let mut cmd = uninstall_command(pkg, false);
-            run_streaming(&mut cmd, &mut log)?
-        };
+        let (status, mut first) = run_attempt(&mut || install_command(pkg), false, out)?;
         if status.success() {
             return Ok(());
         }
-        let name = pkg.name.trim();
-        let can_retry = !name.is_empty() && !name.eq_ignore_ascii_case(pkg.id.trim());
-        if (first.missing || status.code() == Some(NO_INSTALLED_PACKAGE)) && can_retry {
-            // Same ARP matching gap as upgrade: retry with the exact name.
-            let mut retry = UpgradeAttempt::default();
-            let result = {
-                let mut log = |line: String| retry.log(line, out);
-                let mut cmd = uninstall_command(pkg, true);
-                run_streaming(&mut cmd, &mut log)
-            };
-            let status = match result {
-                Ok(status) => status,
-                Err(e) => {
-                    first.flush(out);
-                    return Err(e);
-                }
-            };
-            if status.success() {
+        if status.code() == Some(ADMIN_CONTEXT_NOT_PERMITTED) {
+            // User-scope package refused from an administrator context:
+            // retry once without administrator rights.
+            let (retry_status, mut retry) = run_attempt(&mut || install_command(pkg), true, out)?;
+            if retry_status.success() {
                 return Ok(());
             }
-            return Err(retry.error(status.code(), out));
+            first.flush(out);
+            return Err(retry.error(retry_status.code(), out));
         }
         Err(first.error(status.code(), out))
+    }
+    fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        run_winget_with_retries(
+            &mut || uninstall_command(pkg, false),
+            &mut || uninstall_command(pkg, true),
+            pkg,
+            out,
+        )
     }
 }
 
@@ -193,6 +142,23 @@ const NO_INSTALLED_PACKAGE: i32 = -1_978_335_212;
 /// Winget exit code when the new version uses a different install technology.
 const INSTALLER_TYPE_CHANGED: i32 = -1_978_335_090;
 
+/// Winget exit code when an operation on a user-scope package is refused
+/// from an administrator context: winget will not install, upgrade, or
+/// uninstall user-scope packages while elevated. Pergo runs elevated, so
+/// such attempts retry once without administrator rights.
+const ADMIN_CONTEXT_NOT_PERMITTED: i32 = -1_978_335_107;
+
+/// Winget exit code for a failed uninstall. Some packages (Microsoft
+/// Edge is the known case) cannot be removed through winget's installer
+/// path at all; callers compare against this message to fall back to the
+/// program's own ARP uninstaller.
+const UNINSTALL_FAILED: i32 = -1_978_335_184;
+
+/// Error text for a winget uninstall failure. Callers compare against
+/// this constant (as a prefix, since the winget error line may follow)
+/// instead of matching exit codes themselves.
+pub const WINGET_UNINSTALL_FAILED_MESSAGE: &str = "winget failed to uninstall the package";
+
 /// Error text for an installer technology change. Callers compare against
 /// this constant instead of matching the wording themselves.
 pub const INSTALLER_TYPE_CHANGED_MESSAGE: &str = "the new version uses a different install method. Uninstall the old version, then install the new version.";
@@ -201,6 +167,12 @@ pub const INSTALLER_TYPE_CHANGED_MESSAGE: &str = "the new version uses a differe
 fn is_no_installed_package(line: &str) -> bool {
     line.to_ascii_lowercase()
         .contains("no installed package found matching input criteria")
+}
+
+/// True when a winget output line says the operation was refused from an
+/// administrator context (a user-scope package while elevated).
+fn is_admin_context(line: &str) -> bool {
+    line.to_ascii_lowercase().contains("administrator context")
 }
 
 /// True when a winget output line says the new version uses a different
@@ -218,7 +190,9 @@ fn is_installer_type_changed(line: &str) -> bool {
 struct UpgradeAttempt {
     missing: bool,
     changed_type: bool,
+    admin_context: bool,
     held: Vec<String>,
+    failed_line: Option<String>,
 }
 
 impl UpgradeAttempt {
@@ -226,10 +200,19 @@ impl UpgradeAttempt {
         if is_no_installed_package(&line) {
             self.missing = true;
             self.held.push(line);
+        } else if is_admin_context(&line) {
+            // Held back like the other retry triggers: if the unelevated
+            // retry succeeds, the user never sees this alarming line.
+            self.admin_context = true;
+            self.held.push(line);
         } else if is_installer_type_changed(&line) {
             self.changed_type = true;
             self.held.push(line);
         } else {
+            let lower = line.to_ascii_lowercase();
+            if lower.contains("fail") || lower.contains("error") {
+                self.failed_line = Some(line.clone());
+            }
             out(line);
         }
     }
@@ -245,8 +228,103 @@ impl UpgradeAttempt {
             return INSTALLER_TYPE_CHANGED_MESSAGE.to_string();
         }
         self.flush(out);
-        format!("exit code {code:?}")
+        if code == Some(UNINSTALL_FAILED) {
+            return match &self.failed_line {
+                Some(line) => format!("{WINGET_UNINSTALL_FAILED_MESSAGE}: {line}"),
+                None => WINGET_UNINSTALL_FAILED_MESSAGE.to_string(),
+            };
+        }
+        match &self.failed_line {
+            Some(line) => format!("exit code {code:?}: {line}"),
+            None => format!("exit code {code:?}"),
+        }
     }
+}
+
+/// Run one winget attempt, elevated or with administrator rights dropped,
+/// collecting retry-trigger lines in an [`UpgradeAttempt`].
+fn run_attempt(
+    make: &mut dyn FnMut() -> std::process::Command,
+    unelevated: bool,
+    out: &mut dyn FnMut(String),
+) -> Result<(std::process::ExitStatus, UpgradeAttempt), String> {
+    let mut attempt = UpgradeAttempt::default();
+    let status = {
+        let mut log = |line: String| attempt.log(line, out);
+        let mut cmd = make();
+        if unelevated {
+            run_streaming_unelevated(&cmd, &mut log)?
+        } else {
+            run_streaming(&mut cmd, &mut log)?
+        }
+    };
+    Ok((status, attempt))
+}
+
+/// Run a winget upgrade or uninstall: by id first, then unelevated when
+/// the administrator-context refusal hits, then by exact listed name when
+/// winget cannot match the package by id (some MSI/ARP packages installed
+/// outside winget). The name retry keeps the elevation of the last attempt.
+fn run_winget_with_retries(
+    mut by_id: impl FnMut() -> std::process::Command,
+    mut by_name: impl FnMut() -> std::process::Command,
+    pkg: &Package,
+    out: &mut dyn FnMut(String),
+) -> Result<(), String> {
+    let (status, mut current) = run_attempt(&mut by_id, false, out)?;
+    if status.success() {
+        return Ok(());
+    }
+    let mut unelevated = false;
+    let mut code = status.code();
+    if code == Some(ADMIN_CONTEXT_NOT_PERMITTED) || current.admin_context {
+        unelevated = true;
+        let (retry_status, retry) = run_attempt(&mut by_id, true, out)?;
+        if retry_status.success() {
+            return Ok(());
+        }
+        current.flush(out);
+        current = retry;
+        code = retry_status.code();
+    }
+    let name = pkg.name.trim();
+    let can_retry = !name.is_empty() && !name.eq_ignore_ascii_case(pkg.id.trim());
+    if (current.missing || code == Some(NO_INSTALLED_PACKAGE)) && can_retry {
+        // winget may fail to match an MSI/ARP package installed outside
+        // winget when filtered by id. Retry with the exact listed name.
+        let result = run_attempt(&mut by_name, unelevated, out);
+        let (retry_status, mut retry) = match result {
+            Ok(pair) => pair,
+            Err(e) => {
+                current.flush(out);
+                return Err(e);
+            }
+        };
+        if retry_status.success() {
+            return Ok(());
+        }
+        return Err(retry.error(retry_status.code(), out));
+    }
+    Err(current.error(code, out))
+}
+
+/// Build the winget install command for one package.
+fn install_command(pkg: &Package) -> std::process::Command {
+    let mut cmd = command("winget");
+    cmd.args([
+        "install",
+        "--id",
+        &pkg.id,
+        "--exact",
+        "--silent",
+        "--accept-package-agreements",
+        "--accept-source-agreements",
+        "--disable-interactivity",
+    ]);
+    if !pkg.available.trim().is_empty() {
+        cmd.args(["--version", pkg.available.trim()]);
+    }
+    cmd
 }
 
 /// Build the winget upgrade command, filtered by id or by exact listed name.
@@ -584,9 +662,11 @@ fn parse_rows(text: &str, default_source: Option<&str>, managed_only: bool) -> V
 #[cfg(test)]
 mod tests {
     use super::{
-        INSTALLER_TYPE_CHANGED, INSTALLER_TYPE_CHANGED_MESSAGE, NO_INSTALLED_PACKAGE,
-        UpgradeAttempt, WingetInstalled, is_installer_type_changed, is_no_installed_package,
-        is_winget_owned, local_identifier_ref, parse_details, uninstall_command, upgrade_command,
+        ADMIN_CONTEXT_NOT_PERMITTED, INSTALLER_TYPE_CHANGED, INSTALLER_TYPE_CHANGED_MESSAGE,
+        NO_INSTALLED_PACKAGE, UNINSTALL_FAILED, UpgradeAttempt, WINGET_UNINSTALL_FAILED_MESSAGE,
+        WingetInstalled, install_command, is_admin_context, is_installer_type_changed,
+        is_no_installed_package, is_winget_owned, local_identifier_ref, parse_details,
+        uninstall_command, upgrade_command,
     };
     use crate::base::model::Package;
     use crate::system::registry::{Root, View};
@@ -652,6 +732,89 @@ mod tests {
         assert_eq!(
             INSTALLER_TYPE_CHANGED_MESSAGE,
             "the new version uses a different install method. Uninstall the old version, then install the new version."
+        );
+    }
+
+    #[test]
+    fn admin_context_refusal_is_detected_and_retried_unelevated() {
+        assert_eq!(ADMIN_CONTEXT_NOT_PERMITTED, -1_978_335_107);
+        let line = "The requested operation is not permitted from an administrator context on packages installed within the user scope.";
+        assert!(is_admin_context(line));
+        assert!(!is_admin_context("Successfully installed."));
+        // The refusal line is held back so a successful unelevated retry
+        // never shows it, and flushed when every attempt fails.
+        let mut attempt = UpgradeAttempt::default();
+        let mut lines = Vec::new();
+        {
+            let mut out = |line: String| lines.push(line);
+            attempt.log(line.to_string(), &mut out);
+            assert_eq!(attempt.held.len(), 1);
+            assert!(attempt.admin_context);
+            let error = attempt.error(Some(ADMIN_CONTEXT_NOT_PERMITTED), &mut out);
+            assert_eq!(error, "exit code Some(-1978335107)");
+        }
+        assert_eq!(lines, vec![line.to_string()]);
+    }
+
+    #[test]
+    fn uninstall_failure_maps_to_plain_words_with_winget_line() {
+        assert_eq!(UNINSTALL_FAILED, -1_978_335_184);
+        let mut attempt = UpgradeAttempt::default();
+        let mut lines = Vec::new();
+        let error = {
+            let mut out = |line: String| lines.push(line);
+            attempt.log(
+                "Failed to remove package Microsoft.Edge".to_string(),
+                &mut out,
+            );
+            attempt.error(Some(UNINSTALL_FAILED), &mut out)
+        };
+        assert!(
+            error.starts_with(WINGET_UNINSTALL_FAILED_MESSAGE),
+            "{error}"
+        );
+        assert!(
+            error.contains("Failed to remove package Microsoft.Edge"),
+            "{error}"
+        );
+        // A generic failure keeps the exit code and appends winget's line.
+        let mut attempt = UpgradeAttempt::default();
+        let error = {
+            let mut out = |line: String| lines.push(line);
+            attempt.log("Install failed with error 0x80070005".to_string(), &mut out);
+            attempt.error(Some(-1_978_335_100), &mut out)
+        };
+        assert_eq!(
+            error,
+            "exit code Some(-1978335100): Install failed with error 0x80070005"
+        );
+    }
+
+    #[test]
+    fn install_command_targets_exact_id_without_scope() {
+        let pkg = Package {
+            name: "Fast Node Manager".to_string(),
+            id: "schniz.fnm".to_string(),
+            current: String::new(),
+            available: "1.39.0".to_string(),
+            source: "winget".to_string(),
+            selected: false,
+        };
+        let args = args(&install_command(&pkg));
+        assert_eq!(
+            args,
+            [
+                "install",
+                "--id",
+                "schniz.fnm",
+                "--exact",
+                "--silent",
+                "--accept-package-agreements",
+                "--accept-source-agreements",
+                "--disable-interactivity",
+                "--version",
+                "1.39.0",
+            ]
         );
     }
 

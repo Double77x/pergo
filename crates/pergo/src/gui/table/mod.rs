@@ -560,6 +560,23 @@ impl PergoApp {
     }
 }
 
+/// Case-insensitive substring test for list filters, without allocating:
+/// `needle` must already be lowercased. ASCII text (the common case)
+/// compares in place; non-ASCII falls back to a lowercased copy.
+pub(super) fn contains_ci(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle.is_ascii() {
+        haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+    } else {
+        haystack.to_lowercase().contains(needle)
+    }
+}
+
 /// True when an autorun entry matches a sidebar filter.
 pub(super) fn autorun_matches_kind(entry: &AutorunEntry, filter: super::AutorunFilter) -> bool {
     use super::AutorunFilter;
@@ -573,8 +590,23 @@ pub(super) fn autorun_matches_kind(entry: &AutorunEntry, filter: super::AutorunF
 
 #[cfg(test)]
 mod tests {
-    use super::compare_text;
+    use super::{compare_text, contains_ci};
     use std::cmp::Ordering;
+
+    #[test]
+    fn contains_ci_matches_case_insensitively() {
+        assert!(contains_ci("Microsoft Edge", "edge"));
+        assert!(contains_ci(
+            "Microsoft Edge",
+            "MICROSOFT".to_lowercase().as_str()
+        ));
+        assert!(!contains_ci("Microsoft Edge", "firefox"));
+        assert!(contains_ci("anything", ""));
+        assert!(!contains_ci("short", "longer-needle"));
+        // Non-ASCII falls back to full lowercasing.
+        assert!(contains_ci("Äpfel Kuchen", "äpfel"));
+        assert!(!contains_ci("Äpfel Kuchen", "birne"));
+    }
 
     #[test]
     fn compare_text_is_case_insensitive_and_puts_empty_last() {

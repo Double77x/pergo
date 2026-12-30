@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::*;
 
-const HELP_SECTIONS: [(&str, &[(&str, &str)]); 7] = [
+const HELP_SECTIONS: [(&str, &[(&str, &str)]); 8] = [
     (
         "Updates",
         &[
@@ -155,9 +155,18 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 7] = [
                 "Command line",
                 "pergo --list-program prints installed items as tab separated lines. pergo --help shows all options.",
             ),
+        ],
+    ),
+    (
+        "Appearance",
+        &[
             (
                 "Appearance",
                 "Open Settings to change the theme from installed VS Code themes or a theme file, or to pick a font.",
+            ),
+            (
+                "Glass backdrop",
+                "Acrylic blurs the windows behind the panels live and uses more GPU. Mica tints with the wallpaper only, with no blur. Glass needs Windows 11 22H2 or later and Windows transparency effects turned on in Settings, Personalization, Colours. On older Windows the panels stay solid, except Windows 10 can use acrylic blur when Acrylic is selected. Glass opacity sets how translucent the panels are over the glass, and 100% is solid. Glass opacity has no effect while the glass backdrop is off. Pick the material and opacity in Settings, Appearance.",
             ),
         ],
     ),
@@ -325,7 +334,12 @@ mod tests {
     #[test]
     fn help_search_filters_by_title_detail_and_section() {
         let all = filtered_help_sections("");
-        assert_eq!(all.len(), 7);
+        assert_eq!(all.len(), 8);
+        let mica = filtered_help_sections("mica");
+        assert_eq!(mica.len(), 1);
+        assert_eq!(mica[0].0, "Appearance");
+        assert_eq!(mica[0].1.len(), 1);
+        assert_eq!(mica[0].1[0].0, "Glass backdrop");
         let junk = filtered_help_sections("crash dumps");
         assert_eq!(junk.len(), 1);
         assert_eq!(junk[0].0, "Caches");

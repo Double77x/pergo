@@ -5,7 +5,64 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 
 pub fn command(program: &str) -> Command {
+    // Windows installs of Node and pnpm expose `npm`/`pnpm` only as
+    // `.cmd` shims, which CreateProcess cannot launch directly ("program
+    // not found"). When PATH resolves the program to a batch shim, run it
+    // through `cmd /c` (as the Scoop manager already does) and let cmd
+    // resolve the bare name itself.
+    #[cfg(windows)]
+    if batch_shim(program).is_some() {
+        let mut cmd = crate::base::util::hidden_command("cmd");
+        cmd.arg("/c").arg(program);
+        return cmd;
+    }
     crate::base::util::hidden_command(program)
+}
+
+/// The batch shim PATH resolves `program` to, if any. Follows Windows
+/// search order: each PATH directory in turn, extensions in PATHEXT order
+/// within it. A `.exe`/`.com` hit wins over a shim and needs no wrapper.
+#[cfg(windows)]
+fn batch_shim(program: &str) -> Option<std::path::PathBuf> {
+    let dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
+        .map_or_else(Vec::new, |path| std::env::split_paths(&path).collect());
+    let extensions: Vec<String> = std::env::var("PATHEXT")
+        .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())
+        .split(';')
+        .map(|ext| ext.trim().to_ascii_lowercase())
+        .filter(|ext| !ext.is_empty())
+        .collect();
+    batch_shim_in(program, &dirs, &extensions, &|path| path.is_file())
+}
+
+/// Pure form of [`batch_shim`]: the first existing file for `program`
+/// across `dirs` and `extensions`, returned only when it is a batch file.
+#[cfg(windows)]
+fn batch_shim_in(
+    program: &str,
+    dirs: &[std::path::PathBuf],
+    extensions: &[String],
+    exists: &dyn Fn(&std::path::Path) -> bool,
+) -> Option<std::path::PathBuf> {
+    if program.is_empty()
+        || program.contains(['\\', '/'])
+        || std::path::Path::new(program).extension().is_some()
+    {
+        return None;
+    }
+    for dir in dirs {
+        for ext in extensions {
+            let candidate = dir.join(format!("{program}{ext}"));
+            if exists(&candidate) {
+                return if ext.eq_ignore_ascii_case(".bat") || ext.eq_ignore_ascii_case(".cmd") {
+                    Some(candidate)
+                } else {
+                    None
+                };
+            }
+        }
+    }
+    None
 }
 
 pub trait PackageManager: Send + Sync {
@@ -67,21 +124,14 @@ pub fn manager_available(mgr: &dyn PackageManager) -> bool {
 }
 
 /// Package caches shown on the Caches tab: managers with a cache-clearing
-/// command, plus cache-only entries (`cargo`) that pergo clears itself.
+/// command, plus `cargo`, which has no manager backend (pergo deletes its
+/// cache folders itself) but follows the Settings source checkbox like the
+/// rest. A row shows only when the size scan finds files in its folders.
 pub const CACHE_MANAGERS: &[&str] = &["scoop", "choco", "npm", "pnpm", "pip", "uv", "cargo"];
 
-/// Caches with no package manager backend in pergo. They have no Settings
-/// source checkbox and always show on the Caches tab.
-pub const CACHE_ONLY_MANAGERS: &[&str] = &["cargo"];
-
-/// True when `name` is a cache-only entry.
-pub fn is_cache_only(name: &str) -> bool {
-    CACHE_ONLY_MANAGERS.contains(&name)
-}
-
-/// What a package cache clears, for display: `(cache label, command)`. A
-/// cache-only entry shows how pergo deletes its folder. `None` when the
-/// manager has no cache command.
+/// What a package cache clears, for display: `(cache label, command)`.
+/// `cargo` shows how pergo deletes its folders. `None` when the manager
+/// has no cache command.
 pub fn cache_info(name: &str) -> Option<(&'static str, &'static str)> {
     match name {
         "scoop" => Some(("Download cache", "scoop cache rm *")),
@@ -123,8 +173,9 @@ pub fn all_managers() -> Vec<Box<dyn PackageManager>> {
     ]
 }
 
-/// Clear one package cache. Cache-only entries (`cargo`) delete their cache
-/// folders directly; every other name runs its manager's cache command.
+/// Clear one package cache. `cargo` has no manager backend and deletes its
+/// cache folders directly; every other name runs its manager's cache
+/// command.
 pub fn clear_cache(name: &str, out: &mut dyn FnMut(String)) -> Result<bool, String> {
     if name == "cargo" {
         return cargo_cache::clear(out);
@@ -216,6 +267,351 @@ pub fn run_streaming(cmd: &mut Command, out: &mut dyn FnMut(String)) -> Result<E
         return Err("stopped".to_string());
     }
     waited.map_err(|e| e.to_string())
+}
+
+/// Run a command like [`run_streaming`], but under a restricted token at
+/// medium integrity, dropping administrator rights the parent process may
+/// hold. Used to retry winget operations on user-scope packages, which
+/// winget refuses from an administrator context. Falls back to
+/// [`run_streaming`] off Windows.
+pub(super) fn run_streaming_unelevated(
+    cmd: &Command,
+    out: &mut dyn FnMut(String),
+) -> Result<ExitStatus, String> {
+    #[cfg(windows)]
+    let result = run_streaming_unelevated_windows(cmd, out);
+    #[cfg(not(windows))]
+    let result = {
+        let mut cmd = cmd.clone();
+        run_streaming(&mut cmd, out)
+    };
+    result
+}
+
+/// Quote one argument for a Windows command line.
+fn quote_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+        return arg.to_string();
+    }
+    let mut quoted = String::from("\"");
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        match ch {
+            '\\' => {
+                backslashes += 1;
+                quoted.push(ch);
+            }
+            '"' => {
+                quoted.push_str(&"\\".repeat(backslashes));
+                backslashes = 0;
+                quoted.push_str("\\\"");
+            }
+            _ => {
+                backslashes = 0;
+                quoted.push(ch);
+            }
+        }
+    }
+    quoted.push_str(&"\\".repeat(backslashes));
+    quoted.push('"');
+    quoted
+}
+
+/// Build a `CreateProcess` environment block (sorted, double-null
+/// terminated UTF-16) from entries, dropping keys mapped to `None`.
+/// The sort is case-insensitive: `CreateProcess` rejects an unsorted block.
+fn env_block(entries: &[(std::ffi::OsString, Option<std::ffi::OsString>)]) -> Vec<u16> {
+    let mut merged: std::collections::BTreeMap<String, (String, String)> =
+        std::collections::BTreeMap::new();
+    for (key, value) in entries {
+        let upper = key.to_string_lossy().to_ascii_uppercase();
+        match value {
+            Some(value) => {
+                merged.insert(
+                    upper,
+                    (
+                        key.to_string_lossy().into_owned(),
+                        value.to_string_lossy().into_owned(),
+                    ),
+                );
+            }
+            None => {
+                merged.remove(&upper);
+            }
+        }
+    }
+    let mut block = Vec::new();
+    for (_, (key, value)) in merged {
+        block.extend(format!("{key}={value}").encode_utf16());
+        block.push(0);
+    }
+    block.push(0);
+    block
+}
+
+/// A primary token for the interactive user without administrator rights:
+/// a duplicate of the Explorer shell token (already medium integrity
+/// with the session's groups), falling back to a restricted LUA token
+/// derived from this process when Explorer is not running.
+#[cfg(windows)]
+fn unelevated_token() -> Result<windows::Win32::Foundation::HANDLE, String> {
+    match explorer_token() {
+        Ok(token) => Ok(token),
+        Err(_) => restricted_token(),
+    }
+}
+
+#[cfg(windows)]
+fn explorer_token() -> Result<windows::Win32::Foundation::HANDLE, String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Security::{
+        DuplicateTokenEx, SecurityIdentification, TOKEN_ALL_ACCESS, TokenPrimary,
+    };
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let err = |what: &str, e: windows::core::Error| format!("explorer token ({what}): {e}");
+    #[allow(unsafe_code)]
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }
+        .map_err(|e| err("snapshot", e))?;
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut pid = None;
+    #[allow(unsafe_code)]
+    let mut more = unsafe { Process32FirstW(snapshot, &raw mut entry) }.is_ok();
+    while more {
+        let end = entry
+            .szExeFile
+            .iter()
+            .position(|&ch| ch == 0)
+            .unwrap_or(entry.szExeFile.len());
+        let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
+        if name.eq_ignore_ascii_case("explorer.exe") {
+            pid = Some(entry.th32ProcessID);
+            break;
+        }
+        #[allow(unsafe_code)]
+        let next = unsafe { Process32NextW(snapshot, &raw mut entry) };
+        more = next.is_ok();
+    }
+    #[allow(unsafe_code)]
+    let _ = unsafe { CloseHandle(snapshot) };
+    let pid = pid.ok_or_else(|| "explorer.exe not found".to_string())?;
+    #[allow(unsafe_code)]
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
+        .map_err(|e| err("OpenProcess", e))?;
+    let mut token = windows::Win32::Foundation::HANDLE::default();
+    #[allow(unsafe_code)]
+    let opened = unsafe { OpenProcessToken(process, TOKEN_ALL_ACCESS, &raw mut token) };
+    #[allow(unsafe_code)]
+    let _ = unsafe { CloseHandle(process) };
+    opened.map_err(|e| err("OpenProcessToken", e))?;
+    let mut duplicated = windows::Win32::Foundation::HANDLE::default();
+    #[allow(unsafe_code)]
+    let duplicated_result = unsafe {
+        DuplicateTokenEx(
+            token,
+            TOKEN_ALL_ACCESS,
+            None,
+            SecurityIdentification,
+            TokenPrimary,
+            &raw mut duplicated,
+        )
+    };
+    #[allow(unsafe_code)]
+    let _ = unsafe { CloseHandle(token) };
+    duplicated_result.map_err(|e| err("DuplicateTokenEx", e))?;
+    Ok(duplicated)
+}
+
+#[cfg(windows)]
+fn restricted_token() -> Result<windows::Win32::Foundation::HANDLE, String> {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{
+        CREATE_RESTRICTED_TOKEN_FLAGS, CreateRestrictedToken, DISABLE_MAX_PRIVILEGE, LUA_TOKEN,
+        TOKEN_ACCESS_MASK, TOKEN_DUPLICATE,
+    };
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let err = |what: &str, e: windows::core::Error| format!("restricted token ({what}): {e}");
+    let mut source = HANDLE::default();
+    #[allow(unsafe_code)]
+    let opened = unsafe {
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_ACCESS_MASK(TOKEN_DUPLICATE.0),
+            &raw mut source,
+        )
+    };
+    opened.map_err(|e| err("OpenProcessToken", e))?;
+    let mut restricted = HANDLE::default();
+    #[allow(unsafe_code)]
+    let created = unsafe {
+        CreateRestrictedToken(
+            source,
+            CREATE_RESTRICTED_TOKEN_FLAGS(DISABLE_MAX_PRIVILEGE.0 | LUA_TOKEN.0),
+            None,
+            None,
+            None,
+            &raw mut restricted,
+        )
+    };
+    #[allow(unsafe_code)]
+    let _ = unsafe { CloseHandle(source) };
+    created.map_err(|e| err("CreateRestrictedToken", e))?;
+    Ok(restricted)
+}
+
+#[cfg(windows)]
+fn run_streaming_unelevated_windows(
+    cmd: &Command,
+    out: &mut dyn FnMut(String),
+) -> Result<ExitStatus, String> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle};
+    use std::os::windows::process::ExitStatusExt;
+    use windows::Win32::Foundation::{
+        CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation,
+    };
+    use windows::Win32::Security::{
+        PSID, SID_AND_ATTRIBUTES, SetTokenInformation, TOKEN_MANDATORY_LABEL, TokenIntegrityLevel,
+    };
+    use windows::Win32::System::Threading::{
+        CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, GetExitCodeProcess,
+        PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW, WaitForSingleObject,
+    };
+    use windows::core::PWSTR;
+
+    if cancel::is_cancelled() {
+        return Err("stopped".to_string());
+    }
+    let program = cmd.get_program().to_string_lossy().into_owned();
+    let mut command_line: String = quote_arg(&program);
+    for arg in cmd.get_args() {
+        command_line.push(' ');
+        command_line.push_str(&quote_arg(&arg.to_string_lossy()));
+    }
+    let mut command_line_wide: Vec<u16> = command_line.encode_utf16().collect();
+    command_line_wide.push(0);
+
+    let mut entries: Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> = std::env::vars_os()
+        .map(|(key, value)| (key, Some(value)))
+        .collect();
+    entries.extend(
+        cmd.get_envs()
+            .map(|(key, value)| (key.to_owned(), value.map(ToOwned::to_owned))),
+    );
+    let env_wide = env_block(&entries);
+
+    let current_dir_wide: Option<Vec<u16>> = cmd.get_current_dir().map(|dir| {
+        let mut wide: Vec<u16> = dir.as_os_str().to_string_lossy().encode_utf16().collect();
+        wide.push(0);
+        wide
+    });
+    let (out_reader, out_writer) = std::io::pipe().map_err(|e| e.to_string())?;
+    let (in_reader, in_writer) = std::io::pipe().map_err(|e| e.to_string())?;
+    let mut process_info = PROCESS_INFORMATION::default();
+    let mut spawn = |process_info: &mut PROCESS_INFORMATION| -> Result<(), String> {
+        let err = |what: &str, e: windows::core::Error| {
+            format!("could not start {program} unelevated ({what}): {e}")
+        };
+        let restricted = unelevated_token()
+            .map_err(|e| format!("could not start {program} unelevated (token): {e}"))?;
+        // Drop the integrity label to medium (S-1-16-8192) as well, so the
+        // child also loses high-integrity-only access paths.
+        let sid: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 5, 0x00, 0x20, 0, 0];
+        let label = TOKEN_MANDATORY_LABEL {
+            Label: SID_AND_ATTRIBUTES {
+                Sid: PSID(sid.as_ptr() as *mut _),
+                Attributes: 0,
+            },
+        };
+        #[allow(unsafe_code)]
+        let _ = unsafe {
+            SetTokenInformation(
+                restricted,
+                TokenIntegrityLevel,
+                (&raw const label).cast::<core::ffi::c_void>(),
+                std::mem::size_of::<TOKEN_MANDATORY_LABEL>() as u32,
+            )
+        };
+        for handle in [out_writer.as_raw_handle(), in_reader.as_raw_handle()] {
+            #[allow(unsafe_code)]
+            let _ = unsafe {
+                SetHandleInformation(
+                    HANDLE(handle.cast()),
+                    HANDLE_FLAG_INHERIT.0,
+                    HANDLE_FLAG_INHERIT,
+                )
+            };
+        }
+        let startup = STARTUPINFOW {
+            cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+            dwFlags: STARTF_USESTDHANDLES,
+            hStdInput: HANDLE(in_reader.as_raw_handle().cast()),
+            hStdOutput: HANDLE(out_writer.as_raw_handle().cast()),
+            hStdError: HANDLE(out_writer.as_raw_handle().cast()),
+            ..Default::default()
+        };
+        let current_dir = current_dir_wide
+            .as_ref()
+            .map_or(windows::core::PCWSTR::null(), |wide| {
+                windows::core::PCWSTR(wide.as_ptr())
+            });
+        #[allow(unsafe_code)]
+        let spawned = unsafe {
+            CreateProcessAsUserW(
+                Some(restricted),
+                windows::core::PCWSTR::null(),
+                Some(PWSTR(command_line_wide.as_mut_ptr())),
+                None,
+                None,
+                true,
+                CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                Some(env_wide.as_ptr().cast::<core::ffi::c_void>()),
+                current_dir,
+                &raw const startup,
+                process_info,
+            )
+        };
+        #[allow(unsafe_code)]
+        let _ = unsafe { CloseHandle(restricted) };
+        spawned.map_err(|e| err("CreateProcessAsUser", e))
+    };
+    let spawned = spawn(&mut process_info);
+    drop(out_writer);
+    drop(in_reader);
+    drop(in_writer);
+    #[allow(unsafe_code)]
+    let reader_file = unsafe { std::fs::File::from_raw_handle(out_reader.into_raw_handle()) };
+    spawned?;
+    let pid = process_info.dwProcessId;
+    cancel::set_child(pid);
+    let (tx, rx) = mpsc::channel::<String>();
+    let reader = std::thread::spawn(move || forward(reader_file, &tx));
+    for line in rx {
+        out(line);
+    }
+    let _ = reader.join();
+    #[allow(unsafe_code)]
+    let waited = unsafe { WaitForSingleObject(process_info.hProcess, u32::MAX) };
+    let _ = waited;
+    let mut code: u32 = 0;
+    #[allow(unsafe_code)]
+    let _ = unsafe { GetExitCodeProcess(process_info.hProcess, &raw mut code) };
+    #[allow(unsafe_code)]
+    let _ = unsafe { CloseHandle(process_info.hProcess) };
+    #[allow(unsafe_code)]
+    let _ = unsafe { CloseHandle(process_info.hThread) };
+    cancel::clear_child(pid);
+    if cancel::is_cancelled() {
+        return Err("stopped".to_string());
+    }
+    Ok(ExitStatus::from_raw(code))
 }
 
 /// Run `cmd` streaming its output, mapping a non-zero exit to the shared
@@ -362,7 +758,7 @@ pub fn strip_ansi(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_progress, pnpm_spec};
+    use super::{env_block, parse_progress, pnpm_spec, quote_arg};
     use crate::base::model::Package;
 
     #[test]
@@ -371,12 +767,96 @@ mod tests {
         assert_eq!(names.as_slice(), super::MANAGER_NAMES);
     }
 
+    #[cfg(windows)]
     #[test]
-    fn cargo_is_a_cache_only_entry() {
-        assert!(super::is_cache_only("cargo"));
-        assert!(!super::is_cache_only("npm"));
+    fn batch_shim_resolution_follows_searchpath_order() {
+        use super::batch_shim_in;
+        use std::path::{Path, PathBuf};
+        let dirs = vec![PathBuf::from(r"C:\first"), PathBuf::from(r"C:\second")];
+        let exts = [
+            ".com".to_string(),
+            ".exe".to_string(),
+            ".bat".to_string(),
+            ".cmd".to_string(),
+        ];
+        let has = |paths: &[&str]| {
+            let owned: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+            move |path: &Path| owned.contains(&path.to_path_buf())
+        };
+        // Shim-only install (stock Node/pnpm): the .cmd hit wraps.
+        assert_eq!(
+            batch_shim_in("npm", &dirs, &exts, &has(&[r"C:\first\npm.cmd"])),
+            Some(PathBuf::from(r"C:\first\npm.cmd"))
+        );
+        // An .exe in an earlier directory wins over a later shim...
+        assert_eq!(
+            batch_shim_in(
+                "npm",
+                &dirs,
+                &exts,
+                &has(&[r"C:\second\npm.cmd", r"C:\first\npm.exe"])
+            ),
+            None
+        );
+        // ...and over a shim in the same directory.
+        assert_eq!(
+            batch_shim_in(
+                "npm",
+                &dirs,
+                &exts,
+                &has(&[r"C:\first\npm.cmd", r"C:\first\npm.exe"])
+            ),
+            None
+        );
+        // No hit, an explicit extension, and a qualified path never wrap.
+        assert_eq!(batch_shim_in("npm", &dirs, &exts, &has(&[])), None);
+        assert_eq!(
+            batch_shim_in("curl.exe", &dirs, &exts, &has(&[r"C:\first\curl.exe"])),
+            None
+        );
+        assert_eq!(
+            batch_shim_in(r"C:\bin\npm", &dirs, &exts, &has(&[r"C:\bin\npm.cmd"])),
+            None
+        );
+    }
+
+    #[test]
+    fn quote_arg_follows_windows_rules() {
+        assert_eq!(quote_arg("winget"), "winget");
+        assert_eq!(quote_arg(""), "\"\"");
+        assert_eq!(quote_arg("two words"), "\"two words\"");
+        assert_eq!(
+            quote_arg(r"C:\Program Files\fnm"),
+            r#""C:\Program Files\fnm""#
+        );
+        assert_eq!(quote_arg(r#"say "hi""#), r#""say \"hi\"""#);
+        assert_eq!(quote_arg("two words\\"), "\"two words\\\\\"");
+    }
+
+    #[test]
+    fn env_block_is_sorted_double_null_terminated() {
+        let entries = vec![
+            ("B".into(), Some("2".into())),
+            ("A".into(), Some("1".into())),
+            ("GONE".into(), None),
+        ];
+        let block = env_block(&entries);
+        let text = String::from_utf16_lossy(&block);
+        assert_eq!(text, "A=1\0B=2\0\0");
+    }
+
+    #[test]
+    fn cargo_is_a_cache_row_without_a_manager_backend() {
         assert!(super::CACHE_MANAGERS.contains(&"cargo"));
         assert!(super::cache_info("cargo").is_some());
+        // No scan backend: cargo never lists upgrades or installs, but it
+        // is enabled like other sources (see `Config::default`).
+        assert!(!super::MANAGER_NAMES.contains(&"cargo"));
+        assert!(
+            super::all_managers()
+                .iter()
+                .all(|manager| manager.name() != "cargo")
+        );
     }
 
     #[test]

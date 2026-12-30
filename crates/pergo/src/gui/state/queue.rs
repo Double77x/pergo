@@ -143,12 +143,128 @@ impl PergoApp {
         self.progress_active() || self.install.searching
     }
 
+    /// Clear the selection of the rows `kind` acts on, for the Updates,
+    /// Installed, Install, and Caches views. Called as actions enter the
+    /// queue, so a queued row shows its badge unselected and cannot be
+    /// queued twice by accident.
+    fn deselect_queued_targets(&mut self, kind: &QueuedKind) {
+        match kind {
+            QueuedKind::Update(pkgs) => {
+                for pkg in pkgs {
+                    if let Some(row) = self
+                        .packages
+                        .iter_mut()
+                        .find(|row| row.source == pkg.source && row.id == pkg.id)
+                    {
+                        row.selected = false;
+                    }
+                }
+            }
+            QueuedKind::UninstallPackage(pkg) => {
+                if let Some(row) = self
+                    .packages
+                    .iter_mut()
+                    .find(|row| row.source == pkg.source && row.id == pkg.id)
+                {
+                    row.selected = false;
+                }
+            }
+            QueuedKind::UninstallInstalled(items) => {
+                for item in items {
+                    if let Some(row) = self
+                        .installed
+                        .iter_mut()
+                        .find(|row| row.source == item.source && row.id == item.id)
+                    {
+                        row.selected = false;
+                    }
+                }
+            }
+            QueuedKind::ClearCaches { names, groups } => {
+                for name in names {
+                    self.cache_selected.remove(name);
+                }
+                for group in groups {
+                    if let Some(row) = self.junk.iter_mut().find(|row| row.id == group.id) {
+                        row.selected = false;
+                    }
+                }
+            }
+            QueuedKind::InstallOne(candidate) => {
+                self.install
+                    .clear_selection_for(&candidate.source, &candidate.id);
+            }
+            _ => {}
+        }
+    }
+
+    /// 1-based place of a package in the waiting queue, for the badge on
+    /// its Updates row. `None` when it is not queued.
+    pub(in crate::gui) fn queue_position_package(&self, source: &str, id: &str) -> Option<usize> {
+        self.queue
+            .iter()
+            .position(|action| match &action.kind {
+                QueuedKind::Update(pkgs) => {
+                    pkgs.iter().any(|pkg| pkg.source == source && pkg.id == id)
+                }
+                QueuedKind::UninstallPackage(pkg) => pkg.source == source && pkg.id == id,
+                _ => false,
+            })
+            .map(|idx| idx + 1)
+    }
+
+    /// 1-based place of an Installed row in the waiting queue, for its badge.
+    pub(in crate::gui) fn queue_position_installed(&self, source: &str, id: &str) -> Option<usize> {
+        self.queue
+            .iter()
+            .position(|action| match &action.kind {
+                QueuedKind::UninstallInstalled(items) => items
+                    .iter()
+                    .any(|item| item.source == source && item.id == id),
+                _ => false,
+            })
+            .map(|idx| idx + 1)
+    }
+
+    /// 1-based place of an Install candidate in the waiting queue.
+    pub(in crate::gui) fn queue_position_candidate(&self, source: &str, id: &str) -> Option<usize> {
+        self.queue
+            .iter()
+            .position(|action| match &action.kind {
+                QueuedKind::InstallOne(candidate) => {
+                    candidate.source == source && candidate.id == id
+                }
+                _ => false,
+            })
+            .map(|idx| idx + 1)
+    }
+
+    /// 1-based place of a Caches row (manager name or junk group id) in
+    /// the waiting queue, for its badge.
+    pub(in crate::gui) fn queue_position_cache(
+        &self,
+        manager: Option<&str>,
+        junk_id: Option<&str>,
+    ) -> Option<usize> {
+        self.queue
+            .iter()
+            .position(|action| match &action.kind {
+                QueuedKind::ClearCaches { names, groups } => {
+                    manager.is_some_and(|name| names.iter().any(|queued| queued == name))
+                        || junk_id.is_some_and(|id| groups.iter().any(|group| group.id == id))
+                }
+                _ => false,
+            })
+            .map(|idx| idx + 1)
+    }
+
     /// Run `action` now when idle and unpaused, else append it to the queue.
     /// Bulk actions expand into one entry per item first, so a multi-select
     /// queued in one go appears in the queue exactly like queueing each item
     /// independently: the first item runs immediately when idle, the rest
     /// wait (and can be reordered or cancelled individually).
     pub(in crate::gui) fn queue_or_run(&mut self, action: QueuedAction, cx: &mut Context<Self>) {
+        self.deselect_queued_targets(&action.kind);
         let mut actions = action.expand().into_iter();
         if !(self.queue_paused || !self.queue.is_empty() || self.queue_busy())
             && let Some(first) = actions.next()

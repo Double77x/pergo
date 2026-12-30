@@ -1,6 +1,6 @@
 //! Shared log card: header summary, progress, actions, and log lines.
 
-use super::super::log_format::LogKind;
+use super::super::log_format::{LogKind, LogLine};
 use super::super::{PergoApp, motion};
 use crate::base::util;
 use crate::tui::app::{ItemState, Mode};
@@ -14,6 +14,25 @@ use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::*;
+
+/// Log lines rendered at once, counted back from the newest. The full log
+/// is capped at 600 lines, but building hundreds of selectable-text
+/// elements every frame is the main cost of repainting during a job, when
+/// only a handful are on screen. Older lines stay reachable through Copy
+/// and Save, which export the whole session log.
+const LOG_RENDER_WINDOW: usize = 120;
+
+/// Estimated height of one log line including its gap, for the spacer
+/// that stands in for lines before the rendered window. Wrapped long
+/// lines make the estimate rough; at the bottom (where jobs run) the
+/// scroll position comes from the actual rendered heights anyway.
+fn log_line_height(entry: &LogLine) -> f32 {
+    match entry.kind {
+        LogKind::Blank => 10.,
+        LogKind::Run => 28.,
+        _ => 22.,
+    }
+}
 
 /// Text beside a job item's progress bar: a percent when the worker reports
 /// one or there is duration history to estimate from, else the item's `x/y`
@@ -265,7 +284,12 @@ impl PergoApp {
                     .child("Scan results and update output appear here."),
             );
         }
-        for (idx, entry) in self.log.iter().enumerate() {
+        let skip = self.log.len().saturating_sub(LOG_RENDER_WINDOW);
+        if skip > 0 {
+            let skipped_height: f32 = self.log[..skip].iter().map(log_line_height).sum();
+            lines = lines.child(div().flex_none().h(px(skipped_height)));
+        }
+        for (idx, entry) in self.log.iter().enumerate().skip(skip) {
             if entry.kind == LogKind::Blank {
                 lines = lines.child(div().flex_none().h(px(6.)));
                 continue;
@@ -346,7 +370,21 @@ impl PergoApp {
 
 #[cfg(test)]
 mod tests {
-    use super::item_progress_label;
+    use super::{LOG_RENDER_WINDOW, item_progress_label, log_line_height};
+    use crate::gui::log_format::{LogKind, LogLine};
+
+    #[test]
+    fn log_line_heights_cover_each_kind() {
+        let line = |kind: LogKind| LogLine {
+            kind,
+            text: String::new(),
+        };
+        assert_eq!(log_line_height(&line(LogKind::Blank)), 10.);
+        assert_eq!(log_line_height(&line(LogKind::Run)), 28.);
+        assert_eq!(log_line_height(&line(LogKind::Output)), 22.);
+        assert_eq!(log_line_height(&line(LogKind::Error)), 22.);
+        assert_eq!(LOG_RENDER_WINDOW, 120);
+    }
 
     #[test]
     fn item_progress_label_uses_percent_or_item_count() {

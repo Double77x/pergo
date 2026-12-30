@@ -192,6 +192,7 @@ impl PergoApp {
                 .retain(|item| !removed_keys.contains(&item.registry_key.to_ascii_lowercase()));
             self.installed_raw
                 .retain(|item| !removed_keys.contains(&item.registry_key.to_ascii_lowercase()));
+            self.bump_installed_generation();
             self.save_cache();
         }
         for entry in &mut self.broken_entries {
@@ -268,19 +269,13 @@ impl PergoApp {
             ToolPage::BrokenEntries if !self.broken_scanned && !self.broken_scanning => {
                 self.start_broken_scan();
             }
-            ToolPage::Browsers
-                if !self.browser_scanned && !self.is_busy() && self.mode != Mode::Updating =>
-            {
+            ToolPage::Browsers if !self.browser_scanned => {
                 self.start_cleaner_scan(CleanKind::Browsers);
             }
-            ToolPage::Office
-                if !self.office_scanned && !self.is_busy() && self.mode != Mode::Updating =>
-            {
+            ToolPage::Office if !self.office_scanned => {
                 self.start_cleaner_scan(CleanKind::Office);
             }
-            ToolPage::Windows
-                if !self.windows_scanned && !self.is_busy() && self.mode != Mode::Updating =>
-            {
+            ToolPage::Windows if !self.windows_scanned => {
                 self.start_cleaner_scan(CleanKind::Windows);
             }
             _ => {}
@@ -348,7 +343,9 @@ impl PergoApp {
     /// Start a background broken entries scan, with busy status and log
     /// feedback like the other scans.
     pub(super) fn start_broken_scan(&mut self) {
-        if self.broken_scanning || self.is_busy() || self.mode == Mode::Updating {
+        // Read-only scan: runs alongside a queued job like the junk scan.
+        // Only another lightweight scan (the `busy` label) blocks it.
+        if self.broken_scanning || self.busy.is_some() {
             return;
         }
         self.broken_scanning = true;
@@ -360,7 +357,9 @@ impl PergoApp {
     }
 
     pub(super) fn start_cleaner_scan(&mut self, kind: CleanKind) {
-        if self.is_busy() || self.mode == Mode::Updating {
+        // Read-only scan: runs alongside a queued job like the junk scan.
+        // Only another lightweight scan (the `busy` label) blocks it.
+        if self.busy.is_some() {
             return;
         }
         let label = cleaner_scan_label(kind);

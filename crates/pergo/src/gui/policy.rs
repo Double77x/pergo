@@ -70,6 +70,7 @@ impl PergoApp {
         let key = info_key(source, id);
         self.info_pending.remove(&key);
         self.package_info.insert(key, info);
+        self.bump_packages_generation();
         if self.config.min_release_age_days > 0
             && let Some(idx) = self
                 .packages

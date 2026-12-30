@@ -24,6 +24,37 @@ pub const MIN_WINDOW_SIZE: [f32; 2] = [900.0, 560.0];
 /// Largest saved main-window dimension accepted in settings.
 const MAX_WINDOW_SIZE: f32 = 10_000.0;
 
+/// Largest share of a display's usable area the window may take at startup.
+/// On a small laptop screen (high display scaling, short usable height) the
+/// requested size shrinks to this share instead of filling the whole screen.
+const WINDOW_FIT_FRACTION: f32 = 0.85;
+
+/// Fit a requested main-window size inside a display's usable area.
+///
+/// Each dimension is capped at [`WINDOW_FIT_FRACTION`] of the usable size,
+/// but never below the minimum window size, and never above the usable size
+/// itself. A non-positive or non-finite usable size (no display reported)
+/// leaves the requested size clamped to the usual bounds.
+pub fn fit_window_size(desired: [f32; 2], visible: [f32; 2]) -> [f32; 2] {
+    let fit_dim = |want: f32, min: f32, usable: f32| -> f32 {
+        let want = if want.is_finite() && want > 0.0 {
+            want
+        } else {
+            min
+        };
+        if !usable.is_finite() || usable <= 0.0 {
+            return want.clamp(min, MAX_WINDOW_SIZE);
+        }
+        let floor = min.min(usable);
+        let cap = (usable * WINDOW_FIT_FRACTION).max(floor);
+        want.clamp(floor, cap)
+    };
+    [
+        fit_dim(desired[0], MIN_WINDOW_SIZE[0], visible[0]),
+        fit_dim(desired[1], MIN_WINDOW_SIZE[1], visible[1]),
+    ]
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 #[derive(Default)]
@@ -59,6 +90,12 @@ pub enum BackdropMaterial {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
     pub enabled_managers: Vec<String>,
+    /// One-time migration marker: `cargo` joined the source checkboxes
+    /// after first release, when its Caches row always showed. Configs
+    /// without the marker gain `cargo` in `enabled_managers` once, so
+    /// existing installs keep their row until they untick it.
+    #[serde(default)]
+    pub cargo_source_migrated: bool,
     pub auto_select: AutoSelect,
     pub confirm_before_update: bool,
     pub stop_on_error: bool,
@@ -184,9 +221,11 @@ impl Default for Config {
                 "npm".to_string(),
                 "pnpm".to_string(),
                 "pip".to_string(),
+                "cargo".to_string(),
                 "programs".to_string(),
                 "ms_store".to_string(),
             ],
+            cargo_source_migrated: true,
             auto_select: AutoSelect::None,
             confirm_before_update: true,
             stop_on_error: false,
@@ -282,6 +321,12 @@ impl Config {
                 other => other.to_lowercase(),
             })
             .collect();
+        if !self.cargo_source_migrated {
+            if !self.enabled_managers.iter().any(|m| m == "cargo") {
+                self.enabled_managers.push("cargo".to_string());
+            }
+            self.cargo_source_migrated = true;
+        }
     }
 
     pub fn save(&self) {
@@ -723,6 +768,58 @@ mod tests {
             ..Config::default()
         };
         assert_eq!(bad.saved_window_size(), None);
+    }
+
+    #[test]
+    fn fit_window_size_caps_to_usable_area() {
+        use super::{DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE, fit_window_size};
+        // Large display: the requested size stands.
+        assert_eq!(
+            fit_window_size(DEFAULT_WINDOW_SIZE, [2560.0, 1440.0]),
+            DEFAULT_WINDOW_SIZE
+        );
+        // 14 inch laptop at 150% scaling: 1280 px wide, about 672 px usable
+        // above the taskbar. The window keeps a margin on every side instead
+        // of filling the usable area.
+        let fitted = fit_window_size(DEFAULT_WINDOW_SIZE, [1280.0, 672.0]);
+        assert!((fitted[0] - 1088.0).abs() < 0.01, "{fitted:?}");
+        assert!((fitted[1] - 571.2).abs() < 0.01, "{fitted:?}");
+        // Usable area below the minimum window size: never exceed it.
+        assert_eq!(
+            fit_window_size(DEFAULT_WINDOW_SIZE, [800.0, 500.0]),
+            [800.0, 500.0]
+        );
+        // No display reported: fall back to the clamped request.
+        assert_eq!(
+            fit_window_size(DEFAULT_WINDOW_SIZE, [0.0, 0.0]),
+            DEFAULT_WINDOW_SIZE
+        );
+        assert_eq!(
+            fit_window_size([100.0, 100.0], [0.0, f32::NAN]),
+            MIN_WINDOW_SIZE
+        );
+    }
+
+    #[test]
+    fn cargo_source_migrates_once_for_old_configs() {
+        // Config saved before cargo had a checkbox: gains it, enabled.
+        let old: Config = serde_json::from_str(
+            r#"{"enabled_managers":["winget"],"auto_select":"none","confirm_before_update":true,"stop_on_error":false}"#,
+        )
+        .unwrap_or_default();
+        assert!(!old.cargo_source_migrated);
+        let mut migrated = old;
+        migrated.normalize();
+        assert!(migrated.cargo_source_migrated);
+        assert!(migrated.is_manager_enabled("cargo"));
+        // Unticking it afterwards sticks: the migration does not re-add.
+        migrated.enabled_managers.retain(|name| name != "cargo");
+        migrated.normalize();
+        assert!(!migrated.is_manager_enabled("cargo"));
+        // Fresh configs start with cargo enabled and migrated.
+        let fresh = Config::default();
+        assert!(fresh.cargo_source_migrated);
+        assert!(fresh.is_manager_enabled("cargo"));
     }
 
     #[test]

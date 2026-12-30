@@ -70,6 +70,18 @@ impl InstallState {
     pub(super) fn set_text(&mut self, text: &str) {
         self.text = text.to_string();
     }
+
+    /// Clear the selected result when it is this candidate, as happens
+    /// when the candidate joins the queue or starts installing.
+    pub(super) fn clear_selection_for(&mut self, source: &str, id: &str) {
+        if self
+            .selected
+            .and_then(|idx| self.results.get(idx))
+            .is_some_and(|candidate| candidate.source == source && candidate.id == id)
+        {
+            self.selected = None;
+        }
+    }
 }
 
 impl PergoApp {
@@ -90,6 +102,15 @@ impl PergoApp {
     pub(super) fn install_ready(&self) -> bool {
         self.mode == Mode::Ready && !self.install.searching
     }
+
+    /// True while a package install from this tab is running. Only then
+    /// does search pause: a new search would clear the results list that
+    /// shows the running install. Searches during any other job (updates,
+    /// uninstalls, cache clears) run straight away; they only query the
+    /// managers, and install actions queue behind the running job.
+    pub(super) fn install_job_running(&self) -> bool {
+        self.job == JobKind::Install && self.mode == Mode::Updating
+    }
 }
 
 impl PergoApp {
@@ -105,7 +126,7 @@ impl PergoApp {
             let _ = this.update(cx, |this, cx| {
                 if this.install.debounce_id != id
                     || this.tab != super::Tab::Install
-                    || this.mode == Mode::Updating
+                    || this.install_job_running()
                 {
                     return;
                 }
@@ -123,7 +144,7 @@ impl PergoApp {
     }
 
     pub(super) fn run_install_search(&mut self, cx: &mut Context<Self>) {
-        if self.mode == Mode::Updating {
+        if self.install_job_running() {
             return;
         }
         let query = self.install.text.trim().to_string();
@@ -223,13 +244,19 @@ impl PergoApp {
             || candidate.downloads.trim().is_empty();
         let key = info_key(&candidate.source, &candidate.id);
         if missing && self.install.details_tried.insert(key.clone()) {
-            self.install.pending.insert(key);
-            catalog::spawn_details(
+            self.install.pending.insert(key.clone());
+            let accepted = catalog::spawn_details(
                 self.tx.clone(),
                 candidate.source,
                 candidate.id,
                 candidate.version,
             );
+            if !accepted {
+                // No lookup is running for this row: clear the loading
+                // state so reselecting it can try again.
+                self.install.pending.remove(&key);
+                self.install.details_tried.remove(&key);
+            }
         }
         cx.notify();
     }
@@ -262,6 +289,8 @@ impl PergoApp {
             );
             return;
         }
+        self.install
+            .clear_selection_for(&candidate.source, &candidate.id);
         let pkg = candidate.to_package();
         self.mode = Mode::Updating;
         self.job = JobKind::Install;
@@ -292,6 +321,8 @@ impl PergoApp {
             .flex_col()
             .gap(theme::GAP_MD)
             .w(theme::MODAL_W)
+            .max_w_full()
+            .max_h_full()
             .p(theme::MODAL_PAD)
             .rounded(theme::R_12)
             .bg(theme::overlay())

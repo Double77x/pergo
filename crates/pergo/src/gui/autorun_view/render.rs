@@ -131,15 +131,15 @@ impl PergoApp {
                     "auto-open",
                     AssetIconName::FolderOpen,
                     "Open folder",
-                    if busy || selected_count != 1 {
-                        ButtonKind::Disabled
-                    } else {
+                    if selected_count == 1 {
                         ButtonKind::Standard
+                    } else {
+                        ButtonKind::Disabled
                     },
                     !compact,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    if !this.is_busy() && this.selected_autorun().len() == 1 {
+                    if this.selected_autorun().len() == 1 {
                         this.open_selected_autorun_folder();
                         cx.notify();
                     }

@@ -1,6 +1,6 @@
 //! Hunter mode modal: pick an open window to find and act on its program.
 
-use super::modals::{modal_panel, modal_text};
+use super::modals::{modal_list_height, modal_panel, modal_text};
 use super::{Modal, PergoApp};
 use crate::base::model::{InstalledProgram, WindowInfo};
 use crate::system::hunter;
@@ -150,7 +150,11 @@ impl PergoApp {
         let detail = self
             .hunter_selected_window()
             .map_or_else(String::new, |w| w.exe);
-        let mut panel = modal_panel("Hunter mode").max_h(px(660.)).child(modal_text(
+        let panel_cap =
+            (self.viewport_height - 2.0 * f32::from(theme::MODAL_MARGIN)).clamp(280.0, 660.0);
+        let mut panel = modal_panel("Hunter mode")
+            .max_h(px(panel_cap))
+            .child(modal_text(
             "Pick an open window to find its program. End a stuck process or uninstall the app.",
         ));
         if !detail.is_empty() {
@@ -167,7 +171,9 @@ impl PergoApp {
         panel
             .child(
                 div()
-                    .h(theme::MODAL_LIST_H)
+                    // Panel padding, gaps, title, text, the executable
+                    // line and the footer take about 192 px.
+                    .h(modal_list_height(self.viewport_height, 192.0))
                     .flex_none()
                     .flex()
                     .flex_col()

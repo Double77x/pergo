@@ -22,16 +22,16 @@ impl PergoApp {
         cx: &mut Context<Self>,
     ) -> Div {
         let show_system = self.config.show_system_components;
+        // One pass over the list instead of one filter per source.
+        let mut tallies: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for item in &self.installed {
+            if show_system || !item.system_component {
+                *tallies.entry(item.source.as_str()).or_default() += 1;
+            }
+        }
         let counts: Vec<(&'static str, usize)> = inventory::SOURCES
             .iter()
-            .map(|&source| {
-                let count = self
-                    .installed
-                    .iter()
-                    .filter(|it| it.source == source && (show_system || !it.system_component))
-                    .count();
-                (source, count)
-            })
+            .map(|&source| (source, tallies.get(source).copied().unwrap_or(0)))
             .collect();
         let mut list = div()
             .id("installed-source-list")

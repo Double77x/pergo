@@ -12,6 +12,8 @@ mod render;
 mod rows;
 mod sidebar;
 
+pub(in crate::gui) use rows::InstalledIndicesKey;
+
 use super::table::Column;
 use crate::base::model::InstalledItem;
 use crate::base::util;

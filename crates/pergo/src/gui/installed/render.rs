@@ -105,7 +105,9 @@ impl PergoApp {
                     "inst-scan-leftovers",
                     AssetIconName::Search,
                     "Scan leftovers",
-                    if busy || selected == 0 {
+                    // Read-only scan: runs during a job too (the scan
+                    // starter ignores repeats while one is running).
+                    if selected == 0 || self.leftovers.scanning {
                         ButtonKind::Disabled
                     } else {
                         ButtonKind::Standard
@@ -113,9 +115,7 @@ impl PergoApp {
                     !compact,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    if !this.is_busy() && !this.installed_scanning {
-                        this.start_leftover_from_selection(cx);
-                    }
+                    this.start_leftover_from_selection(cx);
                 })),
             )
             .child(
@@ -141,10 +141,9 @@ impl PergoApp {
                     !compact,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    if !this.is_busy() && !this.installed_scanning {
-                        let targets = this.selected_installed();
-                        this.request_uninstall_installed(targets, cx);
-                    }
+                    // Queues behind the running job or scan.
+                    let targets = this.selected_installed();
+                    this.request_uninstall_installed(targets, cx);
                 })),
             )
             .child(toolbar_group(vec![

@@ -1,11 +1,10 @@
 //! Tools tab views: sidebar, Windows tools, and Broken entries.
 
-use super::super::{PergoApp, ToolPage, workers};
+use super::super::{PergoApp, ToolPage};
 use super::{card, toolbar};
 use crate::base::util;
 use crate::cleanup::cleaner::CleanKind;
 use crate::system::tools::{self, TOOLS};
-use crate::tui::app::Mode;
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{rail_row, toolbar_group, truncated_text};
 use gpui_kit::assets::IconName as AssetIconName;
@@ -325,17 +324,17 @@ impl PergoApp {
                     "broken-scan",
                     AssetIconName::ScanSearch,
                     "Scan",
-                    if busy {
+                    // Read-only scan: a running job does not disable it;
+                    // another lightweight scan does.
+                    if self.busy.is_some() {
                         ButtonKind::Disabled
                     } else {
                         ButtonKind::Standard
                     },
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    if !this.is_busy() && this.mode != Mode::Updating {
-                        workers::spawn_broken_scan(this.tx.clone());
-                        cx.notify();
-                    }
+                    this.start_broken_scan();
+                    cx.notify();
                 })),
             )
             .child(
@@ -364,17 +363,15 @@ impl PergoApp {
                     } else {
                         "Select all"
                     },
-                    if busy || idxs.is_empty() {
+                    if idxs.is_empty() {
                         ButtonKind::QuietDisabled
                     } else {
                         ButtonKind::Quiet
                     },
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    if !this.is_busy() {
-                        this.toggle_all_broken_entries();
-                        cx.notify();
-                    }
+                    this.toggle_all_broken_entries();
+                    cx.notify();
                 }))
                 .into_any_element(),
             ]));

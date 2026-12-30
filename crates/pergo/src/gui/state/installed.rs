@@ -7,7 +7,7 @@ use crate::base::model::{InstalledItem, LeftoverItem, Package};
 use crate::base::util;
 use crate::sources::{cache, inventory};
 use crate::ui::icons;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// True when a path contains a `WindowsApps` segment, ignoring ASCII case.
 fn has_windowsapps_path(location: &str) -> bool {
@@ -38,8 +38,17 @@ fn resolve_installed_target<'a>(
     installed: &'a [InstalledItem],
     raw: &'a [InstalledItem],
 ) -> Option<&'a InstalledItem> {
+    best_installed_target(pkg, installed.iter().chain(raw.iter()))
+}
+
+/// Best candidate by the folder-then-match-rank score, in iteration
+/// order for ties. Callers pass candidates in scan order.
+fn best_installed_target<'a>(
+    pkg: &Package,
+    candidates: impl Iterator<Item = &'a InstalledItem>,
+) -> Option<&'a InstalledItem> {
     let mut best: Option<((u8, u8), &InstalledItem)> = None;
-    for item in installed.iter().chain(raw.iter()) {
+    for item in candidates {
         let rank = if item.source == pkg.source && item.id == pkg.id {
             0
         } else if item.id == pkg.id {
@@ -71,6 +80,7 @@ impl PergoApp {
         self.installed_loaded = false;
         self.installed_raw.clear();
         self.installed.clear();
+        self.bump_installed_generation();
         self.ensure_installed_scan();
     }
 
@@ -83,6 +93,7 @@ impl PergoApp {
             self.installed.clear();
             self.installed_raw.clear();
             self.installed_cached = false;
+            self.bump_installed_generation();
         }
         match result {
             // Nothing new arrived, so the deduped list cannot change.
@@ -120,6 +131,7 @@ impl PergoApp {
         }
         drop(selected);
         self.installed = next;
+        self.bump_installed_generation();
     }
 
     pub(super) fn on_installed_scan_done(&mut self) {
@@ -137,6 +149,7 @@ impl PergoApp {
             self.installed.clear();
             self.installed_raw.clear();
             self.installed_cached = false;
+            self.bump_installed_generation();
         }
         self.installed_scanning = false;
         if self.installed_rescan {
@@ -249,6 +262,30 @@ impl PergoApp {
             self.icons_requested.insert(key);
             items.push(item.clone());
         }
+        // Index installed rows once, so resolving each package below is a
+        // map lookup instead of a fresh scan of both lists. Candidates
+        // keep scan order (see `best_installed_target` tie-breaking).
+        let mut by_source_id: HashMap<(&str, &str), (usize, &InstalledItem)> = HashMap::new();
+        let mut by_id: HashMap<&str, Vec<(usize, &InstalledItem)>> = HashMap::new();
+        let mut by_name: HashMap<String, Vec<(usize, &InstalledItem)>> = HashMap::new();
+        for (order, item) in self
+            .installed
+            .iter()
+            .chain(self.installed_raw.iter())
+            .enumerate()
+        {
+            by_source_id
+                .entry((item.source.as_str(), item.id.as_str()))
+                .or_insert((order, item));
+            by_id
+                .entry(item.id.as_str())
+                .or_default()
+                .push((order, item));
+            let name_key = item.name.trim().to_ascii_lowercase();
+            if !name_key.is_empty() {
+                by_name.entry(name_key).or_default().push((order, item));
+            }
+        }
         let mut packages = Vec::new();
         for pkg in &self.packages {
             let key = icons::package_key(pkg);
@@ -256,8 +293,23 @@ impl PergoApp {
                 continue;
             }
             self.icons_requested.insert(key);
+            let mut candidates: Vec<(usize, &InstalledItem)> = Vec::new();
+            if let Some(pair) = by_source_id.get(&(pkg.source.as_str(), pkg.id.as_str())) {
+                candidates.push(*pair);
+            }
+            if let Some(list) = by_id.get(pkg.id.as_str()) {
+                candidates.extend(list.iter().copied());
+            }
+            let pkg_name = pkg.name.trim();
+            if !pkg_name.is_empty()
+                && let Some(list) = by_name.get(&pkg_name.to_ascii_lowercase())
+            {
+                candidates.extend(list.iter().copied());
+            }
+            candidates.sort_by_key(|&(order, _)| order);
+            candidates.dedup_by(|a, b| a.0 == b.0);
             let installed =
-                resolve_installed_target(pkg, &self.installed, &self.installed_raw).cloned();
+                best_installed_target(pkg, candidates.into_iter().map(|(_, item)| item)).cloned();
             packages.push((pkg.clone(), installed));
         }
         for record in &self.uninstalled {
@@ -307,6 +359,17 @@ impl PergoApp {
         if !size_visible && !self.details_layout_enabled() {
             return;
         }
+        // Cheap exit once every candidate has been attempted: counting
+        // candidates reads fields only, while the loop below clones a
+        // key per candidate before checking the attempted set.
+        let candidates = self
+            .installed
+            .iter()
+            .filter(|item| size_is_candidate(item))
+            .count();
+        if self.size_attempted.len() >= candidates {
+            return;
+        }
         let mut jobs = Vec::new();
         for item in &self.installed {
             if !size_is_candidate(item) {
@@ -333,6 +396,7 @@ impl PergoApp {
         if !self.installed_cached {
             self.installed.clear();
             self.installed_raw.clear();
+            self.bump_installed_generation();
         }
         self.installed_scanning = true;
         self.size_in_flight.clear();

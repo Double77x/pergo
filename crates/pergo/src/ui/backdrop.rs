@@ -129,6 +129,13 @@ impl BackdropState {
         Self { applied: None }
     }
 
+    /// The mode last applied to the window, or `None` before the first
+    /// [`Self::apply`]. Differs from [`effective_mode`] when DWM rejected
+    /// the backdrop and the window fell back to solid surfaces.
+    pub fn applied_mode(&self) -> Option<BackdropMode> {
+        self.applied.map(|(mode, _)| mode)
+    }
+
     /// Resolve the mode for `material`, apply it to `window`, and return the
     /// mode actually in effect. If DWM rejects the backdrop, the window falls
     /// back to opaque surfaces and this returns [`BackdropMode::Solid`].

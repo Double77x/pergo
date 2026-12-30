@@ -513,6 +513,9 @@ pub const CARD_PAD: Pixels = px(16.);
 pub const MODAL_PAD: Pixels = px(20.);
 /// Standard modal panel width.
 pub const MODAL_W: Pixels = px(440.);
+/// Window-edge margin a modal keeps on small windows: panels cap at the
+/// window size minus twice this value, so the veil stays visible around them.
+pub const MODAL_MARGIN: Pixels = px(48.);
 /// Inset of a row inside a bordered list.
 pub const LIST_INSET: Pixels = px(4.);
 /// Horizontal padding of a list row.

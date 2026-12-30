@@ -4,7 +4,7 @@
 //! sidebar card, the main work card, and a log card with 8 px gaps. Rows are
 //! 32 px high with a rounded wash.
 
-use crate::base::config::{Config, DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE};
+use crate::base::config::{Config, DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE, fit_window_size};
 use crate::base::model::{
     AutorunEntry, BackupEntry, BrokenEntry, CleanItem, FreeSpaceDrive, FreeSpaceTarget,
     InstalledItem, JunkCategory, JunkGroup, LeftoverItem, Package, UnrecoverableItem, WindowInfo,
@@ -373,8 +373,27 @@ pub(super) enum CacheView {
     Junk(Option<JunkCategory>),
 }
 
+/// Cache key for `filtered_indices`: everything the result depends on.
+/// `generation` bumps at every package-list mutation site; the lengths
+/// and policy values are a belt-and-braces check on top of it.
+#[derive(PartialEq)]
+pub(super) struct PackagesIndicesKey {
+    generation: u64,
+    len: usize,
+    filter: String,
+    source_filter: Option<String>,
+    sort: Option<(columns::Column, bool)>,
+    min_release_age_days: u32,
+    hidden_len: usize,
+}
+
 pub struct PergoApp {
     packages: Vec<Package>,
+    /// Bumped whenever the package list or its policy inputs change;
+    /// part of the `filtered_indices` cache key.
+    packages_generation: u64,
+    /// Memoized `filtered_indices` result for the current key.
+    filtered_packages_cache: std::cell::RefCell<Option<(PackagesIndicesKey, Vec<usize>)>>,
     tab: Tab,
     installed: Vec<InstalledItem>,
     installed_raw: Vec<InstalledItem>,
@@ -384,6 +403,14 @@ pub struct PergoApp {
     installed_rescan: bool,
     installed_progress: (usize, usize),
     installed_scanning_name: String,
+    /// Bumped whenever the installed list contents change; part of the
+    /// `installed_indices` cache key.
+    installed_generation: u64,
+    /// Memoized `installed_indices` result for the current key, so the
+    /// filter/sort over thousands of rows runs once per change, not
+    /// several times per frame.
+    installed_indices_cache:
+        std::cell::RefCell<Option<(installed::InstalledIndicesKey, Vec<usize>)>>,
     status: String,
     mode: Mode,
     /// Visible log lines, capped for rendering.
@@ -403,6 +430,8 @@ pub struct PergoApp {
     tx: Sender<crate::tui::app::AppMsg>,
     config: Config,
     viewport_width: f32,
+    /// Last rendered window height, for sizing modals to the window.
+    viewport_height: f32,
     scan_progress: (usize, usize),
     scanning_name: String,
     progress: (usize, usize),
@@ -580,8 +609,17 @@ pub fn run() {
                 });
             });
             let config = Config::load();
-            let [window_width, window_height] =
-                config.saved_window_size().unwrap_or(DEFAULT_WINDOW_SIZE);
+            let desired = config.saved_window_size().unwrap_or(DEFAULT_WINDOW_SIZE);
+            // On a small display, shrink toward a share of the usable area
+            // instead of filling the whole screen (see `fit_window_size`).
+            let visible = cx.primary_display().map(|display| {
+                let size = display.visible_bounds().size;
+                [f32::from(size.width), f32::from(size.height)]
+            });
+            let [window_width, window_height] = match visible {
+                Some(visible) => fit_window_size(desired, visible),
+                None => desired,
+            };
             theme::apply(cx);
             theme::set_font(cx, config.font_family.as_deref());
             // Pick the window appearance for the material this PC can draw.
@@ -622,6 +660,7 @@ pub fn run() {
 impl Render for PergoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.viewport_width = f32::from(window.bounds().size.width);
+        self.viewport_height = f32::from(window.bounds().size.height);
         self.ensure_size_fill();
         let mut root = div()
             .relative()

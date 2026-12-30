@@ -9,7 +9,9 @@ use crate::sources::release::{days_old, info_key};
 use crate::tui::app::ItemState;
 use crate::ui::icons;
 use crate::ui::theme;
-use crate::ui::widgets::{app_icon, column_label, source_color, source_icon, truncated_text};
+use crate::ui::widgets::{
+    app_icon, column_label, queue_badge_slot, source_color, source_icon, truncated_text,
+};
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
@@ -479,6 +481,10 @@ impl PergoApp {
                             .w_full()
                             .min_w_0()
                             .child(app_icon(icon))
+                            .child(queue_badge_slot(
+                                self.queue_position_package(&p.source, &p.id),
+                                self.queue_paused,
+                            ))
                             .child(
                                 truncated_text(("pkg-name", i), p.name.clone())
                                     .flex_1()

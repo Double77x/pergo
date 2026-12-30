@@ -18,9 +18,13 @@ use std::path::Path;
 pub(super) const JUNK_SCAN_LABEL: &str = "Scanning junk files";
 
 impl PergoApp {
-    /// Start a background junk scan for the Caches tab.
+    /// Start a background junk scan for the Caches tab. The scan only
+    /// reads folders, so it runs alongside a queued job like the package
+    /// cache size scan; only another lightweight scan (the `busy` label)
+    /// blocks it. A cache clear rescans when it finishes, so results
+    /// caught mid-clear never linger.
     pub(super) fn start_junk_scan(&mut self) {
-        if self.busy.is_some() || self.mode == Mode::Updating {
+        if self.busy.is_some() {
             return;
         }
         self.busy = Some(JUNK_SCAN_LABEL.to_string());

@@ -142,23 +142,25 @@ pub fn spawn_search(tx: Sender<AppMsg>, search_id: u64, query: String, enabled: 
 }
 
 /// Detail lookups running right now. Clicking through search results spawns
-/// one thread (plus subprocesses) per row, so new lookups wait when four
-/// are already running: the row simply stays without details.
+/// one thread (plus subprocesses) per row, so at most four run at once.
 static DETAILS_IN_FLIGHT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 const MAX_DETAILS_IN_FLIGHT: usize = 4;
 
-/// Look up full details for one search result on a worker thread.
-pub fn spawn_details(tx: Sender<AppMsg>, source: String, id: String, version: String) {
+/// Look up full details for one search result on a worker thread. Returns
+/// false when the in-flight cap is reached, so the caller can clear its
+/// loading state instead of waiting on a lookup that will never arrive.
+pub fn spawn_details(tx: Sender<AppMsg>, source: String, id: String, version: String) -> bool {
     use std::sync::atomic::Ordering;
     if DETAILS_IN_FLIGHT.fetch_add(1, Ordering::SeqCst) >= MAX_DETAILS_IN_FLIGHT {
         DETAILS_IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
-        return;
+        return false;
     }
     std::thread::spawn(move || {
         let info = release::lookup(&source, &id, &version);
         DETAILS_IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
         let _ = tx.send(AppMsg::InstallDetails { source, id, info });
     });
+    true
 }
 
 fn search_source(source: &str, query: &str) -> Result<Vec<InstallCandidate>, String> {

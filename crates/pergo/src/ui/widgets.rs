@@ -332,6 +332,47 @@ pub fn check_slot(active: bool) -> Div {
         })
 }
 
+/// Fixed-width slot next to a row icon for its queue-position badge, so
+/// rows do not shift when an action joins or leaves the queue. `position`
+/// is the 1-based place in the waiting queue. The pill matches the queue
+/// count badge on the app logo, muted while the queue is paused.
+pub fn queue_badge_slot(position: Option<usize>, paused: bool) -> Div {
+    div()
+        .w(px(28.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(position.is_some(), |s| {
+            s.child(
+                div()
+                    .min_w(px(18.))
+                    .h(px(18.))
+                    .px(px(4.))
+                    .rounded(px(999.))
+                    .bg(if paused {
+                        theme::wash_strong()
+                    } else {
+                        theme::signal()
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if paused {
+                                theme::text_muted()
+                            } else {
+                                theme::on_signal()
+                            })
+                            .child(crate::base::util::format_count(position.unwrap_or(0))),
+                    ),
+            )
+        })
+}
+
 /// Small 20 px app icon tile for program, Store, autorun, and leftover rows.
 pub fn app_icon(icon: Option<&std::sync::Arc<Image>>) -> Div {
     div()

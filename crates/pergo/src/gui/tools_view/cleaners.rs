@@ -46,14 +46,16 @@ impl PergoApp {
                     SharedString::from(format!("cleaner-scan-{key}")),
                     AssetIconName::ScanSearch,
                     "Scan",
-                    if busy {
+                    // Read-only scan: a running job does not disable it;
+                    // another lightweight scan does.
+                    if self.busy.is_some() {
                         ButtonKind::Disabled
                     } else {
                         ButtonKind::Standard
                     },
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.is_busy() {
+                    if this.busy.is_none() {
                         this.start_cleaner_scan(kind);
                         cx.notify();
                     }
@@ -186,11 +188,6 @@ impl PergoApp {
     pub(super) fn render_unrecoverable(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.is_busy();
         let count = self.unrecoverable.len();
-        let add_kind = if busy {
-            ButtonKind::QuietDisabled
-        } else {
-            ButtonKind::Quiet
-        };
         let toolbar = toolbar("Unrecoverable delete")
             .child(div().flex_1().min_w_0())
             .child(toolbar_group(vec![
@@ -198,24 +195,20 @@ impl PergoApp {
                     "unrec-add-files",
                     AssetIconName::FilePlus,
                     "Add files...",
-                    add_kind,
+                    ButtonKind::Quiet,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
-                    if !this.is_busy() {
-                        this.add_unrecoverable_files(window, cx);
-                    }
+                    this.add_unrecoverable_files(window, cx);
                 }))
                 .into_any_element(),
                 theme::button_with_icon(
                     "unrec-add-folder",
                     AssetIconName::FolderPlus,
                     "Add folder...",
-                    add_kind,
+                    ButtonKind::Quiet,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
-                    if !this.is_busy() {
-                        this.add_unrecoverable_folder(window, cx);
-                    }
+                    this.add_unrecoverable_folder(window, cx);
                 }))
                 .into_any_element(),
             ]))

@@ -228,25 +228,33 @@ impl PergoApp {
     ) -> Div {
         let transparency = backdrop::transparency_enabled();
         let mode = backdrop::select_mode(backdrop::os_build(), self.config.backdrop, transparency);
-        let backdrop_detail = if transparency {
+        // What DWM actually accepted last time this window was styled; it
+        // falls back to solid when the system backdrop is rejected.
+        let applied = self.backdrop.applied_mode().unwrap_or(mode);
+        let backdrop_detail = if !transparency {
+            "Windows transparency is off, so panels are solid.".to_string()
+        } else if applied != mode && !applied.shows_backdrop() {
+            "Glass is unavailable on this system, so panels are solid.".to_string()
+        } else {
             match mode {
                 BackdropMode::Acrylic => {
                     "Blurs the windows behind the panels. Glassiest look; uses more GPU."
+                        .to_string()
                 }
                 BackdropMode::Mica => {
                     "Tints with the wallpaper only, no blur. Fast; subtler on dark wallpapers."
+                        .to_string()
                 }
                 BackdropMode::LegacyAcrylic => {
-                    "Windows 10 acrylic blur. Mica needs Windows 11 22H2 or later."
+                    "Windows 10 acrylic blur. Mica needs Windows 11 22H2 or later.".to_string()
                 }
-                BackdropMode::Solid => {
-                    "Glass needs Windows 11 22H2 or later. Panels are solid here."
-                }
+                BackdropMode::Solid => format!(
+                    "Glass needs Windows 11 22H2 or later (this PC has build {}). Panels are solid here.",
+                    backdrop::os_build()
+                ),
             }
-        } else {
-            "Windows transparency is off, so panels are solid."
         };
-        let glass_detail = if mode.shows_backdrop() {
+        let glass_detail = if applied.shows_backdrop() {
             "How translucent the panels are over the glass. 100% is solid."
         } else {
             "Panels stay solid while the backdrop is off."

@@ -1,5 +1,6 @@
 //! Font picker modal, opened from Settings.
 
+use super::modals::modal_list_height;
 use super::{Modal, PergoApp};
 use crate::ui::fonts;
 use crate::ui::theme::{self, ButtonKind};
@@ -172,6 +173,8 @@ impl PergoApp {
             .flex_col()
             .gap(theme::GAP_MD)
             .w(theme::MODAL_W)
+            .max_w_full()
+            .max_h_full()
             .p(theme::MODAL_PAD)
             .rounded(theme::R_12)
             .bg(theme::overlay())
@@ -189,7 +192,9 @@ impl PergoApp {
             .child(search_box)
             .child(
                 div()
-                    .h(theme::MODAL_LIST_H)
+                    // Panel padding, gaps, title, text, search box and
+                    // footer take about 192 px around the list.
+                    .h(modal_list_height(self.viewport_height, 192.0))
                     .flex_none()
                     .flex()
                     .flex_col()

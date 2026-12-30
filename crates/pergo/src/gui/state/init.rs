@@ -5,7 +5,7 @@ use super::super::{
     AutorunFilter, CacheView, HunterState, JobKind, LeftoverState, PergoApp, Tab, ToolPage,
     install, plural, scan, settings, table::TableScroll,
 };
-use crate::base::config::Config;
+use crate::base::config::{Config, DEFAULT_WINDOW_SIZE};
 use crate::base::elevate;
 use crate::base::util;
 use crate::sources::{cache, update};
@@ -159,6 +159,8 @@ impl PergoApp {
         }
         let mut app = Self {
             packages: Vec::new(),
+            packages_generation: 0,
+            filtered_packages_cache: std::cell::RefCell::new(None),
             tab: Tab::Updates,
             installed: cache.as_ref().map_or_default(|c| c.installed.clone()),
             installed_raw: Vec::new(),
@@ -168,6 +170,8 @@ impl PergoApp {
             installed_rescan: false,
             installed_progress: (0, 0),
             installed_scanning_name: String::new(),
+            installed_generation: 0,
+            installed_indices_cache: std::cell::RefCell::new(None),
             status: "Detecting package managers and scanning for updates...".to_string(),
             mode: Mode::Scanning,
             log: initial_log.clone(),
@@ -181,7 +185,8 @@ impl PergoApp {
             rx,
             tx,
             config,
-            viewport_width: 1180.0,
+            viewport_width: DEFAULT_WINDOW_SIZE[0],
+            viewport_height: DEFAULT_WINDOW_SIZE[1],
             scan_progress: (0, 0),
             scanning_name: String::new(),
             progress: (0, 0),

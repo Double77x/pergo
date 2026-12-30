@@ -55,6 +55,15 @@ impl PergoApp {
             return;
         }
         self.modal = None;
+        for target in &targets {
+            if let Some(row) = self
+                .installed
+                .iter_mut()
+                .find(|row| row.source == target.source && row.id == target.id)
+            {
+                row.selected = false;
+            }
+        }
         self.prepare_job();
         self.mode = Mode::Updating;
         self.job = JobKind::Uninstall;
@@ -117,8 +126,9 @@ impl PergoApp {
         let names: Vec<String> = records.iter().map(|r| r.item.name.clone()).collect();
         let icon_keys: Vec<String> = records.iter().map(|r| icons::item_key(&r.item)).collect();
         let items: Vec<InstalledItem> = records.iter().map(|r| r.item.clone()).collect();
-        self.begin_leftover_scan(names, icon_keys, cx);
-        workers::spawn_leftover_scan_items(self.tx.clone(), items);
+        if self.begin_leftover_scan(names, icon_keys, cx) {
+            workers::spawn_leftover_scan_items(self.tx.clone(), items);
+        }
     }
 
     /// Close any modal, switch to the Installed tab, and show the leftover
@@ -133,17 +143,25 @@ impl PergoApp {
         if cleanup.is_empty() {
             return;
         }
-        self.begin_leftover_scan(names, icon_keys, cx);
-        workers::spawn_leftover_scan(self.tx.clone(), cleanup);
+        if self.begin_leftover_scan(names, icon_keys, cx) {
+            workers::spawn_leftover_scan(self.tx.clone(), cleanup);
+        }
     }
 
     /// Reset the leftover view and switch to it before a scan starts.
+    /// Returns false when a scan is already running, so callers do not
+    /// spawn a second one over the first.
     fn begin_leftover_scan(
         &mut self,
         names: Vec<String>,
         icon_keys: Vec<String>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
+        // One leftover scan at a time from every entry point; a repeat
+        // click keeps the running scan and its results.
+        if self.leftovers.scanning {
+            return false;
+        }
         let scan_label = names.join(", ");
         self.modal = None;
         self.tab = Tab::Installed;
@@ -159,6 +177,7 @@ impl PergoApp {
         self.status = "Scanning for leftover items...".to_string();
         self.push_log_run(format!("Scanning leftovers for: {scan_label}"));
         cx.notify();
+        true
     }
 
     /// Open the install folder of one Installed row.

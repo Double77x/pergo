@@ -25,6 +25,13 @@ struct CacheSortKey {
     command: String,
 }
 
+/// Whether a manager cache row shows: enabled in Settings, with scanned
+/// cache content. No scan result yet means the row appears only once the
+/// scan finds files. Cargo follows its checkbox like every other row.
+fn cache_row_shows(enabled: bool, stats: Option<&(u64, usize)>) -> bool {
+    enabled && stats.is_some_and(|&(bytes, files)| bytes > 0 || files > 0)
+}
+
 fn compare_cache_keys(a: &CacheSortKey, b: &CacheSortKey, col: Column) -> Ordering {
     match col {
         Column::Name => compare_text(&a.name, &b.name),
@@ -65,8 +72,7 @@ pub(super) fn columns(app: &PergoApp) -> Vec<Column> {
 }
 
 impl PergoApp {
-    /// Enabled managers with a cache row, plus cache-only entries, in
-    /// display order.
+    /// Managers with a visible cache row, in display order.
     pub(super) fn cache_managers(&self) -> Vec<&'static str> {
         managers::CACHE_MANAGERS
             .iter()
@@ -75,10 +81,15 @@ impl PergoApp {
             .collect()
     }
 
-    /// True when the cache row for `name` shows: cache-only entries always
-    /// show, package managers follow their Settings source checkbox.
+    /// True when the cache row for `name` shows: enabled in Settings and
+    /// the size scan found cache files. A missing manager or an empty
+    /// cache folder leaves no row of zeros, like the empty junk groups
+    /// the junk scan already drops.
     fn cache_row_enabled(&self, name: &str) -> bool {
-        managers::is_cache_only(name) || self.config.is_manager_enabled(name)
+        cache_row_shows(
+            self.config.is_manager_enabled(name),
+            self.cache_stats.get(name),
+        )
     }
 
     fn cache_sort_key(&self, key: &CacheRowKey) -> CacheSortKey {
@@ -378,7 +389,7 @@ impl PergoApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{CacheRowKey, CacheSortKey, sort_cache_rows};
+    use super::{CacheRowKey, CacheSortKey, cache_row_shows, sort_cache_rows};
     use crate::gui::table::Column;
 
     fn key(name: &str, detail: &str, size: u64, files: usize, command: &str) -> CacheSortKey {
@@ -430,5 +441,20 @@ mod tests {
         let (mut rows, keys) = sample();
         sort_cache_rows(&mut rows, &keys, Column::Files, false);
         assert_eq!(rows[0], CacheRowKey::Junk(0));
+    }
+
+    #[test]
+    fn cache_row_shows_only_with_cache_content() {
+        // Enabled manager whose cache scan found files.
+        assert!(cache_row_shows(true, Some(&(10, 1))));
+        // Not installed or never used: the scan reports zeros, no row.
+        assert!(!cache_row_shows(true, Some(&(0, 0))));
+        // Scan still running: no row until a result lands.
+        assert!(!cache_row_shows(true, None));
+        // Disabled in Settings: no row even with files on disk. Cargo
+        // follows its checkbox the same way.
+        assert!(!cache_row_shows(false, Some(&(10, 1))));
+        assert!(!cache_row_shows(false, Some(&(0, 0))));
+        assert!(!cache_row_shows(false, None));
     }
 }

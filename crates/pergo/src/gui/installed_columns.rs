@@ -6,7 +6,7 @@ use super::table::Column;
 use crate::base::model::InstalledItem;
 use crate::base::util;
 use crate::ui::theme;
-use crate::ui::widgets::{app_icon, source_color, source_icon, truncated_text};
+use crate::ui::widgets::{app_icon, queue_badge_slot, source_color, source_icon, truncated_text};
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
@@ -84,6 +84,10 @@ pub(super) fn render_cell(
                 .w_full()
                 .min_w_0()
                 .child(app_icon(icon))
+                .child(queue_badge_slot(
+                    app.queue_position_installed(&item.source, &item.id),
+                    app.queue_paused,
+                ))
                 .child(
                     truncated_text(("inst-name", i), item.name.clone())
                         .flex_1()

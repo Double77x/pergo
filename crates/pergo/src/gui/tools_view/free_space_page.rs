@@ -76,18 +76,12 @@ impl PergoApp {
                     "free-space-refresh",
                     AssetIconName::RefreshCw,
                     "Refresh",
-                    if busy {
-                        ButtonKind::Disabled
-                    } else {
-                        ButtonKind::Standard
-                    },
+                    ButtonKind::Standard,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    if !this.is_busy() {
-                        this.free_space_drives = free_space::drives();
-                        this.free_space_scanned = true;
-                        cx.notify();
-                    }
+                    this.free_space_drives = free_space::drives();
+                    this.free_space_scanned = true;
+                    cx.notify();
                 })),
             )
             .child(

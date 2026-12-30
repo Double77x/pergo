@@ -1,8 +1,7 @@
 //! Install search result preview pane.
 
-use super::super::{JobKind, PergoApp};
+use super::super::PergoApp;
 use super::{raw_info_row, source_tile, text_block};
-use crate::tui::app::Mode;
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{
     empty_state, icon_button, source_color, source_icon, toolbar_group, truncated_text,
@@ -27,7 +26,7 @@ impl PergoApp {
                 .into_any_element();
         };
         let idle = self.install_ready();
-        let installing = self.job == JobKind::Install && self.mode == Mode::Updating;
+        let installing = self.install_job_running();
         let dot = source_color(&candidate.source);
         let install_candidate = candidate.clone();
         let copy_id = candidate.id.clone();
@@ -40,10 +39,14 @@ impl PergoApp {
                 theme::button(
                     "preview-install",
                     "Install",
-                    if idle && !installing {
+                    // Queues behind a running job, like the row button;
+                    // disabled only while this install is running.
+                    if installing {
+                        ButtonKind::Disabled
+                    } else if idle {
                         ButtonKind::Primary
                     } else {
-                        ButtonKind::Disabled
+                        ButtonKind::Standard
                     },
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {

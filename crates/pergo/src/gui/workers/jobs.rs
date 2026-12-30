@@ -65,6 +65,23 @@ fn reinstall_package(
     Ok(())
 }
 
+/// Run the program's own (ARP) uninstaller as a fallback when winget
+/// cannot uninstall it (Microsoft Edge is the known case: winget's
+/// installer path does not match Edge's setup.exe uninstaller).
+fn arp_uninstall_fallback(item: &InstalledItem, out: &mut dyn FnMut(String)) -> Result<(), String> {
+    out(format!(
+        "Winget could not uninstall {}; trying the program's own uninstaller.",
+        item.name
+    ));
+    programs::uninstall_program(&item.to_program(), out)
+}
+
+/// True when a manager uninstall failed with the winget uninstall-failed
+/// refusal that the ARP fallback applies to.
+fn winget_uninstall_failed(error: &str) -> bool {
+    error.starts_with(managers::winget::WINGET_UNINSTALL_FAILED_MESSAGE)
+}
+
 /// Convert an Installed row to the package shape the workers use.
 fn installed_to_package(item: &InstalledItem) -> Package {
     Package {
@@ -284,13 +301,22 @@ pub(in crate::gui) fn spawn_job_gui(
                         }
                         send_output(&tx, &line);
                     };
-                    match kind {
+                    let mut res = match kind {
                         JobKind::Upgrade => m.upgrade(pkg, &mut log),
                         JobKind::Uninstall => m.uninstall(pkg, &mut log),
                         JobKind::Install => m.install(pkg, &mut log),
                         JobKind::Reinstall => reinstall_package(m, pkg, &mut log),
                         _ => Err("this job kind does not take packages".to_string()),
+                    };
+                    if kind == JobKind::Uninstall
+                        && res.as_ref().is_err_and(|e| winget_uninstall_failed(e))
+                        && let Some((_, _, item)) = uninstall_items
+                            .iter()
+                            .find(|(s, id, _)| s == &pkg.source && id == &pkg.id)
+                    {
+                        res = arp_uninstall_fallback(item, &mut log);
                     }
+                    res
                 }
                 None => Err(format!("no manager for source {}", pkg.source)),
             };
@@ -529,7 +555,15 @@ pub(in crate::gui) fn spawn_uninstall_installed(
                 "programs" => programs::uninstall_program(&item.to_program(), &mut log),
                 "ms_store" => store::uninstall(&item.to_program(), &mut log),
                 src => match managers.iter().find(|m| m.name() == src) {
-                    Some(m) => m.uninstall(&installed_to_package(&item), &mut log),
+                    Some(m) => {
+                        let res = m.uninstall(&installed_to_package(&item), &mut log);
+                        match res {
+                            Err(e) if winget_uninstall_failed(&e) => {
+                                arp_uninstall_fallback(&item, &mut log)
+                            }
+                            other => other,
+                        }
+                    }
                     None => Err(format!("no manager for source {src}")),
                 },
             };

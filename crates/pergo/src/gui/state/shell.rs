@@ -5,6 +5,7 @@ use crate::base::config::AutoSelect;
 use crate::base::model::Package;
 use crate::sources::inventory;
 use crate::tui::app::Mode;
+use crate::ui::backdrop;
 use crate::ui::dialogs::{save_log_dialog, window_hwnd};
 use crate::ui::theme;
 use crate::ui::themes;
@@ -111,6 +112,7 @@ impl PergoApp {
                     return;
                 }
                 self.packages.clear();
+                self.bump_packages_generation();
                 self.package_info.clear();
                 self.info_pending.clear();
                 self.job_items.clear();
@@ -219,7 +221,15 @@ impl PergoApp {
         cx: &mut Context<Self>,
     ) {
         let light = themes::effective_is_light(&self.config);
+        let previous = self.backdrop.applied_mode();
+        let desired = backdrop::effective_mode(self.config.backdrop);
         let mode = self.backdrop.apply(window, self.config.backdrop, light);
+        if Some(mode) != previous && desired.shows_backdrop() && !mode.shows_backdrop() {
+            self.push_log(format!(
+                "Glass backdrop unavailable on this system (Windows build {}), so panels are solid.",
+                backdrop::os_build()
+            ));
+        }
         let (mut palette, name) = themes::effective_palette(&self.config);
         if !mode.shows_backdrop() {
             palette.card_alpha = 1.0;

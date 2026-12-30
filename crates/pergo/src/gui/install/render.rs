@@ -4,7 +4,7 @@ use super::super::table::{
     GroupedRow, source_group_header, table_head_scroll_area, table_row, table_virtual_scroll_area,
     virtual_grouped_body, virtual_table_body,
 };
-use super::super::{JobKind, PergoApp, plural};
+use super::super::{PergoApp, plural};
 use super::columns::InstallColumn;
 use super::{COL_ACTION, TABLE_GAP};
 use crate::base::util;
@@ -12,8 +12,8 @@ use crate::sources::release::info_key;
 use crate::tui::app::Mode;
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{
-    column_label, rail_row, source_color, source_icon, source_icon_sized, toolbar_group,
-    truncated_text,
+    column_label, queue_badge_slot, rail_row, source_color, source_icon, source_icon_sized,
+    toolbar_group, truncated_text,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -211,7 +211,7 @@ impl PergoApp {
         let cols = self.visible_install_columns();
         let widths = self.fitted_install_widths(&cols);
         let table_width = self.install_table_width(&cols);
-        let busy_install = self.job == JobKind::Install && self.mode == Mode::Updating;
+        let busy_install = self.install_job_running();
         let waiting = if self.install.pending_sources.is_empty() {
             "package managers".to_string()
         } else {
@@ -241,7 +241,7 @@ impl PergoApp {
                 self.install.query
             )
         };
-        let loading = self.install.searching || busy_install || self.mode == Mode::Scanning;
+        let loading = self.install.searching || busy_install;
         let compact = self.toolbar_compact(800.0);
         let mut toolbar_right = div().flex_none().flex().items_center().gap(px(8.));
         if busy_install {
@@ -522,7 +522,7 @@ impl PergoApp {
         let pending = self.install.pending.contains(&key);
         let empty_text = if pending { "…" } else { "—" };
         let idle = self.mode == Mode::Ready && !self.install.searching;
-        let installing = self.job == JobKind::Install && self.mode == Mode::Updating;
+        let installing = self.install_job_running();
         let job_state = if installing {
             self.job_item_state(&c.source, &c.id)
         } else {
@@ -539,9 +539,22 @@ impl PergoApp {
             }));
         for (col, width) in cols.iter().copied().zip(widths.iter().copied()) {
             let cell: AnyElement = match col {
-                InstallColumn::Name => truncated_text(("inst-name", idx), c.name.clone())
-                    .text_size(theme::FS_14)
-                    .text_color(theme::text())
+                InstallColumn::Name => div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .w_full()
+                    .min_w_0()
+                    .child(queue_badge_slot(
+                        self.queue_position_candidate(&c.source, &c.id),
+                        self.queue_paused,
+                    ))
+                    .child(
+                        truncated_text(("inst-name", idx), c.name.clone())
+                            .flex_1()
+                            .text_size(theme::FS_14)
+                            .text_color(theme::text()),
+                    )
                     .into_any_element(),
                 InstallColumn::Id => truncated_text(("inst-id", idx), c.id.clone())
                     .text_size(px(13.))

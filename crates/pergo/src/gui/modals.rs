@@ -10,13 +10,17 @@ use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::*;
 
-/// Rounded modal panel chrome with a title and one-line heading.
+/// Rounded modal panel chrome with a title and one-line heading. The panel
+/// never grows past the window: on a short window the cap binds and list
+/// modals shrink their list box instead (see [`modal_list_height`]).
 pub(super) fn modal_panel(title: &'static str) -> Div {
     div()
         .flex()
         .flex_col()
         .gap(theme::GAP_MD)
         .w(theme::MODAL_W)
+        .max_w_full()
+        .max_h_full()
         .p(theme::MODAL_PAD)
         .rounded(theme::R_12)
         .bg(theme::overlay())
@@ -25,6 +29,17 @@ pub(super) fn modal_panel(title: &'static str) -> Div {
         .shadow(theme::elev_dialog())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(theme::type_title(div()).child(title))
+}
+
+/// Height of a modal list box for a window height: the standard
+/// [`theme::MODAL_LIST_H`], shrunk so the whole panel (the list plus
+/// `chrome_height` for padding, title, text and footer) keeps
+/// [`theme::MODAL_MARGIN`] clear of the window's top and bottom edges.
+/// The list scrolls, so a shorter box only shows fewer rows.
+pub(super) fn modal_list_height(viewport_height: f32, chrome_height: f32) -> Pixels {
+    let margin: f32 = theme::MODAL_MARGIN.into();
+    let budget = viewport_height - 2.0 * margin - chrome_height;
+    px(budget.clamp(140.0, f32::from(theme::MODAL_LIST_H)))
 }
 
 /// Muted body text inside a modal.
@@ -720,5 +735,22 @@ impl PergoApp {
                         ),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::modal_list_height;
+    use crate::ui::theme;
+
+    #[test]
+    fn modal_list_height_shrinks_on_short_windows() {
+        // Tall window: the standard list height stands.
+        assert_eq!(modal_list_height(900.0, 192.0), theme::MODAL_LIST_H);
+        // 571 px window (14 inch laptop at 150% scaling): the panel keeps
+        // 48 px clear at the top and bottom, so the list gives up the rest.
+        assert_eq!(f32::from(modal_list_height(571.0, 192.0)), 283.0);
+        // Very short window: the list stops at a usable floor.
+        assert_eq!(f32::from(modal_list_height(400.0, 192.0)), 140.0);
     }
 }

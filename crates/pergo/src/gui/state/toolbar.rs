@@ -18,14 +18,34 @@ impl PergoApp {
                     return false;
                 }
                 f.is_empty()
-                    || p.name.to_lowercase().contains(&f)
-                    || p.id.to_lowercase().contains(&f)
-                    || p.source.to_lowercase().contains(&f)
+                    || super::super::table::contains_ci(&p.name, &f)
+                    || super::super::table::contains_ci(&p.id, &f)
+                    || super::super::table::contains_ci(&p.source, &f)
             })
             .collect()
     }
 
+    /// Mark the package list or its policy inputs changed, invalidating
+    /// the `filtered_indices` cache.
+    pub(in crate::gui) fn bump_packages_generation(&mut self) {
+        self.packages_generation = self.packages_generation.wrapping_add(1);
+    }
+
     pub(in crate::gui) fn filtered_indices(&self) -> Vec<usize> {
+        let key = super::super::PackagesIndicesKey {
+            generation: self.packages_generation,
+            len: self.packages.len(),
+            filter: self.filter_text.clone(),
+            source_filter: self.source_filter.clone(),
+            sort: self.sort,
+            min_release_age_days: self.config.min_release_age_days,
+            hidden_len: self.config.hidden_packages.len(),
+        };
+        if let Some((cached_key, idxs)) = self.filtered_packages_cache.borrow().as_ref()
+            && *cached_key == key
+        {
+            return idxs.clone();
+        }
         let idxs = self.search_indices();
         let mut idxs = match &self.source_filter {
             Some(source) => idxs
@@ -35,6 +55,7 @@ impl PergoApp {
             None => idxs,
         };
         self.sort_package_indices(&mut idxs);
+        *self.filtered_packages_cache.borrow_mut() = Some((key, idxs.clone()));
         idxs
     }
 

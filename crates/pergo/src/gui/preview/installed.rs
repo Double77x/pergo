@@ -77,16 +77,16 @@ impl PergoApp {
                 theme::button(
                     "preview-uninstall",
                     "Uninstall",
+                    // Queues behind a running job or scan, like the
+                    // toolbar button.
                     if ready {
                         ButtonKind::Danger
                     } else {
-                        ButtonKind::Disabled
+                        ButtonKind::Standard
                     },
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.is_busy() && !this.installed_scanning {
-                        this.request_uninstall_installed(vec![target.clone()], cx);
-                    }
+                    this.request_uninstall_installed(vec![target.clone()], cx);
                 }))
             })
             .child({
@@ -94,16 +94,14 @@ impl PergoApp {
                 theme::button(
                     "preview-leftovers",
                     "Scan leftovers",
-                    if ready {
-                        ButtonKind::Standard
-                    } else {
+                    if self.leftovers.scanning {
                         ButtonKind::Disabled
+                    } else {
+                        ButtonKind::Standard
                     },
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.is_busy() && !this.installed_scanning {
-                        this.scan_leftovers_for(std::slice::from_ref(&target), cx);
-                    }
+                    this.scan_leftovers_for(std::slice::from_ref(&target), cx);
                 }))
             })
             .child(toolbar_group(icon_actions));

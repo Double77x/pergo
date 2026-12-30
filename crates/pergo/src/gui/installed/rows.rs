@@ -1,13 +1,33 @@
 //! Installed tab filtering, grouping, and selection queries.
 
 use super::super::PergoApp;
-use super::super::table::GroupedRow;
+use super::super::table::{Column, GroupedRow};
 use super::source_label;
 use crate::base::model::InstalledItem;
 use crate::sources::inventory;
 use crate::ui::theme;
 
+/// Cache key for [`PergoApp::installed_indices`]: everything the result
+/// depends on. `generation` bumps at every installed-list mutation site;
+/// the lengths are a belt-and-braces check on top of it.
+#[derive(PartialEq)]
+pub(in crate::gui) struct InstalledIndicesKey {
+    generation: u64,
+    len: usize,
+    raw_len: usize,
+    filter: String,
+    source_filter: Option<String>,
+    sort: Option<(Column, bool)>,
+    show_system: bool,
+    enabled_mask: u16,
+}
+
 impl PergoApp {
+    /// Mark the installed list changed, invalidating the indices cache.
+    pub(in crate::gui) fn bump_installed_generation(&mut self) {
+        self.installed_generation = self.installed_generation.wrapping_add(1);
+    }
+
     /// True when an Installed row passes the source and system filters.
     pub(in crate::gui) fn installed_visible(&self, item: &InstalledItem) -> bool {
         self.config.is_manager_enabled(&item.source)
@@ -23,7 +43,28 @@ impl PergoApp {
     }
 
     pub(in crate::gui) fn installed_indices(&self) -> Vec<usize> {
-        let f = self.filter_text.to_lowercase();
+        let mut enabled_mask: u16 = 0;
+        for (bit, source) in inventory::SOURCES.iter().enumerate() {
+            if self.config.is_manager_enabled(source) {
+                enabled_mask |= 1 << bit;
+            }
+        }
+        let key = InstalledIndicesKey {
+            generation: self.installed_generation,
+            len: self.installed.len(),
+            raw_len: self.installed_raw.len(),
+            filter: self.filter_text.clone(),
+            source_filter: self.source_filter.clone(),
+            sort: self.view_sort,
+            show_system: self.config.show_system_components,
+            enabled_mask,
+        };
+        if let Some((cached_key, idxs)) = self.installed_indices_cache.borrow().as_ref()
+            && *cached_key == key
+        {
+            return idxs.clone();
+        }
+        let f = key.filter.to_lowercase();
         let mut idxs: Vec<usize> = self
             .installed
             .iter()
@@ -36,16 +77,17 @@ impl PergoApp {
                     return false;
                 }
                 f.is_empty()
-                    || it.name.to_lowercase().contains(&f)
-                    || it.id.to_lowercase().contains(&f)
-                    || it.source.to_lowercase().contains(&f)
-                    || it.publisher.to_lowercase().contains(&f)
-                    || it.registry_key.to_lowercase().contains(&f)
-                    || source_label(&it.source).to_lowercase().contains(&f)
+                    || super::super::table::contains_ci(&it.name, &f)
+                    || super::super::table::contains_ci(&it.id, &f)
+                    || super::super::table::contains_ci(&it.source, &f)
+                    || super::super::table::contains_ci(&it.publisher, &f)
+                    || super::super::table::contains_ci(&it.registry_key, &f)
+                    || super::super::table::contains_ci(source_label(&it.source).as_str(), &f)
             })
             .map(|(i, _)| i)
             .collect();
         self.sort_view_indices(&mut idxs);
+        *self.installed_indices_cache.borrow_mut() = Some((key, idxs.clone()));
         idxs
     }
 

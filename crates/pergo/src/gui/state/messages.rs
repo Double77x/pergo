@@ -55,6 +55,7 @@ impl PergoApp {
                         }
                         self.packages.push(pkg);
                     }
+                    self.bump_packages_generation();
                     if !lookup.is_empty() {
                         release::spawn_lookup(self.tx.clone(), lookup);
                     }
@@ -466,6 +467,8 @@ impl PergoApp {
                         .retain(|p| !(p.source == source && p.id == id));
                     self.installed
                         .retain(|p| !(p.source == source && p.id == id));
+                    self.bump_installed_generation();
+                    self.bump_packages_generation();
                     if matches!(
                         self.job,
                         JobKind::Upgrade

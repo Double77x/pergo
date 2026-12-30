@@ -12,6 +12,15 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::*;
+use std::sync::{Arc, LazyLock};
+
+/// App logo for the queue trigger, decoded once instead of per frame.
+static QUEUE_LOGO: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {
+    Arc::new(gpui::Image::from_bytes(
+        gpui::ImageFormat::Png,
+        include_bytes!("../../assets/icon.png").to_vec(),
+    ))
+});
 
 /// The app logo as the queue popover trigger, with the waiting-count badge.
 pub(super) struct QueueTrigger {
@@ -57,14 +66,9 @@ impl IntoElement for QueueTrigger {
             .when(self.open || self.count > 0, |s| s.bg(theme::wash_strong()))
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             .child(
-                div().flex_none().child(
-                    gpui::img(std::sync::Arc::new(gpui::Image::from_bytes(
-                        gpui::ImageFormat::Png,
-                        include_bytes!("../../assets/icon.png").to_vec(),
-                    )))
-                    .size(px(28.))
-                    .flex_none(),
-                ),
+                div()
+                    .flex_none()
+                    .child(gpui::img(QUEUE_LOGO.clone()).size(px(28.)).flex_none()),
             );
         if self.count > 0 {
             logo = logo.child(
