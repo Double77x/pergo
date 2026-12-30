@@ -36,6 +36,12 @@ too_many_lines = "allow"
 unnecessary_wraps = "allow"
 wildcard_imports = "allow"
 
+# The workspace crates are internal libraries for one binary, not
+# published APIs; these exported-API hygiene lints only started firing
+# when the app split into library crates.
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
+
 # --- Workspace-wide dependency versions --------------------------------------
 [workspace.dependencies]
 ratatui = "0.30"
@@ -44,6 +50,10 @@ aho-corasick = "1"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["native-tls", "gzip", "win-system-proxy"] }
+pergo-core = { path = "crates/pergo-core" }
+pergo-gui = { path = "crates/pergo-gui" }
+pergo-tui = { path = "crates/pergo-tui" }
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 raw-window-handle = "0.6"
 png = "0.18"

@@ -1,28 +1,10 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
-mod base;
-mod cleanup;
-mod gui;
-mod managers;
-mod sources;
-mod system;
-mod tui;
-mod ui;
-
-use base::{console, elevate};
-use crossterm::ExecutableCommand;
-use crossterm::event::{self, Event, KeyCode, KeyEventKind};
-use crossterm::terminal::{
-    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
-};
-use ratatui::Terminal;
-use ratatui::backend::CrosstermBackend;
-use sources::{inventory, scan, update};
-use std::io;
+use pergo_core::base::{console, elevate};
+use pergo_core::managers;
+use pergo_core::messages::AppMsg;
+use pergo_core::sources::{inventory, scan, update};
 use std::sync::mpsc;
-use std::time::Duration;
-use tui::app::{self, App, AppMsg};
-use tui::ui as tui_ui;
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
@@ -64,7 +46,7 @@ fn main() -> anyhow::Result<()> {
     }
     if args.iter().any(|a| a == "--tui") {
         console::attach_parent();
-        return tui_mode();
+        return pergo_tui::run();
     }
     // GUI mode: ask for administrator rights first, so updates run without
     // more UAC prompts. Stay unelevated when the user says no.
@@ -75,119 +57,7 @@ fn main() -> anyhow::Result<()> {
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::fs::remove_file(update::update_path(&exe));
     }
-    gui::run();
-    Ok(())
-}
-
-fn tui_mode() -> anyhow::Result<()> {
-    enable_raw_mode()?;
-    let mut stdout = io::stdout();
-    stdout.execute(EnterAlternateScreen)?;
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
-
-    let mut app = App::new();
-    let result = run_loop(&mut terminal, &mut app);
-
-    disable_raw_mode()?;
-    terminal.backend_mut().execute(LeaveAlternateScreen)?;
-    terminal.show_cursor()?;
-    result
-}
-
-fn run_loop(
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
-    app: &mut App,
-) -> anyhow::Result<()> {
-    loop {
-        app.drain_messages();
-        terminal.draw(|f| tui_ui::render(f, app))?;
-
-        if app.should_quit {
-            break;
-        }
-
-        if event::poll(Duration::from_millis(100))?
-            && let Event::Key(key) = event::read()?
-        {
-            if key.kind != KeyEventKind::Press {
-                continue;
-            }
-            // filter editing mode
-            if app.editing_filter {
-                match key.code {
-                    KeyCode::Esc => {
-                        app.editing_filter = false;
-                        app.filter.clear();
-                    }
-                    KeyCode::Enter => {
-                        app.editing_filter = false;
-                    }
-                    KeyCode::Backspace => {
-                        app.filter.pop();
-                    }
-                    KeyCode::Char(c) => {
-                        app.filter.push(c);
-                    }
-                    _ => {}
-                }
-                continue;
-            }
-            // help overlay
-            if app.show_help {
-                app.show_help = false;
-                continue;
-            }
-            // settings mode
-            if app.mode == app::Mode::Settings {
-                match key.code {
-                    KeyCode::Up => {
-                        if app.settings_cursor > 0 {
-                            app.settings_cursor -= 1;
-                        }
-                    }
-                    KeyCode::Down => {
-                        let n = app.settings_rows().len();
-                        if app.settings_cursor + 1 < n {
-                            app.settings_cursor += 1;
-                        }
-                    }
-                    KeyCode::Char(' ') | KeyCode::Enter => app.toggle_setting(),
-                    KeyCode::Esc | KeyCode::Char('q' | 'Q') => app.close_settings(),
-                    _ => {}
-                }
-                continue;
-            }
-            // confirm mode
-            if app.mode == app::Mode::Confirm {
-                match key.code {
-                    KeyCode::Char('y' | 'Y') => app.confirm_update(),
-                    KeyCode::Char('n' | 'N') | KeyCode::Esc => app.cancel_confirm(),
-                    _ => {}
-                }
-                continue;
-            }
-            match key.code {
-                KeyCode::Char('q' | 'Q') => app.should_quit = true,
-                KeyCode::Up => app.move_cursor(-1),
-                KeyCode::Down => app.move_cursor(1),
-                KeyCode::Char(' ') => app.toggle_current(),
-                KeyCode::Char('a' | 'A') => app.toggle_all(),
-                KeyCode::Char('u' | 'U') => app.start_update(),
-                KeyCode::Char('r' | 'R') => app.refresh(),
-                KeyCode::Char('/') => {
-                    app.editing_filter = true;
-                    app.filter.clear();
-                }
-                KeyCode::Char('s' | 'S') => app.open_settings(),
-                KeyCode::Char('?') => app.show_help = !app.show_help,
-                KeyCode::Esc => {
-                    app.filter.clear();
-                }
-                _ => {}
-            }
-        }
-    }
+    pergo_gui::gui::run();
     Ok(())
 }
 
@@ -234,7 +104,7 @@ fn list_programs_mode() {
             p.name,
             p.version,
             p.publisher,
-            base::util::date_label(&p.install_date),
+            pergo_core::base::util::date_label(&p.install_date),
             p.scope,
             p.registry_key
         );
