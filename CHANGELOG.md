@@ -4,6 +4,39 @@ All notable changes to Pergo are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-30
+
+### Added
+
+- Queue position badges. Rows in Updates, Installed, Install, and Caches that are waiting in the action queue show a small numbered badge next to their icon with their 1-based queue place, in the same style as the queue count on the app logo. Reordering or cancelling in the queue flyout updates the badges at once, and a badge disappears as its action leaves the queue and the job cell takes over.
+- Cargo is a Settings > Sources checkbox like the other managers, and its Caches row follows it. Existing installs get Cargo enabled once by migration, so the row stays until you untick it.
+- Settings > Help has a Glass backdrop entry under Appearance, covering Acrylic live blur versus Mica wallpaper tint, the Windows 11 22H2 and transparency requirements, the Windows 10 acrylic exception, and why glass opacity has no effect while the glass backdrop is off. Settings > Appearance also shows the backdrop state that actually applied, including your Windows build number when glass is unavailable, and a DWM rejection is written to the log.
+
+### Changed
+
+- Settings > General is grouped into Updates, Safety, Logs and lists, and Storage sections instead of one Behavior box, so each setting is easier to find. Storage keeps the data folder and Pergo cache rows.
+- Items deselect as soon as they enter the action queue, on Updates, Installed, Install, and Caches. Before, selection cleared only when the job finished (Caches) or not at all.
+
+### Fixed
+
+- The window and modals scale to small laptop displays. The startup window now fits inside 85% of the display usable area instead of filling the screen at 150% scaling, Settings shrinks with the window height instead of staying 620 px tall, and list modals (Fonts, Backups, Hunter) shrink their lists and keep a margin from the window edges.
+- Caches no longer lists package managers that are not installed or have empty caches as rows of zeros. A cache row appears only when the size scan finds files, matching how empty junk groups were already dropped.
+- Install search, the Caches junk scan, and the Tools cleaner and broken-entry scans no longer silently do nothing while a job is running. These read-only searches run alongside queued jobs, like the package cache size scan already did.
+- The Installed toolbar "Queue uninstall" button no longer discards clicks during a job, and the Installed, Caches, and Install preview panes now queue their actions like the toolbars and context menus do instead of greying out.
+- Install result details could stay stuck on loading forever when the in-flight lookup cap was reached. The lookup now reports the drop and the row clears its loading state so selecting it again retries.
+- npm and pnpm commands failed with "program not found" on standard Windows installs, where Node and pnpm expose only `.cmd` shims that Windows cannot launch directly. Manager commands now detect batch shims in PATH search order and run them through `cmd /c`. This also fixes npm and pnpm being silently skipped by update and installed scans on such machines, and cache clears such as the 1.7 GB npm cache.
+- Winget install, upgrade, and uninstall of user-scope packages (such as Fast Node Manager, cURL, and Deno) failed with exit code `0x8A150011` because Pergo runs elevated and winget refuses user-scope packages from an administrator context. Such attempts now retry once without administrator rights, dropping to a duplicated Explorer shell token.
+- Winget uninstall failures now fall back to the program's own uninstaller when winget cannot remove the package, which covers Microsoft Edge, whose setup.exe uninstaller does not match winget's installer path. Winget failures also show plain words plus winget's own error line instead of a bare exit code.
+
+### Performance
+
+- The log pane renders only the newest 120 lines instead of up to 600 selectable-text elements every frame, which was the main repaint cost during cache clears and other chatty jobs. Copy log and Save log still export the full session.
+- Installed list filtering and sorting are memoized per change instead of running several times per frame, so scrolling a sorted Installed list no longer resorts thousands of rows on every repaint.
+- Installed sidebar source counts are tallied in one pass instead of one filter per source per frame.
+- Icon resolution for Updates packages uses one indexed lookup over the installed list instead of a linear scan per package after each scan.
+- The queue logo image is decoded once instead of on every frame.
+- Installed folder-size checks no longer clone row keys on every frame once all sizes have been attempted.
+
 ## [0.3.1] - 2026-12-29
 
 ### Fixed
