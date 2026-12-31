@@ -48,8 +48,11 @@
     guard, `scan.rs` registry/filesystem scan rules, `tests.rs`),
     `leftover_data.rs` (stop words, unsafe folders, skip lists, and registry
     locations), `junk.rs` + `junk_targets.rs` (junk groups and fixed paths),
-    `junk_rules.rs` (extension and exclude rules), `cleaner.rs`, `free_space.rs`
-    (Zero Write and Trim), `unrecoverable.rs`.
+    `purge.rs` (parallel best-effort folder deletion shared by junk and
+    cleaners), `junk_rules.rs` (extension and exclude rules), `cleaner.rs`, `free_space.rs`
+    (Zero Write and Trim), `unrecoverable.rs`, `disk_usage/` (Disk usage tab
+    rayon-driven scan with packed leaf-name arena, classification, treemap
+    layout, and recycle guards).
   - `crates/pergo-core/src/system/`: `registry.rs`, `registry_paths.rs` (shared uninstall roots),
     `backup.rs`, `logs.rs` (auto-saved session logs), `retention.rs` (shared
     old-file cleanup), `autorun.rs`, `tools.rs`, `hunter.rs`.
@@ -59,7 +62,7 @@
     (shared small widgets), `dialogs.rs` (native file dialogs), `fonts.rs`
     (font listing), `icons.rs` (icon extraction).
   - `crates/pergo-tui/src/`: `app.rs` (TUI state and messages), `ui.rs` (ratatui rendering).
-  - `crates/pergo-gui/src/gui/`: the desktop GUI. `mod.rs` is the shell (seven tabs, sidebar,
+  - `crates/pergo-gui/src/gui/`: the desktop GUI. `mod.rs` is the shell (eight tabs, sidebar,
     modals, job kinds, window setup). `state/` holds shared state: `mod.rs`
     declares the modules, `init.rs` handles startup, `messages.rs` drains
     worker messages, `progress.rs` has progress math, `queue.rs` queues
@@ -79,7 +82,10 @@
     `actions.rs` uninstall and leftover actions) + `installed_columns.rs`
     (Installed), `leftovers.rs`, `caches/` (`mod.rs` scan/clear jobs and
     confirmation totals, `rows.rs` keys/sort/selection, `render.rs`
-    sidebar/table/rows), `autorun_view/` (`mod.rs` columns/labels/tests,
+    sidebar/table/rows), `disk_view/` (`mod.rs` scan state/navigation/marks,
+    `render.rs` toolbar/breadcrumb/summary, `sidebar.rs` Location/legend/
+    findings/meter, `canvas.rs` treemap painting, `actions.rs` marking and
+    recycle), `autorun_view/` (`mod.rs` columns/labels/tests,
     `rows.rs` filters/selection/refresh, `sidebar.rs`, `render.rs`
     toolbar/table/rows, `actions.rs`),     `tools_view/` (`mod.rs` actions, `render.rs` sidebar/Windows tools/Broken entries,
     `runtimes_view/` (`mod.rs` columns/labels/tests, `rows.rs`
@@ -129,6 +135,72 @@ All agents read `.agents/skills/` directly. The repository has no tool-specific 
 
 ## Coding Conventions
 
+### Searching
+- **Use ripgrep for every codebase search.** Prefer the dedicated
+  ripgrep-backed search tool when one is available, otherwise run `rg`
+  directly with a path or glob scope. Do not use shell pipelines that
+  dump whole trees through `Select-Object`/`findstr`/`grep`, and never
+  `cat` a tree to search it. Narrow with `--type`, `-g` globs and path
+  arguments so results stay fast and small.
+- **App code that searches text should use ripgrep-class matching too.**
+  Pergo already depends on `aho-corasick`; reuse it (as the leftover
+  token matcher does) for multi-pattern text searches in `pergo-core`
+  instead of hand-rolled per-pattern loops, and keep literal searches
+  byte-based where possible.
+
+### Agent mode (`pergo agent`)
+- **Machine-readable commands for users' coding agents.** `pergo agent <command>`
+  runs core scans and prints one JSON envelope
+  (`pergo.agent.v1`: `ok` plus `data`, or `error {code, message}`) to
+  stdout. Exit codes: 0 ok, 2 usage error, 1 other failure. Human
+  `--list`/`--tui`/GUI modes are unchanged.
+- Read commands: `pergo agent updates` (available upgrades),
+  `pergo agent installed [query]` (installed inventory, deduped,
+  optional case-insensitive filter), `pergo agent search <query>`
+  (package catalogs), `pergo agent caches` (manager cache rows plus
+  junk groups with sizes), `pergo agent junk` (junk groups only),
+  `pergo agent disk <path> [--top N]` (disk usage summary: totals,
+  categories, findings, largest top-level entries),
+  `pergo agent broken` (broken uninstall registry entries),
+  `pergo agent autorun` (startup entries and services),
+  `pergo agent cleaners <browsers|office|windows>` (history cleaner
+  items), `pergo agent diagnose` (drives, cache totals, broken count).
+- **Mutations are plan/apply only** (`pergo_core::agent::plan`):
+  `pergo agent plan <caches|updates|installed|disk|cleaners> ...`
+  validates targets against a fresh scan and returns a single-use
+  token (15 minutes, stored in `<data folder>/agent-plans.json`);
+  `pergo agent apply <token>` revalidates every target, then
+  executes through the same core calls the GUI workers use and
+  returns the output lines (`ok: false` when any step failed).
+  `pergo agent plans` lists pending plans. Targets: cache manager
+  names or junk group ids/names; `source:id` pairs for updates and
+  installed (`--leftovers` on installed also removes leftovers with
+  registry backups per config); one protected-path-checked path for
+  disk (recycle only, never permanent delete); cleaner item ids.
+  Mutations require `"agent_allow_mutations": true` in
+  `pergo.config.json` (off by default; error code
+  `mutations_disabled`). Chocolatey targets while unelevated fail
+  with `elevation_required` and keep the token — agent mode never
+  prompts or relaunches elevated. Services that confirm with the
+  user in the GUI (for example PyManager's `[Y/n]`) must accept that
+  confirmation in their CLI call (for example `--yes`), because job
+  children run with stdin closed and an EOF decline still exits 0.
+- **MCP front door:** `pergo agent mcp` serves the same surface as
+  MCP tools (`pergo_<command>` plus `pergo_plan`/`pergo_apply`/
+  `pergo_plans`) over JSON-RPC 2.0 stdio (`agent::mcp`); stdout is
+  the protocol channel, so nothing else may print there.
+- **Keep this list in sync by construction.** Operations live in
+  `pergo_core::agent` (`COMMANDS` dispatch; read commands in
+  `agent.rs`, mutations in `agent/plan.rs`, MCP in `agent/mcp.rs`)
+  and derive from existing registries (`CACHE_MANAGERS`,
+  `inventory::SOURCES`, junk targets, `JunkCategory::ALL`), so new
+  managers, sources and cache locations flow in automatically.
+  Adding a command means: add it to `COMMANDS`, this list, and the
+  MCP tool catalogue in the same change (tests enforce the first
+  two), plus a completeness test over any registry it mirrors. Do
+  not add direct-mutation flags anywhere: new mutations join the
+  plan/apply flow with their own `PlanKind` validation.
+
 ### Rust and Windows
 - **Edition:** Rust 2024, MSRV 1.100 (`gpui-macros` uses `str::trim_prefix`, stabilized in 1.100; see `scripts/audit-msrv.sh`). Do not bump MSRV unless a dependency requires it.
 - **Versions:** `VERSION` and workspace `version` are the single source of truth (`scripts/propagate-version.sh`).
@@ -138,7 +210,7 @@ All agents read `.agents/skills/` directly. The repository has no tool-specific 
 - **Child processes:** never show a console window. Use `CREATE_NO_WINDOW` for child processes. The GUI and TUI are windowed apps.
 - **Elevation:** The GUI asks for administrator rights once at startup with `elevate::relaunch_elevated()` (`ShellExecuteExW("runas")`) when `Config::run_as_admin` is true. Updates then run in the elevated process with no more UAC prompts. If the user declines, the GUI continues unelevated: when `elevate::is_elevated()` is false, run all choco packages of a job in one hidden elevated copy of `pergo.exe --elevated-job <plan.json>` (one UAC prompt). Never run choco directly from an unelevated worker.
 - **GUI:** GPUI + gpui-kit, default theme from `crates/pergo-gui/src/ui/theme.rs`. Use the app's own tokens and widgets; do not hand-roll new colors. Any label that can truncate must use `widgets::truncated_text` or `column_label`; both show the themed full-text hover tooltip. Every table uses `gui/table/` (sortable headers, resizable columns, Columns popover) with keys namespaced per view (`updates.`, `installed.`, `install.`, `leftovers.`, `autorun.`, `services.`, `caches.`, `runtimes.`). Every list card has a filter box in its toolbar. The Cargo package and the release binary are both named `pergo` (`pergo.exe`).
-- **UI style:** follow `docs/style.md`. It lists the 24 UI principles (no colored left borders, delete extra text, never nest modals, plain copy, no layout shift, full-row click, one skeleton, no gradients, no emoji icons, no fake live dots, no eyebrow labels, working scrollbars, action-named buttons, fewer font sizes, plain characters, real numbers, reuse components), the 4 px spacing scale (`GAP_XS` 4, `GAP_SM` 8, `GAP_MD` 12, `GAP_LG` 16, `CARD_PAD` 16, `MODAL_PAD` 20), the modal skeleton (`MODAL_W` 440, `MODAL_LIST_H` 300, one-line rows with `check_slot`) and the table standard (sortable headers, resizable columns, Columns popover). Every new table and modal must use this standard. Do not use off-grid spacing values (1, 2, 6, 10, 14) except for borders.
+- **UI style:** follow `docs/style.md`. It lists the 24 UI principles (no colored left borders, delete extra text, never nest modals, plain copy, no layout shift, full-row click, one skeleton, no gradients, no emoji icons, no fake live dots, no eyebrow labels, working scrollbars, action-named buttons, fewer font sizes, plain characters, real numbers, reuse components), the 4 px spacing scale (`GAP_XS` 4, `GAP_SM` 8, `GAP_MD` 12, `GAP_LG` 16, `CARD_PAD` 16, `MODAL_PAD` 20), the modal skeleton (`MODAL_W` 440, `MODAL_LIST_H` 300, one-line rows with `check_slot`) and the table standard (sortable headers, resizable columns, Columns popover). Every new table and modal must use this standard. Do not use off-grid spacing values (1, 2, 6, 10, 14) except for borders. Feature code must not use raw `px()` literals for sizes or spacing: use theme tokens (`GAP_*`, `H_*`, `R_*`, `CARD_PAD`) or rem-based sizes (`rems(...)`, `FS_*`); `px()` is only for theme token definitions and canvas/layout geometry already in pixels.
 - **Themes:** selected theme path is stored in `Config.theme`. Imported files are copied to `<data folder>/themes`; VS Code themes are read in place from installed extension folders. Load with `themes::load_theme`, then `theme::set_palette` and `theme::refresh`.
 - **Settings:** stored in `pergo.config.json` in the data folder (`%APPDATA%\pergo` by default). A custom data folder is saved in `HKCU\Software\Pergo\DataDir`; backups live in `<data folder>/backups`. Add `#[serde(deny_unknown_fields)]` to new config structs.
 - **Dependencies:** declare versions in `[workspace.dependencies]` in the root `Cargo.toml`; application crates inherit them with `.workspace = true`.

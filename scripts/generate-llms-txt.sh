@@ -43,6 +43,8 @@ cat > "${LLMS_FILE}" << EOF
 - \`cargo run -p pergo -- --tui\`: start the terminal UI
 - \`cargo run -p pergo -- --list\`: list available updates and exit
 - \`cargo run -p pergo -- --list-programs\`: list installed programs and Store apps and exit
+- \`cargo run -p pergo -- agent <command>\`: machine-readable JSON scans (schema \`pergo.agent.v1\`)
+- \`cargo run -p pergo -- agent mcp\`: MCP tools over stdio for coding agents
 
 ## Project Overview
 
@@ -50,11 +52,14 @@ pergo is a workspace of library crates — \`crates/pergo-core\` (settings,
 managers, sources, cleanup, system), \`crates/pergo-gui\` (GPUI desktop GUI),
 \`crates/pergo-tui\` (ratatui TUI) — wired together by the thin \`pergo\` binary
 crate (\`crates/pergo\`). It has a GPUI desktop GUI
-(seven tabs: Updates, Installed, Install, Caches, Autorun, Tools, Runtimes), a ratatui TUI
+(eight tabs: Updates, Installed, Install, Caches, Disk usage, Autorun, Tools, Runtimes), a ratatui TUI
 (updates only), and text list modes. The portable executable is \`pergo.exe\`.
-Installed merges nine sources (winget, scoop, choco, npm, pnpm, pip, uv, Registry
-programs, Microsoft Store) with uninstall and leftover cleanup. Caches merges
-manager cache clearing with junk cleanup. Package manager logic lives in
+Installed merges fifteen sources (the 13 managers plus Registry programs and
+Microsoft Store) with uninstall and leftover cleanup. Caches merges manager
+cache clearing with junk cleanup. Disk usage scans a folder or whole NTFS
+drive into a classified treemap. Agent mode (\`pergo agent\`, \`agent/plan.rs\`,
+\`agent/mcp.rs\`) exposes the same scans as JSON and MCP tools; mutations are
+plan/apply only, behind \`agent_allow_mutations\` in the config. Package manager logic lives in
 \`crates/pergo-core/src/managers/\`. The GUI asks for administrator rights at startup;
 Chocolatey updates then run without more UAC prompts. Settings, imported themes,
 registry backups, and cache live in the data folder (\`%APPDATA%\\pergo\` by

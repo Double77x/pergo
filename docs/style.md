@@ -130,6 +130,14 @@ All padding, margin and gap values use the 4 px grid. Use the tokens in
 Do not use 1, 2, 6, 10, 14 or other off-grid values for layout spacing. The
 only 1 px values are borders or stacked text that is not a gap.
 
+Feature code does not write raw `px()` literals for sizes or spacing. Use
+the theme tokens above (`GAP_*`, `H_*`, `R_*`, `CARD_PAD`, and so on) or
+rem-based sizes (`rems(...)`, the `FS_*` text tokens) so the Appearance
+font-size setting scales the UI consistently. `px()` belongs in the theme
+token definitions themselves, in shared widget defaults that predate the
+rule, and in canvas or layout geometry that already works in pixels
+(tile rectangles, snap rounding, line widths derived from them).
+
 ## Window controls
 
 The Minimise, Maximise/Restore, and Close buttons are standard caption buttons:

@@ -22,7 +22,7 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
   <tr>
     <td align="center" width="25%"><h3>13</h3>package managers<br><sub>winget, scoop, choco, npm, pnpm, yarn, bun, pip, uv, pipx, uv tool, .NET tools, Cargo</sub></td>
     <td align="center" width="25%"><h3>15</h3>installed sources<br><sub>the 13 managers plus Registry programs and Store apps</sub></td>
-    <td align="center" width="25%"><h3>7</h3>tabs in one window<br><sub>Updates, Installed, Install, Caches, Autorun, Tools, Runtimes</sub></td>
+    <td align="center" width="25%"><h3>8</h3>tabs in one window<br><sub>Updates, Installed, Install, Caches, Disk usage, Autorun, Tools, Runtimes</sub></td>
     <td align="center" width="25%"><h3>1</h3>portable exe<br><sub>no installer, no console windows</sub></td>
   </tr>
 </table>
@@ -33,7 +33,9 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
 
 - **Everything in one window.** Winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, and Cargo updates sit beside installed programs, new installs, caches, startup items, and cleanup tools.
 - **Uninstall without leftovers.** Every uninstall runs through the right manager, built-in uninstaller, MSI, or `Remove-AppxPackage`. Pergo then finds the folders, shortcuts, and registry keys that were left behind.
-- **Clean up what builds up.** Package caches, junk files, browser caches, startup entries, and broken uninstall registry keys are in the same window, with a confirmation before anything is removed.
+- **Clean up what builds up.** Package caches, junk files, browser and developer caches, startup entries, and broken uninstall registry keys are in the same window, with a confirmation before anything is removed.
+- **See where the space went.** The Disk usage tab draws any folder or whole drive as a treemap, coloured by what kind of data it is (code, caches, system, media), with reclaimable space hatched, a details pane for any tile, and mark-and-recycle from the map itself. Row menus in Updates, Installed, and Caches open the folder straight in Disk usage.
+- **Built for coding agents too.** `pergo agent` runs the same scans as structured JSON from the terminal, with plan/apply mutations behind a config permission, and `pergo agent mcp` serves it all as MCP tools over stdio.
 - **Safe by default.** Nothing in Windows changes without your action. Leftover files go to the Recycle Bin, registry keys are saved to `backups` before delete, and the scanner skips system folders and data that belongs to other apps.
 - **Fast and portable.** One `pergo.exe` with no installer and no console windows. Settings, themes, backups, and cache live in `%APPDATA%\pergo` by default, and the Installed list loads from a cache while a fresh scan runs.
 
@@ -69,8 +71,11 @@ Registry programs and MS Store apps are also Installed sources, for uninstall an
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/install-dark.webp"><img src=".github/assets/install.webp" alt="Install tab with search results for node and the Node.js details pane open"></picture><br><b>Install</b><br>Search the enabled managers at once. Results stream in as each source answers, then fill in downloads, release dates, and creation dates in the background, with a details card and install after confirmation. Installs always pin the exact version shown — no `^` ranges.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/caches-dark.webp"><img src=".github/assets/caches.webp" alt="Caches tab with package manager caches and junk files"></picture><br><b>Caches</b><br>Package caches and junk files in one table with one selection and one <b>Clear selected</b> job. Junk covers temp files, browser caches, crash dumps, Windows Update cache, thumbnails, prefetch, the Recycle Bin, and loose junk files.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/caches-dark.webp"><img src=".github/assets/caches.webp" alt="Caches tab with package manager caches and junk files"></picture><br><b>Caches</b><br>Package caches and junk files in one table with one selection and one <b>Clear selected</b> job. Junk covers temp files, browser and developer caches (your <code>.cache</code> folder, Go, Gradle, Maven, NuGet, Playwright, JetBrains, and more), crash dumps, Windows Update cache, Windows setup temp files, thumbnails, prefetch, the Recycle Bin, and loose junk files. Previous Windows installations (`Windows.old`) are listed too, unselected by default so the rollback copy stays until you choose it.</td>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/autorun-dark.webp"><img src=".github/assets/autorun.webp" alt="Autorun tab with registry entries, startup files, and services"></picture><br><b>Autorun</b><br>Registry Run and RunOnce keys, Startup folder items, and services, with sidebar filters. Run an entry, remove it, open its folder, or enable and disable a service.</td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top"><b>Disk usage</b><br>Any folder or whole drive as a treemap: tiles sized by allocated bytes, apparent size, or file count, coloured by data kind (code, toolchains, apps, system, synced, Git, media, documents, caches, agent scratch), with reclaimable space hatched and a legend you can filter by. Scans run in parallel per root (whole-drive NTFS scans read the Master File Table directly when elevated), a revisited root paints instantly from cache while it revalidates, and the details pane follows the hovered tile with sizes, path, and its largest children. Mark tiles and recycle them in one reviewed job; protected locations are refused.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/tools-dark.webp"><img src=".github/assets/tools.webp" alt="Tools tab showing the Browsers cleaner list"></picture><br><b>Tools</b><br>Windows tools, browser, Office, and Windows cleaners, Zero Write and Trim, Unrecoverable delete, and Broken entries. Hunter mode and Backups open from the Installed sidebar.</td>
@@ -92,7 +97,8 @@ Registry programs and MS Store apps are also Installed sources, for uninstall an
 - **Fast start.** The Installed list is cached in the data folder (`%APPDATA%\pergo\cache.json` by default), while Updates always scan fresh in the background.
 - **One data folder.** `pergo.config.json`, imported themes in `themes`, registry backups in `backups`, and the cache live in `%APPDATA%\pergo`. Change the folder in Settings > General.
 - **Fonts.** Settings > Appearance > Font picks any installed font, and the font size slider scales interface text from 80% to 130% (default 100%).
-- **Terminal and script modes.** `--tui` starts a terminal updater. `--list` and `--list-programs` print tab-separated text and exit.
+- **Terminal and script modes.** `--tui` starts a terminal updater. `--list` and `--list-programs` print tab-separated text and exit. `pergo agent` prints one JSON envelope per command for coding agents and scripts.
+- **Agent plan/apply (opt-in).** Agent commands are read-only unless you set `"agent_allow_mutations": true` in `pergo.config.json`. Mutations then go through `pergo agent plan` (validates targets, returns a single-use token that expires in 15 minutes) and `pergo agent apply <token>` (revalidates, then runs the same core calls as the GUI). `pergo agent mcp` serves the same surface as MCP tools (`pergo_updates`, `pergo_plan`, …) over stdio. Agent mode never prompts for elevation: Chocolatey targets while unelevated fail with `elevation_required` and keep the token.
 
 ## Command line
 
@@ -104,7 +110,18 @@ pergo --list-programs             Print installed programs and Store apps and ex
 pergo --version                   Print the version and exit
 pergo --help                      Show all options and exit
 pergo --elevated-job <plan.json>  Internal helper for Chocolatey jobs
+pergo agent <command>             Machine-readable JSON (schema pergo.agent.v1): updates,
+                                  installed [query], search <query>, caches, junk,
+                                  disk <path> [--top N], broken, autorun,
+                                  cleaners <browsers|office|windows>, diagnose
+pergo agent plan <kind> ...       Plan a mutation (caches|updates|installed|disk|cleaners);
+                                  returns a single-use token, valid 15 minutes
+pergo agent apply <token>         Apply a planned mutation (revalidates first)
+pergo agent plans                 List pending plans
+pergo agent mcp                   MCP server on stdio (pergo_<command> tools)
 ```
+
+Agent mutations need `"agent_allow_mutations": true` in `pergo.config.json` (off by default). Plans are stored in `<data folder>/agent-plans.json` and are single-use.
 
 ## Install
 
@@ -159,6 +176,7 @@ Pergo installs no services. It keeps its files in one data folder, `%APPDATA%\pe
 - `backups/`: registry keys saved before delete. Backups older than 5 days are removed by default; set 0 to keep them.
 - `logs/`: saved session logs, when auto-save logs is on. Logs older than 5 days are removed by default; set 0 to keep them.
 - `cache.json`, `release-cache.json`, `uninstalled.json`, and `icons/`: cache and uninstall history.
+- `agent-plans.json`: pending agent plan/apply tokens (15-minute expiry, only created when agent mutations are enabled).
 - `HKCU\Software\Pergo\DataDir`: the custom data folder path, when you set one in Settings > General.
 - `%TEMP%\pergo-job-*`: short-lived folders for elevated Chocolatey jobs, removed when the job ends.
 - Your managers' global config files (`~/.npmrc`, pnpm's global `config.yaml`, `~/.yarnrc.yml`, `~/.bunfig.toml`, `~/deno.json`, `%APPDATA%\uv\uv.toml`, `%APPDATA%\pip\pip.ini`): only when you press Apply or Remove in Settings > Sources > Supply chain, which writes or removes that manager's global minimum-release-age setting.
@@ -198,7 +216,7 @@ Pergo has no accounts, ads, or telemetry. It goes online only through the packag
 <details>
 <summary><b>Is there a terminal version?</b></summary>
 
-Yes. `pergo --tui` opens a terminal package updater. `pergo --list` prints available updates and `pergo --list-programs` prints installed programs and Store apps as tab-separated text for scripts. The other tabs are in the desktop app.
+Yes. `pergo --tui` opens a terminal package updater. `pergo --list` prints available updates and `pergo --list-programs` prints installed programs and Store apps as tab-separated text for scripts. `pergo agent <command>` prints structured JSON (schema `pergo.agent.v1`) for coding agents, with plan/apply mutations behind `"agent_allow_mutations": true`, and `pergo agent mcp` serves the same commands as MCP tools over stdio. The other tabs are in the desktop app.
 
 </details>
 
@@ -252,7 +270,10 @@ Build data stays in `target/` between runs so rebuilds stay fast. Run `./scripts
 
 ```text
 crates/
-  pergo/            application crate: GUI, TUI, managers, cleanup, themes (pergo.exe)
+  pergo/            binary crate: CLI dispatch, `--elevated-job` helper (pergo.exe)
+  pergo-core/       managers, sources, cleanup (incl. Disk usage), system, agent CLI/MCP service
+  pergo-gui/        GPUI desktop GUI, themes, shared widgets
+  pergo-tui/        ratatui terminal UI
   xtask/            quality-gate and release automation
 scripts/            development, quality, and release scripts
 config/xtask.json   verification tiers and thresholds

@@ -25,6 +25,8 @@
 - `cargo run -p pergo -- --tui`: start the terminal UI
 - `cargo run -p pergo -- --list`: list available updates and exit
 - `cargo run -p pergo -- --list-programs`: list installed programs and Store apps and exit
+- `cargo run -p pergo -- agent <command>`: machine-readable JSON scans (schema `pergo.agent.v1`)
+- `cargo run -p pergo -- agent mcp`: MCP tools over stdio for coding agents
 
 ## Project Overview
 
@@ -32,11 +34,14 @@ pergo is a workspace of library crates — `crates/pergo-core` (settings,
 managers, sources, cleanup, system), `crates/pergo-gui` (GPUI desktop GUI),
 `crates/pergo-tui` (ratatui TUI) — wired together by the thin `pergo` binary
 crate (`crates/pergo`). It has a GPUI desktop GUI
-(seven tabs: Updates, Installed, Install, Caches, Autorun, Tools, Runtimes), a ratatui TUI
+(eight tabs: Updates, Installed, Install, Caches, Disk usage, Autorun, Tools, Runtimes), a ratatui TUI
 (updates only), and text list modes. The portable executable is `pergo.exe`.
-Installed merges nine sources (winget, scoop, choco, npm, pnpm, pip, uv, Registry
-programs, Microsoft Store) with uninstall and leftover cleanup. Caches merges
-manager cache clearing with junk cleanup. Package manager logic lives in
+Installed merges fifteen sources (the 13 managers plus Registry programs and
+Microsoft Store) with uninstall and leftover cleanup. Caches merges manager
+cache clearing with junk cleanup. Disk usage scans a folder or whole NTFS
+drive into a classified treemap. Agent mode (`pergo agent`, `agent/plan.rs`,
+`agent/mcp.rs`) exposes the same scans as JSON and MCP tools; mutations are
+plan/apply only, behind `agent_allow_mutations` in the config. Package manager logic lives in
 `crates/pergo-core/src/managers/`. The GUI asks for administrator rights at startup;
 Chocolatey updates then run without more UAC prompts. Settings, imported themes,
 registry backups, and cache live in the data folder (`%APPDATA%\pergo` by
@@ -111,7 +116,7 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
   <tr>
     <td align="center" width="25%"><h3>13</h3>package managers<br><sub>winget, scoop, choco, npm, pnpm, yarn, bun, pip, uv, pipx, uv tool, .NET tools, Cargo</sub></td>
     <td align="center" width="25%"><h3>15</h3>installed sources<br><sub>the 13 managers plus Registry programs and Store apps</sub></td>
-    <td align="center" width="25%"><h3>7</h3>tabs in one window<br><sub>Updates, Installed, Install, Caches, Autorun, Tools, Runtimes</sub></td>
+    <td align="center" width="25%"><h3>8</h3>tabs in one window<br><sub>Updates, Installed, Install, Caches, Disk usage, Autorun, Tools, Runtimes</sub></td>
     <td align="center" width="25%"><h3>1</h3>portable exe<br><sub>no installer, no console windows</sub></td>
   </tr>
 </table>
@@ -122,7 +127,9 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
 
 - **Everything in one window.** Winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, and Cargo updates sit beside installed programs, new installs, caches, startup items, and cleanup tools.
 - **Uninstall without leftovers.** Every uninstall runs through the right manager, built-in uninstaller, MSI, or `Remove-AppxPackage`. Pergo then finds the folders, shortcuts, and registry keys that were left behind.
-- **Clean up what builds up.** Package caches, junk files, browser caches, startup entries, and broken uninstall registry keys are in the same window, with a confirmation before anything is removed.
+- **Clean up what builds up.** Package caches, junk files, browser and developer caches, startup entries, and broken uninstall registry keys are in the same window, with a confirmation before anything is removed.
+- **See where the space went.** The Disk usage tab draws any folder or whole drive as a treemap, coloured by what kind of data it is (code, caches, system, media), with reclaimable space hatched, a details pane for any tile, and mark-and-recycle from the map itself. Row menus in Updates, Installed, and Caches open the folder straight in Disk usage.
+- **Built for coding agents too.** `pergo agent` runs the same scans as structured JSON from the terminal, with plan/apply mutations behind a config permission, and `pergo agent mcp` serves it all as MCP tools over stdio.
 - **Safe by default.** Nothing in Windows changes without your action. Leftover files go to the Recycle Bin, registry keys are saved to `backups` before delete, and the scanner skips system folders and data that belongs to other apps.
 - **Fast and portable.** One `pergo.exe` with no installer and no console windows. Settings, themes, backups, and cache live in `%APPDATA%\pergo` by default, and the Installed list loads from a cache while a fresh scan runs.
 
@@ -158,8 +165,11 @@ Registry programs and MS Store apps are also Installed sources, for uninstall an
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/install-dark.webp"><img src=".github/assets/install.webp" alt="Install tab with search results for node and the Node.js details pane open"></picture><br><b>Install</b><br>Search the enabled managers at once. Results stream in as each source answers, then fill in downloads, release dates, and creation dates in the background, with a details card and install after confirmation. Installs always pin the exact version shown — no `^` ranges.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/caches-dark.webp"><img src=".github/assets/caches.webp" alt="Caches tab with package manager caches and junk files"></picture><br><b>Caches</b><br>Package caches and junk files in one table with one selection and one <b>Clear selected</b> job. Junk covers temp files, browser caches, crash dumps, Windows Update cache, thumbnails, prefetch, the Recycle Bin, and loose junk files.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/caches-dark.webp"><img src=".github/assets/caches.webp" alt="Caches tab with package manager caches and junk files"></picture><br><b>Caches</b><br>Package caches and junk files in one table with one selection and one <b>Clear selected</b> job. Junk covers temp files, browser and developer caches (your <code>.cache</code> folder, Go, Gradle, Maven, NuGet, Playwright, JetBrains, and more), crash dumps, Windows Update cache, Windows setup temp files, thumbnails, prefetch, the Recycle Bin, and loose junk files. Previous Windows installations (`Windows.old`) are listed too, unselected by default so the rollback copy stays until you choose it.</td>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/autorun-dark.webp"><img src=".github/assets/autorun.webp" alt="Autorun tab with registry entries, startup files, and services"></picture><br><b>Autorun</b><br>Registry Run and RunOnce keys, Startup folder items, and services, with sidebar filters. Run an entry, remove it, open its folder, or enable and disable a service.</td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top"><b>Disk usage</b><br>Any folder or whole drive as a treemap: tiles sized by allocated bytes, apparent size, or file count, coloured by data kind (code, toolchains, apps, system, synced, Git, media, documents, caches, agent scratch), with reclaimable space hatched and a legend you can filter by. Scans run in parallel per root (whole-drive NTFS scans read the Master File Table directly when elevated), a revisited root paints instantly from cache while it revalidates, and the details pane follows the hovered tile with sizes, path, and its largest children. Mark tiles and recycle them in one reviewed job; protected locations are refused.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/tools-dark.webp"><img src=".github/assets/tools.webp" alt="Tools tab showing the Browsers cleaner list"></picture><br><b>Tools</b><br>Windows tools, browser, Office, and Windows cleaners, Zero Write and Trim, Unrecoverable delete, and Broken entries. Hunter mode and Backups open from the Installed sidebar.</td>
@@ -181,7 +191,8 @@ Registry programs and MS Store apps are also Installed sources, for uninstall an
 - **Fast start.** The Installed list is cached in the data folder (`%APPDATA%\pergo\cache.json` by default), while Updates always scan fresh in the background.
 - **One data folder.** `pergo.config.json`, imported themes in `themes`, registry backups in `backups`, and the cache live in `%APPDATA%\pergo`. Change the folder in Settings > General.
 - **Fonts.** Settings > Appearance > Font picks any installed font, and the font size slider scales interface text from 80% to 130% (default 100%).
-- **Terminal and script modes.** `--tui` starts a terminal updater. `--list` and `--list-programs` print tab-separated text and exit.
+- **Terminal and script modes.** `--tui` starts a terminal updater. `--list` and `--list-programs` print tab-separated text and exit. `pergo agent` prints one JSON envelope per command for coding agents and scripts.
+- **Agent plan/apply (opt-in).** Agent commands are read-only unless you set `"agent_allow_mutations": true` in `pergo.config.json`. Mutations then go through `pergo agent plan` (validates targets, returns a single-use token that expires in 15 minutes) and `pergo agent apply <token>` (revalidates, then runs the same core calls as the GUI). `pergo agent mcp` serves the same surface as MCP tools (`pergo_updates`, `pergo_plan`, …) over stdio. Agent mode never prompts for elevation: Chocolatey targets while unelevated fail with `elevation_required` and keep the token.
 
 ## Command line
 
@@ -193,7 +204,18 @@ pergo --list-programs             Print installed programs and Store apps and ex
 pergo --version                   Print the version and exit
 pergo --help                      Show all options and exit
 pergo --elevated-job <plan.json>  Internal helper for Chocolatey jobs
+pergo agent <command>             Machine-readable JSON (schema pergo.agent.v1): updates,
+                                  installed [query], search <query>, caches, junk,
+                                  disk <path> [--top N], broken, autorun,
+                                  cleaners <browsers|office|windows>, diagnose
+pergo agent plan <kind> ...       Plan a mutation (caches|updates|installed|disk|cleaners);
+                                  returns a single-use token, valid 15 minutes
+pergo agent apply <token>         Apply a planned mutation (revalidates first)
+pergo agent plans                 List pending plans
+pergo agent mcp                   MCP server on stdio (pergo_<command> tools)
 ```
+
+Agent mutations need `"agent_allow_mutations": true` in `pergo.config.json` (off by default). Plans are stored in `<data folder>/agent-plans.json` and are single-use.
 
 ## Install
 
@@ -248,6 +270,7 @@ Pergo installs no services. It keeps its files in one data folder, `%APPDATA%\pe
 - `backups/`: registry keys saved before delete. Backups older than 5 days are removed by default; set 0 to keep them.
 - `logs/`: saved session logs, when auto-save logs is on. Logs older than 5 days are removed by default; set 0 to keep them.
 - `cache.json`, `release-cache.json`, `uninstalled.json`, and `icons/`: cache and uninstall history.
+- `agent-plans.json`: pending agent plan/apply tokens (15-minute expiry, only created when agent mutations are enabled).
 - `HKCU\Software\Pergo\DataDir`: the custom data folder path, when you set one in Settings > General.
 - `%TEMP%\pergo-job-*`: short-lived folders for elevated Chocolatey jobs, removed when the job ends.
 - Your managers' global config files (`~/.npmrc`, pnpm's global `config.yaml`, `~/.yarnrc.yml`, `~/.bunfig.toml`, `~/deno.json`, `%APPDATA%\uv\uv.toml`, `%APPDATA%\pip\pip.ini`): only when you press Apply or Remove in Settings > Sources > Supply chain, which writes or removes that manager's global minimum-release-age setting.
@@ -287,7 +310,7 @@ Pergo has no accounts, ads, or telemetry. It goes online only through the packag
 <details>
 <summary><b>Is there a terminal version?</b></summary>
 
-Yes. `pergo --tui` opens a terminal package updater. `pergo --list` prints available updates and `pergo --list-programs` prints installed programs and Store apps as tab-separated text for scripts. The other tabs are in the desktop app.
+Yes. `pergo --tui` opens a terminal package updater. `pergo --list` prints available updates and `pergo --list-programs` prints installed programs and Store apps as tab-separated text for scripts. `pergo agent <command>` prints structured JSON (schema `pergo.agent.v1`) for coding agents, with plan/apply mutations behind `"agent_allow_mutations": true`, and `pergo agent mcp` serves the same commands as MCP tools over stdio. The other tabs are in the desktop app.
 
 </details>
 
@@ -341,7 +364,10 @@ Build data stays in `target/` between runs so rebuilds stay fast. Run `./scripts
 
 ```text
 crates/
-  pergo/            application crate: GUI, TUI, managers, cleanup, themes (pergo.exe)
+  pergo/            binary crate: CLI dispatch, `--elevated-job` helper (pergo.exe)
+  pergo-core/       managers, sources, cleanup (incl. Disk usage), system, agent CLI/MCP service
+  pergo-gui/        GPUI desktop GUI, themes, shared widgets
+  pergo-tui/        ratatui terminal UI
   xtask/            quality-gate and release automation
 scripts/            development, quality, and release scripts
 config/xtask.json   verification tiers and thresholds
@@ -429,8 +455,11 @@ Pergo is a verb from classical Latin. *Pergo* (infinitive *pergere*) means "to g
     guard, `scan.rs` registry/filesystem scan rules, `tests.rs`),
     `leftover_data.rs` (stop words, unsafe folders, skip lists, and registry
     locations), `junk.rs` + `junk_targets.rs` (junk groups and fixed paths),
-    `junk_rules.rs` (extension and exclude rules), `cleaner.rs`, `free_space.rs`
-    (Zero Write and Trim), `unrecoverable.rs`.
+    `purge.rs` (parallel best-effort folder deletion shared by junk and
+    cleaners), `junk_rules.rs` (extension and exclude rules), `cleaner.rs`, `free_space.rs`
+    (Zero Write and Trim), `unrecoverable.rs`, `disk_usage/` (Disk usage tab
+    rayon-driven scan with packed leaf-name arena, classification, treemap
+    layout, and recycle guards).
   - `crates/pergo-core/src/system/`: `registry.rs`, `registry_paths.rs` (shared uninstall roots),
     `backup.rs`, `logs.rs` (auto-saved session logs), `retention.rs` (shared
     old-file cleanup), `autorun.rs`, `tools.rs`, `hunter.rs`.
@@ -440,7 +469,7 @@ Pergo is a verb from classical Latin. *Pergo* (infinitive *pergere*) means "to g
     (shared small widgets), `dialogs.rs` (native file dialogs), `fonts.rs`
     (font listing), `icons.rs` (icon extraction).
   - `crates/pergo-tui/src/`: `app.rs` (TUI state and messages), `ui.rs` (ratatui rendering).
-  - `crates/pergo-gui/src/gui/`: the desktop GUI. `mod.rs` is the shell (seven tabs, sidebar,
+  - `crates/pergo-gui/src/gui/`: the desktop GUI. `mod.rs` is the shell (eight tabs, sidebar,
     modals, job kinds, window setup). `state/` holds shared state: `mod.rs`
     declares the modules, `init.rs` handles startup, `messages.rs` drains
     worker messages, `progress.rs` has progress math, `queue.rs` queues
@@ -460,7 +489,10 @@ Pergo is a verb from classical Latin. *Pergo* (infinitive *pergere*) means "to g
     `actions.rs` uninstall and leftover actions) + `installed_columns.rs`
     (Installed), `leftovers.rs`, `caches/` (`mod.rs` scan/clear jobs and
     confirmation totals, `rows.rs` keys/sort/selection, `render.rs`
-    sidebar/table/rows), `autorun_view/` (`mod.rs` columns/labels/tests,
+    sidebar/table/rows), `disk_view/` (`mod.rs` scan state/navigation/marks,
+    `render.rs` toolbar/breadcrumb/summary, `sidebar.rs` Location/legend/
+    findings/meter, `canvas.rs` treemap painting, `actions.rs` marking and
+    recycle), `autorun_view/` (`mod.rs` columns/labels/tests,
     `rows.rs` filters/selection/refresh, `sidebar.rs`, `render.rs`
     toolbar/table/rows, `actions.rs`),     `tools_view/` (`mod.rs` actions, `render.rs` sidebar/Windows tools/Broken entries,
     `runtimes_view/` (`mod.rs` columns/labels/tests, `rows.rs`
@@ -510,6 +542,72 @@ All agents read `.agents/skills/` directly. The repository has no tool-specific 
 
 ## Coding Conventions
 
+### Searching
+- **Use ripgrep for every codebase search.** Prefer the dedicated
+  ripgrep-backed search tool when one is available, otherwise run `rg`
+  directly with a path or glob scope. Do not use shell pipelines that
+  dump whole trees through `Select-Object`/`findstr`/`grep`, and never
+  `cat` a tree to search it. Narrow with `--type`, `-g` globs and path
+  arguments so results stay fast and small.
+- **App code that searches text should use ripgrep-class matching too.**
+  Pergo already depends on `aho-corasick`; reuse it (as the leftover
+  token matcher does) for multi-pattern text searches in `pergo-core`
+  instead of hand-rolled per-pattern loops, and keep literal searches
+  byte-based where possible.
+
+### Agent mode (`pergo agent`)
+- **Machine-readable commands for users' coding agents.** `pergo agent <command>`
+  runs core scans and prints one JSON envelope
+  (`pergo.agent.v1`: `ok` plus `data`, or `error {code, message}`) to
+  stdout. Exit codes: 0 ok, 2 usage error, 1 other failure. Human
+  `--list`/`--tui`/GUI modes are unchanged.
+- Read commands: `pergo agent updates` (available upgrades),
+  `pergo agent installed [query]` (installed inventory, deduped,
+  optional case-insensitive filter), `pergo agent search <query>`
+  (package catalogs), `pergo agent caches` (manager cache rows plus
+  junk groups with sizes), `pergo agent junk` (junk groups only),
+  `pergo agent disk <path> [--top N]` (disk usage summary: totals,
+  categories, findings, largest top-level entries),
+  `pergo agent broken` (broken uninstall registry entries),
+  `pergo agent autorun` (startup entries and services),
+  `pergo agent cleaners <browsers|office|windows>` (history cleaner
+  items), `pergo agent diagnose` (drives, cache totals, broken count).
+- **Mutations are plan/apply only** (`pergo_core::agent::plan`):
+  `pergo agent plan <caches|updates|installed|disk|cleaners> ...`
+  validates targets against a fresh scan and returns a single-use
+  token (15 minutes, stored in `<data folder>/agent-plans.json`);
+  `pergo agent apply <token>` revalidates every target, then
+  executes through the same core calls the GUI workers use and
+  returns the output lines (`ok: false` when any step failed).
+  `pergo agent plans` lists pending plans. Targets: cache manager
+  names or junk group ids/names; `source:id` pairs for updates and
+  installed (`--leftovers` on installed also removes leftovers with
+  registry backups per config); one protected-path-checked path for
+  disk (recycle only, never permanent delete); cleaner item ids.
+  Mutations require `"agent_allow_mutations": true` in
+  `pergo.config.json` (off by default; error code
+  `mutations_disabled`). Chocolatey targets while unelevated fail
+  with `elevation_required` and keep the token — agent mode never
+  prompts or relaunches elevated. Services that confirm with the
+  user in the GUI (for example PyManager's `[Y/n]`) must accept that
+  confirmation in their CLI call (for example `--yes`), because job
+  children run with stdin closed and an EOF decline still exits 0.
+- **MCP front door:** `pergo agent mcp` serves the same surface as
+  MCP tools (`pergo_<command>` plus `pergo_plan`/`pergo_apply`/
+  `pergo_plans`) over JSON-RPC 2.0 stdio (`agent::mcp`); stdout is
+  the protocol channel, so nothing else may print there.
+- **Keep this list in sync by construction.** Operations live in
+  `pergo_core::agent` (`COMMANDS` dispatch; read commands in
+  `agent.rs`, mutations in `agent/plan.rs`, MCP in `agent/mcp.rs`)
+  and derive from existing registries (`CACHE_MANAGERS`,
+  `inventory::SOURCES`, junk targets, `JunkCategory::ALL`), so new
+  managers, sources and cache locations flow in automatically.
+  Adding a command means: add it to `COMMANDS`, this list, and the
+  MCP tool catalogue in the same change (tests enforce the first
+  two), plus a completeness test over any registry it mirrors. Do
+  not add direct-mutation flags anywhere: new mutations join the
+  plan/apply flow with their own `PlanKind` validation.
+
 ### Rust and Windows
 - **Edition:** Rust 2024, MSRV 1.100 (`gpui-macros` uses `str::trim_prefix`, stabilized in 1.100; see `scripts/audit-msrv.sh`). Do not bump MSRV unless a dependency requires it.
 - **Versions:** `VERSION` and workspace `version` are the single source of truth (`scripts/propagate-version.sh`).
@@ -519,7 +617,7 @@ All agents read `.agents/skills/` directly. The repository has no tool-specific 
 - **Child processes:** never show a console window. Use `CREATE_NO_WINDOW` for child processes. The GUI and TUI are windowed apps.
 - **Elevation:** The GUI asks for administrator rights once at startup with `elevate::relaunch_elevated()` (`ShellExecuteExW("runas")`) when `Config::run_as_admin` is true. Updates then run in the elevated process with no more UAC prompts. If the user declines, the GUI continues unelevated: when `elevate::is_elevated()` is false, run all choco packages of a job in one hidden elevated copy of `pergo.exe --elevated-job <plan.json>` (one UAC prompt). Never run choco directly from an unelevated worker.
 - **GUI:** GPUI + gpui-kit, default theme from `crates/pergo-gui/src/ui/theme.rs`. Use the app's own tokens and widgets; do not hand-roll new colors. Any label that can truncate must use `widgets::truncated_text` or `column_label`; both show the themed full-text hover tooltip. Every table uses `gui/table/` (sortable headers, resizable columns, Columns popover) with keys namespaced per view (`updates.`, `installed.`, `install.`, `leftovers.`, `autorun.`, `services.`, `caches.`, `runtimes.`). Every list card has a filter box in its toolbar. The Cargo package and the release binary are both named `pergo` (`pergo.exe`).
-- **UI style:** follow `docs/style.md`. It lists the 24 UI principles (no colored left borders, delete extra text, never nest modals, plain copy, no layout shift, full-row click, one skeleton, no gradients, no emoji icons, no fake live dots, no eyebrow labels, working scrollbars, action-named buttons, fewer font sizes, plain characters, real numbers, reuse components), the 4 px spacing scale (`GAP_XS` 4, `GAP_SM` 8, `GAP_MD` 12, `GAP_LG` 16, `CARD_PAD` 16, `MODAL_PAD` 20), the modal skeleton (`MODAL_W` 440, `MODAL_LIST_H` 300, one-line rows with `check_slot`) and the table standard (sortable headers, resizable columns, Columns popover). Every new table and modal must use this standard. Do not use off-grid spacing values (1, 2, 6, 10, 14) except for borders.
+- **UI style:** follow `docs/style.md`. It lists the 24 UI principles (no colored left borders, delete extra text, never nest modals, plain copy, no layout shift, full-row click, one skeleton, no gradients, no emoji icons, no fake live dots, no eyebrow labels, working scrollbars, action-named buttons, fewer font sizes, plain characters, real numbers, reuse components), the 4 px spacing scale (`GAP_XS` 4, `GAP_SM` 8, `GAP_MD` 12, `GAP_LG` 16, `CARD_PAD` 16, `MODAL_PAD` 20), the modal skeleton (`MODAL_W` 440, `MODAL_LIST_H` 300, one-line rows with `check_slot`) and the table standard (sortable headers, resizable columns, Columns popover). Every new table and modal must use this standard. Do not use off-grid spacing values (1, 2, 6, 10, 14) except for borders. Feature code must not use raw `px()` literals for sizes or spacing: use theme tokens (`GAP_*`, `H_*`, `R_*`, `CARD_PAD`) or rem-based sizes (`rems(...)`, `FS_*`); `px()` is only for theme token definitions and canvas/layout geometry already in pixels.
 - **Themes:** selected theme path is stored in `Config.theme`. Imported files are copied to `<data folder>/themes`; VS Code themes are read in place from installed extension folders. Load with `themes::load_theme`, then `theme::set_palette` and `theme::refresh`.
 - **Settings:** stored in `pergo.config.json` in the data folder (`%APPDATA%\pergo` by default). A custom data folder is saved in `HKCU\Software\Pergo\DataDir`; backups live in `<data folder>/backups`. Add `#[serde(deny_unknown_fields)]` to new config structs.
 - **Dependencies:** declare versions in `[workspace.dependencies]` in the root `Cargo.toml`; application crates inherit them with `.workspace = true`.
@@ -642,10 +740,14 @@ them by domain across the crates (core: `base/`, `sources/`, `cleanup/`,
 
 ```text
 crates/pergo/src/       bin crate: main.rs only (see the crate map above)
-crates/pergo-core/src/  core library: base/, managers/, sources/, cleanup/, system/, messages.rs
+crates/pergo-core/src/  core library: base/, managers/, sources/, cleanup/, system/, messages.rs,
+                      agent.rs (machine-readable `pergo agent` commands) with
+                      agent/plan.rs (plan/apply mutations) and agent/mcp.rs (MCP stdio)
 crates/pergo-gui/src/   GUI library: ui/, gui/
 crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
   main.rs        CLI flags (--tui, --list, --list-programs, --help, --version),
+                 `agent <command>` JSON mode and `agent mcp` stdio server
+                 (see Agent mode in AGENTS.md),
                  --elevated-job helper mode; the only file at the root
   base/
     config.rs         settings (`pergo.config.json` in the data folder)
@@ -657,7 +759,7 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
     elevate.rs        administrator relaunch and UAC helper for Chocolatey jobs
     console.rs        attach the parent console for CLI output
   sources/
-    inventory.rs      nine Installed sources, dedupe, registry matching, counts
+    inventory.rs      fifteen Installed sources, dedupe, registry matching, counts
     scan.rs           parallel update and installed scans (one thread per source)
     cache.rs          data folder cache (`cache.json`, release info, icons)
     programs.rs       Registry uninstall entries and MSI/built-in uninstaller
@@ -677,11 +779,24 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
                       registry locations
     junk.rs           junk file scan and clean (safe cache and dump paths)
     junk_targets.rs   fixed junk file location definitions
+    purge.rs          parallel best-effort deletion shared by junk cleanup
+                      and cleaners (rayon, cached DirEntry metadata, failures
+                      collected per entry)
     junk_rules.rs     junk extension, exclude, and 24-hour last-access rules
                       with a bounded safe-root scanner
     cleaner.rs        browsers, Office, and Windows history cleaners
     free_space.rs     Zero Write and Trim (hard disk zero write, SSD Trim)
     unrecoverable.rs  overwrite and delete files permanently
+    disk_usage/     Disk usage tab core: parallel folder scan (bulk
+                      FileIdExtdDirectoryInfo listing, hardlink dedup)
+                      driven by a rayon scope (work-stealing, one task
+                      per directory), flat arena tree with leaf names
+                      packed into one byte arena (no per-file `String`),
+                      kind/reclaim classification and findings,
+                      squarified treemap layout, recycle guards,
+                      persistent snapshot cache, and USN change tokens
+                      (mod.rs, scan.rs, winlist.rs, tree.rs, classify.rs,
+                      layout.rs, guard.rs, mft.rs, cache.rs, usn.rs)
   system/
     registry.rs       registry read/write/delete helpers
     registry_paths.rs shared uninstall registry roots for program scans
@@ -743,6 +858,7 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
       installed.rs    Installed item preview
       install.rs      Install result preview
       caches.rs       Caches row preview
+      disk.rs         Disk usage tile preview
     hidden.rs         hidden upgrades view
     installed/        Installed tab: source checkboxes, rows, uninstall and
                       leftover actions, row menu
@@ -757,6 +873,14 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
       mod.rs          scan and clear jobs, confirmation targets
       rows.rs         row keys, sorting, filtering, selection state
       render.rs       sidebar, table card, rows, row menu
+    disk_view/        Disk usage tab: treemap canvas, breadcrumb
+                      navigation, location/legend/findings sidebar,
+                      marking and recycle actions
+      mod.rs          scan state, navigation history, marks, entry point
+      render.rs       toolbar, breadcrumb, summary, marked footer
+      sidebar.rs      Location, Legend, Worth a look, Marked, disk meter
+      canvas.rs       squarified tile painting and hit-testing
+      actions.rs      navigation, marking, folder pick, recycle job
     autorun_view/     Autorun tab: startup entries and services
       mod.rs          column sets, shared labels, tests
       rows.rs         column choice, filtering, grouping, selection, refresh
@@ -834,16 +958,17 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    Tools cleaners/free-space/unrecoverable/broken entries, Autorun, and
    Runtimes install/uninstall/set-default) goes through this queue on a
    worker thread; shell-open launches stay immediate. Rows queued
-   from Updates, Installed, Install, Caches, and Runtimes show a small badge with
-   their 1-based queue position next to the row icon
+   from Updates, Installed, Install, Caches, Runtimes, and Broken entries show a
+   small badge with their 1-based queue position next to the row icon
    (`widgets::queue_badge_slot`, positions from `queue_position_*` in
    `state/queue.rs`) until they dispatch and the job cell takes over, and
    their selection clears as they enter the queue
    (`deselect_queued_targets`). When the
    current job finishes, `drain` dispatches the next queued action through
    the same start paths. The app logo is a popover trigger (`queue_modal.rs`):
-   its badge shows the waiting count (with a hover tooltip naming the queue),
-   and the flyout offers pause/resume, reorder, and cancel. The queue is
+   its badge shows waiting actions plus running Disk usage scans (with a hover
+   tooltip naming the counts), running scans get a Scanning section with
+   per-scan stop, and the flyout offers pause/resume, reorder, and cancel. The queue is
    in-memory only. Winget install/upgrade/uninstall attempts that fail
    with the administrator-context refusal (user-scope packages while
    Pergo runs elevated, exit `0x8A150011`) retry once unelevated with a
@@ -982,7 +1107,7 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    Clear all. Toolbars check the list card width (`toolbar_compact`): when
    space is short, gaps tighten to `GAP_SM`, the filter shrinks to 64 px, and button labels collapse to
    icon-only buttons with a shared `Tooltip` (`widgets::adaptive_button`).
-7. Updates, Installed, Caches and Install show a `preview/` details card to
+7. Updates, Installed, Caches, Install and Disk usage show a `preview/` details card to
    right of the table when `Config.show_preview` is on, at least one row is
    selected, and the list keeps at least 440 px. It closes when no row is
    selected and opens again when a row is selected while the toggle is on.
@@ -1020,17 +1145,20 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    stdin and managers pass `-y` where the command can prompt (for example
    `pnpm cache delete -y`), so prompts cannot block a job.
    The npm cache row measures only `<npm cache>\_cacache` (what `npm cache
-   clean --force` removes), not the `_npx` packages, `_prebuilds`, or `_logs`
-   beside it. The pnpm cache row measures and clears the pnpm metadata cache
+   clean --force` removes); the separate `npx` row measures and deletes the
+   `_npx`, `_prebuilds`, and `_logs` folders beside it directly through
+   `managers/npx_cache.rs`, following the `npm` source checkbox. The pnpm
+   cache row measures and clears the pnpm metadata cache
    (`pnpm cache path` / `pnpm cache delete -y`), not the shared package store.
    Counts in tables, status lines, logs, modals and pagers go through
    `util::format_count` so large values show comma thousands separators.
 
 ## Installed flow
 
-1. The Installed tab lists nine sources: `winget`, `scoop`, `choco`, `npm`,
-   `pnpm`, `pip`, `uv`, `programs` (Registry uninstall entries), and
-   `ms_store` (Microsoft Store apps). `inventory::SOURCES` is the canonical
+1. The Installed tab lists fifteen sources: the thirteen managers (`winget`,
+   `scoop`, `choco`, `npm`, `pnpm`, `yarn`, `bun`, `pip`, `uv`, `pipx`,
+   `uvtool`, `dotnet`, `cargo`), plus `programs` (Registry uninstall entries)
+   and `ms_store` (Microsoft Store apps). `inventory::SOURCES` is the canonical
    order and `inventory::scan_source` scans one source.
    Source scanners own the classification rules:
    - `managers/winget.rs::is_winget_owned` keeps only `Origin Source: winget`
@@ -1087,7 +1215,13 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    Chocolatey when unelevated), `programs` runs the effective uninstaller or
    MSI uninstall, and `ms_store` calls `store::uninstall`
    (`Remove-AppxPackage`). Mixed batches report per-item progress and share
-   the log.
+   the log. Rows from the JS global family (`npm`, `pnpm`, `yarn`, `bun`) also
+   offer Move to <manager> in the row menu and preview. `managers::move_package`
+   installs the same id at the installed version with the target first, then
+   removes the source copy and scans for leftovers, dropping matches under the
+   target's own install paths; manager ids themselves are refused
+   (`managers::swap_targets`, `is_swap_self_id`). Moves use the shared queue
+   and a confirmation modal when `Config.confirm_before_uninstall` is on.
 5. Before an uninstall starts, one `CleanupTarget` per row is captured with
    `leftover::target_for`. After the uninstall succeeds, `leftover::scan_targets`
    scans registry keys, values, source path roots (with source-specific rules),
@@ -1125,8 +1259,8 @@ disk.
 
 - The Caches tab has two sidebar sections: Package caches (All caches and each
   enabled manager with a cache command from `managers::cache_info`, plus the
-  `cargo` row) and Junk files (All junk and each category with its
-  size). A package cache row shows only when the size scan finds files in its
+  `cargo` and `npx` rows; `npx` follows the npm checkbox) and Junk files
+  (All junk and each category with its size). A package cache row shows only when the size scan finds files in its
   cache folders, so missing managers and empty caches leave no zero rows,
   matching the empty junk groups the junk scan drops. The `cargo` row measures `registry\cache` (downloaded
   crates) and `registry\src` (unpacked crate sources) under `CARGO_HOME` or
@@ -1135,7 +1269,12 @@ disk.
   through `managers/cargo_cache.rs`. Rows share selection; one `Clear selected`
   confirmation runs manager cache clears and junk cleaning in one job
   (`workers::spawn_clean_gui`), writes the shared log, and refreshes sizes. Each row has a right-click menu
-  and a details pane with a Clear button and copy actions. Opening the tab starts a background junk scan while cache rows show
+  and a details pane with a Clear button and copy actions. The cache menu and
+  preview open the clicked row's own location: manager rows resolve their cache
+  folders through `managers::cache_usage` (sent with `AppMsg::CacheStat`), junk
+  rows use the group paths. Copy path lists all resolved folders; manager rows
+  prefer an existing folder for Open location. There is no data-folder entry in
+  row menus; that stays in Settings > General. Opening the tab starts a background junk scan while cache rows show
   at once; the scan is read-only, so it also runs while a queued job is
   running. The Recycle bin row gets its size and item count from
   `SHQueryRecycleBinW` (`util::recycle_bin_stats`). Junk rows show real icons:
@@ -1143,10 +1282,23 @@ disk.
   system caches, and the shell Recycle Bin icon; unknown groups and loose junk
   files keep the broom fallback.
   Junk targets come from fixed safe locations in `cleanup/junk.rs`: user and
-  Windows temp, Windows Update cache, Prefetch, known system dump folders plus
+  Windows temp, the profile `.cache` folder (`%USERPROFILE%\.cache`, its own
+  Profile cache category), developer caches with no package-manager row
+  (Go build, Gradle, Maven repository, NuGet global packages, Playwright,
+  Cypress, Poetry, JetBrains product caches, and VS Code/Cursor/Windsurf/
+  VSCodium/Discord Electron caches under the Developer caches category),
+  Windows Update cache, Windows setup temp files (`$WINDOWS.~BT`,
+  `$WINDOWS.~WS`, `$WinREAgent`, `$SysReset`, `$GetCurrent`, `ESD`, and
+  `Windows10Upgrade` beside the Windows folder), previous Windows installation
+  (`Windows.old`, opt-in and left unselected because it is the rollback copy),
+  Prefetch, known system dump folders plus
   `MEMORY.DMP`, browser caches (including `History Provider Cache`,
   Service Worker `ScriptCache`, shader caches, and Feeds cache), WER reports
   and temp, Explorer thumbnail/icon caches, IE DOM store, and Recycle Bin.
+  Junk and cleaner deletion use `cleanup/purge.rs`: one rayon batch across all
+  roots, entry metadata from the directory listing, and per-entry failures so
+  one locked file does not stop the rest. Setup and `Windows.old` folders often
+  need administrator rights.
   A final "Loose junk files" group comes from `cleanup/junk_rules.rs`: its
   16 extension patterns, exclude patterns (including the hard-coded `*./` and
   `*../`), and 24-hour last-access rule applied under `%LOCALAPPDATA%`,
@@ -1159,8 +1311,12 @@ disk.
   items, and services. The table switches to the services column set and
   `services.*` keys when the Services filter is active.
 - Tools hosts Windows tools (`tools::TOOLS`), Browsers/Office/Windows cleaners
-  (`cleaner.rs`), Zero Write and Trim (`free_space.rs`), Unrecoverable delete
-  (`unrecoverable.rs`), and Broken entries (`system/dead_registry.rs`). Hunter
+  (`cleaner.rs`, whose folder deletion uses the shared parallel `purge.rs`),
+  Zero Write and Trim (`free_space.rs`), Unrecoverable delete
+  (`unrecoverable.rs`), and Broken entries (`system/dead_registry.rs`). Broken
+  entries removal uses the shared queue (`queue_busy` counts running work such
+  as an install search), rows show queue badges, and a row menu opens no data
+  folder. Hunter
   mode and Backups are shared modals opened from the Installed sidebar and
   Help. The Windows tools page has a search box over names, details, targets,
   and parameters. Network Diagnostics (`cmd.exe /C ping ... & ipconfig /all`),
@@ -1223,6 +1379,30 @@ Scan, and Remove selected. Remove selected asks for confirmation when
 `Config.backup_before_delete` is on, and a failed backup blocks that delete.
 After a key is removed, matching rows leave the Installed list and cache. The
 page never deletes without a user action.
+
+## Disk usage
+
+`Tab::DiskUsage` (`gui/disk_view/`) draws a treemap of a folder or whole drive
+from `cleanup::disk_usage`. The core scanner lists directories with bulk
+`FileIdExtdDirectoryInfo` calls (with a `std::fs::read_dir` fallback), records
+allocated and apparent sizes plus mtimes, skips reparse points and cloud
+placeholders, dedupes hardlinks, and builds a flat arena tree with packed leaf
+names. Elevated whole-drive NTFS roots read the MFT directly and fall back to
+the walk on any failure. A persistent snapshot per folded root in
+`<data folder>/disk-cache` paints at once while a background rescan with a USN
+change token revalidates it. Classification, non-nesting findings, age bands,
+and squarified layout are pure functions; metric, apparent-size, and hidden
+entry toggles reproject the tree without a rescan, and filtered layout shows
+only filter matches.
+
+The tab has a sidebar (locations and drives, legend, Worth a look, marks and
+volume meter), a shared details preview for the hovered or selected tile,
+hover and keyboard navigation, and a live preview mosaic during scans.
+Marking absorbs child marks and refuses protected paths. Reviewed deletes go
+through the shared queue to the Recycle Bin, with permanent delete behind a
+second confirmation. `util::recycle_only` never falls back to permanent
+delete, and `disk_usage::guard` revalidates paths when the job runs. Row menus
+in Updates, Installed, and Caches can open their folder in this tab.
 
 ## Themes, settings, and backups
 
@@ -1317,7 +1497,7 @@ auto-save write it as `== label ==`.
   `table_scroll_area` or `table_virtual_scroll_area`, and keep a filter box in
   the toolbar. See `docs/style.md`.
 - **Add a package source icon:** add a 64x64 SVG under
-  `crates/pergo/assets/sources/`, map the source key in
+  `crates/pergo-gui/assets/sources/`, map the source key in
   `widgets::source_icon_sized`, and use `source_icon` in sidebars, Source
   columns, group headers, and preview subtitles.
 - **Add a Tools page:** add a `ToolPage` variant in `gui/mod.rs`, the title in
@@ -1479,6 +1659,14 @@ All padding, margin and gap values use the 4 px grid. Use the tokens in
 
 Do not use 1, 2, 6, 10, 14 or other off-grid values for layout spacing. The
 only 1 px values are borders or stacked text that is not a gap.
+
+Feature code does not write raw `px()` literals for sizes or spacing. Use
+the theme tokens above (`GAP_*`, `H_*`, `R_*`, `CARD_PAD`, and so on) or
+rem-based sizes (`rems(...)`, the `FS_*` text tokens) so the Appearance
+font-size setting scales the UI consistently. `px()` belongs in the theme
+token definitions themselves, in shared widget defaults that predate the
+rule, and in canvas or layout geometry that already works in pixels
+(tile rectangles, snap rounding, line widths derived from them).
 
 ## Window controls
 

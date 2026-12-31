@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>Pergo · Windows package updater and cleanup tool</title>
-<meta name="description" content="Pergo updates, uninstalls, and cleans Windows software from one native window. One portable exe for winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, and Cargo, plus installed programs, caches, autorun, and tools.">
+<meta name="description" content="Pergo updates, uninstalls, and cleans Windows software from one native window. One portable exe for winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, and Cargo, plus installed programs, caches, a disk usage treemap, autorun, tools, and an agent CLI and MCP mode for coding agents.">
 <meta name="theme-color" content="#fbfbfb" id="theme-color">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Pergo · Windows package updater and cleanup tool">
@@ -57,6 +57,7 @@
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></symbol>
   <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></symbol>
   <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8.2 12 3 3 8.2l9 5.2 9-5.2ZM3 8.2v7.6l9 5.2 9-5.2V8.2M12 13.4V21"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16"/><path d="M7 20v-6M12 20V6M17 20v-9"/></symbol>
   <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M11 3.5 12.7 8l4.5 1.7-4.5 1.7L11 15.9l-1.7-4.5L4.8 9.7 9.3 8 11 3.5ZM18.5 14l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2ZM5 16l.6 1.6 1.6.6-1.6.6L5 20.4l-.6-1.6-1.6-.6 1.6-.6L5 16Z"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 20 6v6c0 4.3-3.2 7.5-8 9-4.8-1.5-8-4.7-8-9V6l8-3Z"/><path d="m9 12 2.2 2.2L15.2 10"/></symbol>
   <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H11l-1 8.5L18.5 10.5H12L13 2Z"/></symbol>
@@ -137,7 +138,7 @@
     <div class="hero-copy">
       <h1 class="hero-title">Update, uninstall, and clean<br class="hero-break">
         Windows software.</h1>
-      <p class="hero-lead">Pergo brings thirteen package managers, installed programs, caches, autorun, and cleanup tools into one native window. One portable exe, no installer, no console windows.</p>
+      <p class="hero-lead">Pergo brings thirteen package managers, installed programs, caches, a disk usage treemap, autorun, and cleanup tools into one native window. One portable exe, no installer, no console windows.</p>
       <div class="hero-actions">
         <a class="btn btn-primary btn-lg" href="https://github.com/Double77x/pergo/releases/latest/download/pergo.exe">
           <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
@@ -197,7 +198,7 @@
       </article>
 
       <article class="hero-card" role="listitem" aria-labelledby="card-window-title">
-        <div class="panel window-panel" role="img" aria-label="Pergo desktop window with seven tabs: Updates, Installed, Install, Caches, Autorun, Tools, and Runtimes. The Updates tab lists updates from winget, scoop, npm, and uv.">
+        <div class="panel window-panel" role="img" aria-label="Pergo desktop window with eight tabs: Updates, Installed, Install, Caches, Disk usage, Autorun, Tools, and Runtimes. The Updates tab lists updates from winget, scoop, npm, and uv.">
           <div class="app-window" aria-hidden="true">
             <div class="win-bar">
               <span class="win-brand"><img src="assets/pergo.svg" width="14" height="14" alt=""><span>Pergo</span></span>
@@ -209,6 +210,7 @@
                 <span class="win-tab"><svg class="icon"><use href="#i-box"></use></svg><span>Installed</span></span>
                 <span class="win-tab"><svg class="icon"><use href="#i-download"></use></svg><span>Install</span></span>
                 <span class="win-tab"><svg class="icon"><use href="#i-sparkles"></use></svg><span>Caches</span></span>
+                <span class="win-tab"><svg class="icon"><use href="#i-chart"></use></svg><span>Disk usage</span></span>
                 <span class="win-tab"><svg class="icon"><use href="#i-zap"></use></svg><span>Autorun</span></span>
                 <span class="win-tab"><svg class="icon"><use href="#i-grid"></use></svg><span>Tools</span></span>
                 <span class="win-tab"><svg class="icon"><use href="#i-layers"></use></svg><span>Runtimes</span></span>
@@ -331,9 +333,9 @@
       </li>
       <li class="stat">
         <span class="stat-icon" aria-hidden="true"><svg class="icon"><use href="#i-columns"></use></svg></span>
-        <span class="stat-value">7</span>
+        <span class="stat-value">8</span>
         <span class="stat-title">tabs in one window</span>
-        <span class="stat-note">Updates, Installed, Install, Caches, Autorun, Tools, Runtimes</span>
+        <span class="stat-note">Updates, Installed, Install, Caches, Disk usage, Autorun, Tools, Runtimes</span>
       </li>
       <li class="stat">
         <span class="stat-icon" aria-hidden="true"><svg class="icon"><use href="#i-zap"></use></svg></span>
@@ -373,7 +375,21 @@
         <span class="why-icon" aria-hidden="true"><svg class="icon"><use href="#i-sparkles"></use></svg></span>
         <div>
           <h3>Clean up what builds up</h3>
-          <p>Package caches, junk files, browser caches, startup entries, and broken uninstall registry keys are in the same window, with a confirmation before anything is removed.</p>
+          <p>Package caches, junk files, browser and developer caches, startup entries, and broken uninstall registry keys are in the same window, with a confirmation before anything is removed.</p>
+        </div>
+      </article>
+      <article class="card card-hover why-card">
+        <span class="why-icon" aria-hidden="true"><svg class="icon"><use href="#i-chart"></use></svg></span>
+        <div>
+          <h3>See where the space went</h3>
+          <p>The Disk usage tab draws any folder or whole drive as a treemap, coloured by what kind of data it is (code, caches, system, media), with reclaimable space hatched, a details pane for any tile, and mark-and-recycle from the map itself.</p>
+        </div>
+      </article>
+      <article class="card card-hover why-card">
+        <span class="why-icon" aria-hidden="true"><svg class="icon"><use href="#i-terminal"></use></svg></span>
+        <div>
+          <h3>Built for coding agents too</h3>
+          <p><code>pergo agent</code> runs the same scans as structured JSON from the terminal, with plan/apply mutations behind a config permission, and <code>pergo agent mcp</code> serves it all as MCP tools over stdio.</p>
         </div>
       </article>
       <article class="card card-hover why-card">
@@ -473,7 +489,7 @@
         </figure>
         <div class="feature-copy">
           <h3>Caches</h3>
-          <p>Package caches and junk files in one table with one selection and one <strong>Clear selected</strong> job. Junk covers temp files, browser caches, crash dumps, Windows Update cache, thumbnails, prefetch, the Recycle Bin, and loose junk files.</p>
+          <p>Package caches and junk files in one table with one selection and one <strong>Clear selected</strong> job. Junk covers temp files, browser and developer caches (your <code>.cache</code> folder, Go, Gradle, Maven, NuGet, Playwright, JetBrains, and more), crash dumps, Windows Update cache, Windows setup temp files, thumbnails, prefetch, the Recycle Bin, and loose junk files. Previous Windows installations (<code>Windows.old</code>) are listed too, unselected by default so the rollback copy stays until you choose it.</p>
         </div>
       </article>
       <article class="card card-hover feature-card">
@@ -486,6 +502,12 @@
         <div class="feature-copy">
           <h3>Autorun</h3>
           <p>Registry Run and RunOnce keys, Startup folder items, and services, with sidebar filters. Run an entry, remove it, open its folder, or enable and disable a service.</p>
+        </div>
+      </article>
+      <article class="card card-hover feature-card">
+        <div class="feature-copy">
+          <h3>Disk usage</h3>
+          <p>Any folder or whole drive as a treemap: tiles sized by allocated bytes, apparent size, or file count, coloured by data kind (code, toolchains, apps, system, synced, Git, media, documents, caches, agent scratch), with reclaimable space hatched and a legend you can filter by. Scans run in parallel per root (whole-drive NTFS scans read the Master File Table directly when elevated), a revisited root paints instantly from cache while it revalidates, and the details pane follows the hovered tile. Mark tiles and recycle them in one reviewed job; protected locations are refused. Row menus in Updates, Installed, and Caches open the folder straight in Disk usage.</p>
         </div>
       </article>
       <article class="card card-hover feature-card">
@@ -520,7 +542,7 @@
   <div class="wrap">
     <div class="section-head">
       <h2 class="section-title" id="app-title">Across the app</h2>
-      <p class="section-lead">Shared behaviour that ties the seven tabs together.</p>
+      <p class="section-lead">Shared behaviour that ties the eight tabs together.</p>
     </div>
     <div class="app-grid">
       <article class="card card-hover app-card app-card-featured">
@@ -565,7 +587,11 @@
       </article>
       <article class="card card-hover app-card">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-terminal"></use></svg></span><h3>Terminal and script modes</h3></div>
-        <p><code>--tui</code> starts a terminal updater. <code>--list</code> and <code>--list-programs</code> print tab-separated text and exit.</p>
+        <p><code>--tui</code> starts a terminal updater. <code>--list</code> and <code>--list-programs</code> print tab-separated text and exit. <code>pergo agent</code> prints one JSON envelope per command for coding agents and scripts.</p>
+      </article>
+      <article class="card card-hover app-card">
+        <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-shield"></use></svg></span><h3>Agent plan/apply (opt-in)</h3></div>
+        <p>Agent commands are read-only unless you set <code>"agent_allow_mutations": true</code> in <code>pergo.config.json</code>. Mutations then go through <code>pergo agent plan</code> (validates targets, returns a single-use token that expires in 15 minutes) and <code>pergo agent apply &lt;token&gt;</code> (revalidates, then runs the same core calls as the GUI). <code>pergo agent mcp</code> serves the same surface as MCP tools over stdio. Agent mode never prompts for elevation.</p>
       </article>
     </div>
   </div>
@@ -636,6 +662,46 @@
           <code class="cmd-code"><span class="cmd-name">pergo</span> <span class="cmd-flag">--elevated-job</span> &lt;plan.json&gt;</code>
           <span class="cmd-desc">Internal helper for Chocolatey jobs</span>
           <button class="copy" type="button" data-copy aria-label="Copy pergo --elevated-job command" title="Copy command">
+            <svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+            <svg class="icon i-check" aria-hidden="true"><use href="#i-check"></use></svg>
+          </button>
+        </li>
+        <li class="cmd-row">
+          <code class="cmd-code"><span class="cmd-name">pergo</span> <span class="cmd-flag">agent</span> &lt;command&gt;</code>
+          <span class="cmd-desc">Machine-readable JSON for agents: updates, installed, search, caches, junk, disk, broken, autorun, cleaners, diagnose</span>
+          <button class="copy" type="button" data-copy aria-label="Copy pergo agent command" title="Copy command">
+            <svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+            <svg class="icon i-check" aria-hidden="true"><use href="#i-check"></use></svg>
+          </button>
+        </li>
+        <li class="cmd-row">
+          <code class="cmd-code"><span class="cmd-name">pergo</span> <span class="cmd-flag">agent plan</span> &lt;kind&gt; …</code>
+          <span class="cmd-desc">Plan a mutation (caches, updates, installed, disk, cleaners); returns a single-use token, valid 15 minutes</span>
+          <button class="copy" type="button" data-copy aria-label="Copy pergo agent plan command" title="Copy command">
+            <svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+            <svg class="icon i-check" aria-hidden="true"><use href="#i-check"></use></svg>
+          </button>
+        </li>
+        <li class="cmd-row">
+          <code class="cmd-code"><span class="cmd-name">pergo</span> <span class="cmd-flag">agent apply</span> &lt;token&gt;</code>
+          <span class="cmd-desc">Apply a planned mutation (revalidates every target first)</span>
+          <button class="copy" type="button" data-copy aria-label="Copy pergo agent apply command" title="Copy command">
+            <svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+            <svg class="icon i-check" aria-hidden="true"><use href="#i-check"></use></svg>
+          </button>
+        </li>
+        <li class="cmd-row">
+          <code class="cmd-code"><span class="cmd-name">pergo</span> <span class="cmd-flag">agent plans</span></code>
+          <span class="cmd-desc">List pending plans</span>
+          <button class="copy" type="button" data-copy aria-label="Copy pergo agent plans command" title="Copy command">
+            <svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+            <svg class="icon i-check" aria-hidden="true"><use href="#i-check"></use></svg>
+          </button>
+        </li>
+        <li class="cmd-row">
+          <code class="cmd-code"><span class="cmd-name">pergo</span> <span class="cmd-flag">agent mcp</span></code>
+          <span class="cmd-desc">MCP server on stdio (<code>pergo_&lt;command&gt;</code> tools, plus plan/apply)</span>
+          <button class="copy" type="button" data-copy aria-label="Copy pergo agent mcp command" title="Copy command">
             <svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
             <svg class="icon i-check" aria-hidden="true"><use href="#i-check"></use></svg>
           </button>
@@ -771,6 +837,7 @@ if ($actual -eq $expected) { 'OK' } else { 'MISMATCH' }</code></pre>
                 <li><code>backups/</code>: registry keys saved before delete. Backups older than 5 days are removed by default; set 0 to keep them.</li>
                 <li><code>logs/</code>: saved session logs, when auto-save logs is on. Logs older than 5 days are removed by default; set 0 to keep them.</li>
                 <li><code>cache.json</code>, <code>release-cache.json</code>, <code>uninstalled.json</code>, and <code>icons/</code>: cache and uninstall history.</li>
+                <li><code>agent-plans.json</code>: pending agent plan/apply tokens (15-minute expiry, only created when agent mutations are enabled).</li>
                 <li><code>HKCU\Software\Pergo\DataDir</code>: the custom data folder path, when you set one in Settings &gt; General.</li>
                 <li><code>%TEMP%\pergo-job-*</code>: short-lived folders for elevated Chocolatey jobs, removed when the job ends.</li>
                 <li>Your managers' global config files (<code>~/.npmrc</code>, pnpm's global <code>config.yaml</code>, <code>~/.yarnrc.yml</code>, <code>~/.bunfig.toml</code>, <code>~/deno.json</code>, <code>%APPDATA%\uv\uv.toml</code>, <code>%APPDATA%\pip\pip.ini</code>): only when you press Apply or Remove in Settings &gt; Sources &gt; Supply chain, which writes or removes that manager's global minimum-release-age setting.</li>
@@ -850,7 +917,7 @@ if ($actual -eq $expected) { 'OK' } else { 'MISMATCH' }</code></pre>
         <div class="faq-answer" id="faq-a7" role="region" aria-labelledby="faq-q7">
           <div class="faq-answer-inner">
             <div class="faq-body">
-              <p>Yes. <code>pergo --tui</code> opens a terminal package updater. <code>pergo --list</code> prints available updates and <code>pergo --list-programs</code> prints installed programs and Store apps as tab-separated text for scripts. The other tabs are in the desktop app.</p>
+              <p>Yes. <code>pergo --tui</code> opens a terminal package updater. <code>pergo --list</code> prints available updates and <code>pergo --list-programs</code> prints installed programs and Store apps as tab-separated text for scripts. <code>pergo agent &lt;command&gt;</code> prints structured JSON (schema <code>pergo.agent.v1</code>) for coding agents, with plan/apply mutations behind <code>"agent_allow_mutations": true</code>, and <code>pergo agent mcp</code> serves the same commands as MCP tools over stdio. The other tabs are in the desktop app.</p>
             </div>
           </div>
         </div>
