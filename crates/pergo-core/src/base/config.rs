@@ -190,6 +190,37 @@ pub struct Config {
     /// Last saved main-window size in logical pixels: width and height.
     #[serde(default)]
     pub window_size: Option<[f32; 2]>,
+    /// Last folder scanned on the Disk usage tab (profile by default).
+    #[serde(default)]
+    pub disk_root: Option<PathBuf>,
+    /// Rank Disk usage tiles by file count instead of allocated size.
+    #[serde(default)]
+    pub disk_files_metric: bool,
+    /// Show apparent lengths instead of allocated bytes on Disk usage.
+    #[serde(default)]
+    pub disk_apparent_size: bool,
+    /// Count hidden entries in Disk usage totals.
+    #[serde(default = "default_include_hidden")]
+    pub disk_include_hidden: bool,
+    /// Nesting levels drawn on the Disk usage treemap.
+    #[serde(default = "default_disk_depth")]
+    pub disk_max_depth: u32,
+    /// Colour Disk usage tiles by last-modified age instead of category.
+    #[serde(default)]
+    pub disk_age_mode: bool,
+    /// Allow mutating agent commands (`pergo agent plan`/`apply` and
+    /// the MCP tools). Off by default: an agent can read everything,
+    /// but nothing changes on the system until the user opts in here.
+    #[serde(default)]
+    pub agent_allow_mutations: bool,
+}
+
+fn default_include_hidden() -> bool {
+    true
+}
+
+fn default_disk_depth() -> u32 {
+    3
 }
 
 fn default_show_preview() -> bool {
@@ -275,6 +306,13 @@ impl Default for Config {
             task_durations: BTreeMap::new(),
             sidebar_collapsed: false,
             window_size: None,
+            disk_root: None,
+            disk_files_metric: false,
+            disk_apparent_size: false,
+            disk_include_hidden: true,
+            disk_max_depth: default_disk_depth(),
+            disk_age_mode: false,
+            agent_allow_mutations: false,
         }
     }
 }

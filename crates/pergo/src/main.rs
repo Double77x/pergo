@@ -24,6 +24,13 @@ fn main() -> anyhow::Result<()> {
         let target = args.get(pos + 2).map_or("", String::as_str);
         std::process::exit(update::run_apply_helper(pid, target));
     }
+    // Machine-readable agent mode: structured JSON over the same
+    // core scans, for users' coding agents driving Pergo from a
+    // terminal. Read-only in this phase (see pergo_core::agent).
+    if args.get(1).is_some_and(|first| first == "agent") {
+        console::attach_parent();
+        std::process::exit(run_agent_mode(&args[2..]));
+    }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         console::attach_parent();
         print_help();
@@ -112,9 +119,40 @@ fn list_programs_mode() {
     eprintln!("{} programs installed.", items.len());
 }
 
+/// Run one `pergo agent <command> ...` invocation and return the
+/// process exit code: 0 ok, 2 usage error, 1 other failure. The
+/// JSON envelope always goes to stdout, errors included, so agents
+/// never have to parse stderr.
+fn run_agent_mode(args: &[String]) -> i32 {
+    let Some(command) = args.first() else {
+        print!("{}", pergo_core::agent::usage_text());
+        return 2;
+    };
+    if command == "--help" || command == "-h" || command == "help" {
+        print!("{}", pergo_core::agent::usage_text());
+        return 0;
+    }
+    if command == "mcp" {
+        // MCP server: stdout is the protocol channel from here on.
+        pergo_core::agent::run_mcp_stdio();
+        return 0;
+    }
+    match pergo_core::agent::run(command, &args[1..]) {
+        Ok(data) => {
+            println!("{}", pergo_core::agent::success_json(&data));
+            0
+        }
+        Err(error) => {
+            let code = if error.code == "usage" { 2 } else { 1 };
+            println!("{}", pergo_core::agent::error_json(&error));
+            code
+        }
+    }
+}
+
 fn print_help() {
     println!(
-        "pergo {}\n\nA fast, portable package updater and Windows cleanup tool.\n\nUSAGE:\n    pergo                    Open the desktop app\n    pergo --tui              Open the terminal updater\n    pergo --list             Print available updates\n    pergo --list-programs    Print installed programs and Store apps\n    pergo --version          Print the version\n    pergo --help             Show this help",
+        "pergo {}\n\nA fast, portable package updater and Windows cleanup tool.\n\nUSAGE:\n    pergo                    Open the desktop app\n    pergo --tui              Open the terminal updater\n    pergo --list             Print available updates\n    pergo --list-programs    Print installed programs and Store apps\n    pergo agent <command>    Machine-readable JSON commands for agents (pergo agent --help)\n    pergo --version          Print the version\n    pergo --help             Show this help",
         env!("CARGO_PKG_VERSION")
     );
 }

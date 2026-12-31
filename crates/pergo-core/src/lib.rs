@@ -3,6 +3,7 @@
 //! no UI dependencies; the GUI (`pergo-gui`) and TUI (`pergo-tui`) crates
 //! build on it, and the `pergo` binary wires them together.
 
+pub mod agent;
 pub mod base;
 pub mod cleanup;
 pub mod managers;
