@@ -165,7 +165,7 @@ mod tests {
     }
 
     #[test]
-    fn npm_cache_root_prefers_the_configured_cache() {
+    fn configured_cache_root_is_preferred() {
         let env = |key: &str| match key {
             "npm_config_cache" => Some(PathBuf::from(r"D:\npm-cache")),
             _ => None,

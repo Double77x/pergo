@@ -1,10 +1,10 @@
 //! Machine-readable agent interface: structured commands over the
 //! same core scans the GUI uses, for users' coding agents driving
 //! Pergo from a terminal. Read-only commands run directly; mutating
-//! commands go through the plan/apply flow in [`plan`] (an expiring
+//! commands go through the plan/apply flow in `plan` (an expiring
 //! single-use token, revalidated at apply time, gated on the
 //! `agent_allow_mutations` config permission), also exposed as MCP
-//! tools over stdio by [`mcp`].
+//! tools over stdio by `mcp`.
 //!
 //! The catalogue derives from the existing registries wherever one
 //! exists (`CACHE_MANAGERS`, `inventory::SOURCES`, junk targets and

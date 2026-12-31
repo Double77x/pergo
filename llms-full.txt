@@ -431,99 +431,24 @@ Pergo is a verb from classical Latin. *Pergo* (infinitive *pergere*) means "to g
 
 ## Project Structure
 
-- `crates/pergo/`: the thin binary crate (CLI dispatch, icon assets, `build.rs`).
-  Libraries: `crates/pergo-core/` (settings/storage, managers, sources, cleanup,
-  system, worker `messages`), `crates/pergo-gui/` (GPUI desktop GUI and shared
-  `ui/` widgets/themes), `crates/pergo-tui/` (ratatui TUI and its run loop).
-  - `src/main.rs`: entry point, CLI flags, `--elevated-job` helper entry. The
-    source tree is grouped by domain; `main.rs` is the only file at the root.
-    - `crates/pergo-core/src/base/`: `config.rs` (settings), `storage.rs` (data folder:
-      `%APPDATA%\pergo` by default, custom folder in HKCU, move), `model.rs` (`Package`,
-    `InstalledItem`, `Program`, `CleanupTarget`, and feature types), `util.rs`
-    (formatting, env expansion, command parsing), `elevate.rs` (administrator
-    relaunch and UAC helper for Chocolatey jobs), `console.rs` (parent console
-    attach).
-  - `crates/pergo-core/src/sources/`: `inventory.rs` (fifteen Installed sources, dedupe, registry
-    matching), `scan.rs` (update and installed scans), `cache.rs` (Installed
-    cache), `programs.rs` (Registry programs, MSI/built-in uninstall),
-    `store.rs` (Microsoft Store), `catalog.rs` (Install search sources),
-    `release.rs` (release metadata lookups), `update.rs` (GitHub Releases
-    self-update check and changelog), `runtimes.rs` (rustup/PyManager/fnm
-    detection and actions), `supply_chain.rs` (global cooldown policies).
-  - `crates/pergo-core/src/cleanup/`: `leftover.rs` (cleanup targets and delete), `leftover_scan/`
-    (`mod.rs` scan API, `tokens.rs` token rules, `guard.rs` installed-program
-    guard, `scan.rs` registry/filesystem scan rules, `tests.rs`),
-    `leftover_data.rs` (stop words, unsafe folders, skip lists, and registry
-    locations), `junk.rs` + `junk_targets.rs` (junk groups and fixed paths),
-    `purge.rs` (parallel best-effort folder deletion shared by junk and
-    cleaners), `junk_rules.rs` (extension and exclude rules), `cleaner.rs`, `free_space.rs`
-    (Zero Write and Trim), `unrecoverable.rs`, `disk_usage/` (Disk usage tab
-    rayon-driven scan with packed leaf-name arena, classification, treemap
-    layout, and recycle guards).
-  - `crates/pergo-core/src/system/`: `registry.rs`, `registry_paths.rs` (shared uninstall roots),
-    `backup.rs`, `logs.rs` (auto-saved session logs), `retention.rs` (shared
-    old-file cleanup), `autorun.rs`, `tools.rs`, `hunter.rs`.
-  - `crates/pergo-gui/src/ui/`: `theme.rs` (runtime palette tokens and `set_palette`/`refresh`),
-    `themes.rs` (theme file loading, import, VS Code discovery), `theme_data.rs`
-    (built-in theme palettes and VS Code default colour tables), `widgets.rs`
-    (shared small widgets), `dialogs.rs` (native file dialogs), `fonts.rs`
-    (font listing), `icons.rs` (icon extraction).
-  - `crates/pergo-tui/src/`: `app.rs` (TUI state and messages), `ui.rs` (ratatui rendering).
-  - `crates/pergo-gui/src/gui/`: the desktop GUI. `mod.rs` is the shell (eight tabs, sidebar,
-    modals, job kinds, window setup). `state/` holds shared state: `mod.rs`
-    declares the modules, `init.rs` handles startup, `messages.rs` drains
-    worker messages, `progress.rs` has progress math, `queue.rs` queues
-    actions and busy/log helpers, `installed.rs` owns installed scans,
-    leftovers, icons, and folder sizes, `jobs.rs` starts jobs and
-    update/uninstall actions, `shell.rs` has tabs, refresh, toggles, palette,
-    clipboard, toast, and log I/O, and `toolbar.rs` has filters/selection/
-    toolbar helpers.
-    `chrome/` is the shell (`mod.rs` body layout, `topbar.rs` tab row and
-    caption buttons, `sidebar.rs` shared sidebar header/footer and Updates
-    sources, `log.rs` log card). `table/` is the shared table engine (`mod.rs`
-    body, `columns.rs`, `widths.rs`, `sort.rs`, `header.rs`). Tabs:
-    `package_view/` (`mod.rs` card shell, `toolbar.rs` actions, `list.rs`
-    groups/rows/headers, `row.rs` rows/context menu/job cell) (Updates),
-    `installed/` (`mod.rs` column labels,
-    `sidebar.rs`, `render.rs` table/rows, `rows.rs` filters/selection,
-    `actions.rs` uninstall and leftover actions) + `installed_columns.rs`
-    (Installed), `leftovers.rs`, `caches/` (`mod.rs` scan/clear jobs and
-    confirmation totals, `rows.rs` keys/sort/selection, `render.rs`
-    sidebar/table/rows), `disk_view/` (`mod.rs` scan state/navigation/marks,
-    `render.rs` toolbar/breadcrumb/summary, `sidebar.rs` Location/legend/
-    findings/meter, `canvas.rs` treemap painting, `actions.rs` marking and
-    recycle), `autorun_view/` (`mod.rs` columns/labels/tests,
-    `rows.rs` filters/selection/refresh, `sidebar.rs`, `render.rs`
-    toolbar/table/rows, `actions.rs`),     `tools_view/` (`mod.rs` actions, `render.rs` sidebar/Windows tools/Broken entries,
-    `runtimes_view/` (`mod.rs` columns/labels/tests, `rows.rs`
-    filters/selection/refresh, `sidebar.rs`, `render.rs` toolbar/table/rows,
-    `actions.rs` install/uninstall/set-default + install modal),
-    `cleaners.rs` cleaner/unrecoverable views, `free_space_page.rs` Zero Write
-    and Trim page), `install/` (`mod.rs` search and
-    confirm, `columns.rs` columns/widths/sort/resize, `render.rs` sidebar/
-    results/rows), `hidden.rs`. Modals: `modals.rs`, `settings/` (`mod.rs`
-    page navigation/shared rows, `theme.rs` colour scheme/backdrop/theme
-    import, `general.rs` General/Sources/cache rows, `supply_chain.rs`
-    Sources supply-chain policy rows, `appearance.rs`, `updates.rs`,
-    `help.rs`), `font_picker.rs` (Appearance font accordion),
-    `themes_modal.rs`, `backups_modal.rs`, `hunter_modal.rs`,
-    `help.rs`. Workers and scan: `workers/` (`mod.rs` re-exports, `jobs.rs`
-    package jobs, `caches.rs` cache/junk clearing, `scans.rs` scans and
-    lookups, `icons.rs` icons and size fill, `tools.rs` cleaner/free-space/
-    unrecoverable jobs), `scan.rs`, `policy.rs`. `preview/` (`mod.rs` shared
-    helpers, `panel.rs` shell/toggle/Info/pager, `package.rs`, `installed.rs`,
-    `install.rs`, `caches.rs`) is the shared details pane.
-  - `crates/pergo-core/src/managers/`: package manager implementations (winget, scoop, choco,
-    npm, pnpm, yarn, bun, pip, uv, pipx, uvtool, dotnet, cargo).
-  - `assets/`: app icon (`icon.svg`, `icon.ico`, `icon.png`, `app.rc`).
-    `build.rs`: embeds the icon.
-- `crates/xtask/`: quality-gate engine (`cargo run -p xtask -- ...`).
-- `.agents/skills/`: executable task knowledge (all 26 skills from the template).
-- `.agents/SKILLS.md`: auto-generated skills index. Do not edit it by hand.
-- `scripts/`: development, quality, and release automation.
-- `config/xtask.json`: verification tiers, thresholds, and `when_changed` maps.
-- `.github/`: CI workflows, Dependabot config, issue and PR templates.
-- `docs/adr/`: architecture decision records. `docs/architecture.md`: code map.
+- `crates/pergo/`: thin binary crate. `src/main.rs` handles CLI flags, agent dispatch, update/elevated helper modes, and starts `pergo_gui::gui::run`. `assets/` holds the app icon; `build.rs` embeds it.
+- `crates/pergo-core/`:
+  - `base/`: `config.rs` (settings), `storage.rs` (data folder), `model.rs` (`Package`, `InstalledItem`, `Program`, `CleanupTarget`, feature types), `util.rs` (formatting, env expansion, command parsing), `elevate.rs` (administrator relaunch, UAC helper), `console.rs` (parent console).
+  - `sources/`: `inventory.rs` (fifteen Installed sources), `scan.rs` (update/installed scans), `cache.rs` (Installed cache), `programs.rs`, `store.rs`, `catalog.rs` (Install search), `release.rs`, `update.rs` (self-update/changelog), `runtimes.rs` (rustup/PyManager/fnm), `supply_chain.rs` (cooldowns).
+  - `cleanup/`: `leftover.rs`, `leftover_scan/` (`mod.rs`, `tokens.rs`, `guard.rs`, `scan.rs`, `tests.rs`), `leftover_data.rs`, `junk.rs` + `junk_targets.rs`, `purge.rs` (shared parallel delete), `junk_rules.rs`, `cleaner.rs`, `free_space.rs` (Zero Write and Trim), `unrecoverable.rs`, `disk_usage/` (parallel scan, classification, treemap layout, recycle guards).
+  - `system/`: `registry.rs`, `registry_paths.rs`, `backup.rs`, `logs.rs`, `retention.rs`, `autorun.rs`, `tools.rs`, `hunter.rs`, `dead_registry.rs`.
+  - `managers/`: winget, scoop, choco, npm, pnpm, yarn, bun, pip, uv, pipx, uvtool, dotnet, cargo.
+  - `agent.rs` + `agent/` (`plan.rs` plan/apply tokens and validation, `mcp.rs` JSON-RPC stdio): machine-readable `pergo agent` surface. `messages.rs`: worker messages.
+- `crates/pergo-gui/`:
+  - `ui/`: `theme.rs` (palette tokens, `set_palette`/`refresh`), `themes.rs` (theme loading, import, VS Code discovery), `theme_data.rs` (built-in palettes), `widgets.rs` (shared widgets), `dialogs.rs`, `fonts.rs`, `icons.rs`.
+  - `gui/mod.rs`: shell (eight tabs, sidebar, modals, job kinds, window setup). `state/` (`init.rs`, `messages.rs`, `progress.rs`, `queue.rs`, `installed.rs`, `jobs.rs`, `shell.rs`, `toolbar.rs`), `chrome/` (`topbar.rs`, `sidebar.rs`, `log.rs`), `table/` (`columns.rs`, `widths.rs`, `sort.rs`, `header.rs`).
+  - Tabs: `package_view/` (Updates), `installed/` + `installed_columns.rs`, `leftovers.rs`, `caches/`, `disk_view/` (scan, render, sidebar, canvas, actions), `autorun_view/`, `tools_view/`, `runtimes_view/`, `cleaners.rs`, `free_space_page.rs`, `install/`, `hidden.rs`.
+  - Modals/settings: `modals.rs`, `settings/` (`general.rs`, `supply_chain.rs`, `theme.rs`, `appearance.rs`, `updates.rs`, `help.rs`), `font_picker.rs`, `themes_modal.rs`, `backups_modal.rs`, `hunter_modal.rs`, `help.rs`.
+  - Workers and shared parts: `workers/` (`jobs.rs`, `caches.rs`, `scans.rs`, `icons.rs`, `tools.rs`, `disk.rs`), `scan.rs`, `policy.rs`, `preview/` (details pane).
+- `crates/pergo-tui/`: `app.rs` (state/messages), `ui.rs` (ratatui rendering).
+- `crates/xtask/`: quality-gate engine (`cargo run -p xtask -- ...`); config in `config/xtask.json`.
+- `.agents/skills/`: executable task knowledge; `.agents/SKILLS.md` is generated (run `bash scripts/generate-skills-md.sh`).
+- `scripts/`: development, quality, release automation. `docs/adr/`: decisions; `docs/architecture.md`: detailed code map.
 
 ## Agent Skills (`.agents/skills/`)
 
