@@ -14,7 +14,7 @@ use super::junk_targets::{TargetDef, targets};
 use crate::base::model::{JunkCategory, JunkGroup};
 use crate::base::util;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::SystemTime;
 
 fn resolve_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
@@ -92,54 +92,18 @@ fn scan_target(def: &TargetDef) -> Option<JunkGroup> {
         files,
         paths,
         recycle: false,
-        selected: true,
+        selected: def.selected_by_default(),
     })
 }
 
 /// Scan all junk locations and return the non-empty groups.
 pub fn scan() -> Vec<JunkGroup> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use rayon::prelude::*;
 
     let defs = targets();
-    let mut indexed: Vec<Option<JunkGroup>> = Vec::new();
-    indexed.resize_with(defs.len(), || None);
-    if !defs.is_empty() {
-        let workers = std::thread::available_parallelism()
-            .map_or(1, std::num::NonZero::get)
-            .min(8)
-            .min(defs.len());
-        let next = AtomicUsize::new(0);
-        let parts = std::thread::scope(|scope| {
-            let mut handles = Vec::with_capacity(workers.max(1));
-            for _ in 0..workers.max(1) {
-                handles.push(scope.spawn(|| {
-                    let mut found = Vec::new();
-                    loop {
-                        let index = next.fetch_add(1, Ordering::Relaxed);
-                        if index >= defs.len() {
-                            break;
-                        }
-                        found.push((index, scan_target(&defs[index])));
-                    }
-                    found
-                }));
-            }
-            let mut all = Vec::new();
-            for handle in handles {
-                if let Ok(part) = handle.join() {
-                    all.extend(part);
-                }
-            }
-            all
-        });
-        for (index, group) in parts {
-            if let Some(slot) = indexed.get_mut(index) {
-                *slot = group;
-            }
-        }
-    }
-    // Keep the original target order, with empty groups already filtered.
-    let mut groups: Vec<JunkGroup> = indexed.into_iter().flatten().collect();
+    // Targets keep definition order; the global rayon pool also serves the
+    // nested folder walks in `dir_stats_with_empty`.
+    let mut groups: Vec<JunkGroup> = defs.par_iter().filter_map(scan_target).collect();
     let covered: Vec<PathBuf> = groups
         .iter()
         .filter(|group| !group.recycle)
@@ -173,9 +137,8 @@ pub fn scan() -> Vec<JunkGroup> {
 
 /// Clean all selected groups. Returns `(files, bytes, errors)`.
 pub fn clean(groups: &[JunkGroup], out: &mut dyn FnMut(String)) -> (usize, u64, usize) {
-    let mut files = 0usize;
-    let mut bytes = 0u64;
     let mut errors = 0usize;
+    let mut roots: Vec<PathBuf> = Vec::new();
     for group in groups.iter().filter(|g| g.selected) {
         if crate::base::cancel::is_cancelled() {
             break;
@@ -191,66 +154,16 @@ pub fn clean(groups: &[JunkGroup], out: &mut dyn FnMut(String)) -> (usize, u64, 
             }
             continue;
         }
-        for root in &group.paths {
-            if crate::base::cancel::is_cancelled() {
-                break;
-            }
-            if root.is_dir() {
-                if let Ok(entries) = std::fs::read_dir(root) {
-                    for entry in entries.flatten() {
-                        if crate::base::cancel::is_cancelled() {
-                            break;
-                        }
-                        clean_entry(&entry.path(), &mut files, &mut bytes, &mut errors);
-                    }
-                }
-            } else if root.is_file() {
-                clean_file(root, &mut files, &mut bytes, &mut errors);
-            }
-        }
+        roots.extend(group.paths.iter().cloned());
     }
-    (files, bytes, errors)
-}
-
-fn clean_entry(path: &Path, files: &mut usize, bytes: &mut u64, errors: &mut usize) {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return;
-    };
-    if meta.file_type().is_symlink() {
-        return;
-    }
-    if meta.is_dir() {
-        let Ok(entries) = std::fs::read_dir(path) else {
-            return;
-        };
-        let children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-        if children.is_empty() {
-            if std::fs::remove_dir(path).is_ok() {
-                *files += 1;
-            }
-            return;
-        }
-        for child in children {
-            if crate::base::cancel::is_cancelled() {
-                return;
-            }
-            clean_entry(&child, files, bytes, errors);
-        }
-        let _ = std::fs::remove_dir(path);
-    } else {
-        clean_file(path, files, bytes, errors);
-    }
-}
-
-fn clean_file(path: &Path, files: &mut usize, bytes: &mut u64, errors: &mut usize) {
-    let size = std::fs::metadata(path).map_or(0, |m| m.len());
-    match std::fs::remove_file(path) {
-        Ok(()) => {
-            *files += 1;
-            *bytes += size;
-        }
-        Err(_) => *errors += 1,
-    }
+    // One parallel batch across every selected group and root, so small
+    // roots do not take turns on a single thread.
+    let outcome = super::purge::purge_roots(&roots);
+    (
+        outcome.files + outcome.empty_dirs,
+        outcome.bytes,
+        errors + outcome.failures.len(),
+    )
 }
 
 #[cfg(test)]
@@ -259,6 +172,7 @@ mod tests {
     use crate::cleanup::junk_targets::{
         browser_cache_roots, chromium_profile_cache_roots, targets_with,
     };
+    use std::path::Path;
 
     #[test]
     fn includes_recycle_bin_target() {
@@ -296,6 +210,31 @@ mod tests {
         let list = targets_with(&env);
         let id = |id: &str| list.iter().find(|t| t.id == id).map(|t| t.category);
         assert_eq!(id("windows-update-cache"), Some(JunkCategory::UpdateCache));
+        assert_eq!(id("windows-setup-temp"), Some(JunkCategory::UpdateCache));
+        assert_eq!(id("windows-old"), Some(JunkCategory::UpdateCache));
+        let setup = list
+            .iter()
+            .find(|t| t.id == "windows-setup-temp")
+            .unwrap_or_else(|| panic!("windows-setup-temp target"));
+        for name in [
+            "$WINDOWS.~BT",
+            "$WINDOWS.~WS",
+            "$WinREAgent",
+            "ESD",
+            "Windows10Upgrade",
+        ] {
+            assert!(
+                setup.roots.iter().any(|root| root.ends_with(name)),
+                "missing setup root {name}: {:?}",
+                setup.roots
+            );
+        }
+        assert!(setup.selected_by_default());
+        let old = list
+            .iter()
+            .find(|t| t.id == "windows-old")
+            .unwrap_or_else(|| panic!("windows-old target"));
+        assert!(!old.selected_by_default());
         assert_eq!(id("shader-cache"), Some(JunkCategory::ShaderCache));
         assert_eq!(id("vivaldi-cache"), Some(JunkCategory::BrowserCache));
         assert_eq!(id("opera-cache"), Some(JunkCategory::BrowserCache));
@@ -303,7 +242,47 @@ mod tests {
         assert_eq!(id("feeds-cache"), Some(JunkCategory::BrowserCache));
         assert_eq!(id("system-dumps"), Some(JunkCategory::CrashDumps));
         assert_eq!(id("low-internet-cache"), Some(JunkCategory::BrowserCache));
+        assert_eq!(id("profile-cache"), Some(JunkCategory::ProfileCache));
+        let profile_cache = list
+            .iter()
+            .find(|t| t.id == "profile-cache")
+            .unwrap_or_else(|| panic!("profile-cache target"));
+        assert!(
+            profile_cache
+                .roots
+                .iter()
+                .any(|root| root.ends_with(".cache")),
+            "roots: {:?}",
+            profile_cache.roots
+        );
         assert!(id("windows-temp").is_some());
+        for dev_id in [
+            "go-build-cache",
+            "playwright-cache",
+            "cypress-cache",
+            "poetry-cache",
+            "jetbrains-cache",
+            "gradle-cache",
+            "maven-repository",
+            "nuget-packages",
+            "vscode-cache",
+            "cursor-cache",
+            "discord-cache",
+        ] {
+            assert_eq!(id(dev_id), Some(JunkCategory::DevCache), "{dev_id}");
+        }
+        let jetbrains = list
+            .iter()
+            .find(|t| t.id == "jetbrains-cache")
+            .unwrap_or_else(|| panic!("jetbrains-cache target"));
+        assert!(
+            jetbrains
+                .roots
+                .iter()
+                .any(|root| root.to_string_lossy().contains('*')),
+            "jetbrains roots glob product folders: {:?}",
+            jetbrains.roots
+        );
     }
 
     #[test]
@@ -320,6 +299,43 @@ mod tests {
                 assert!(root.is_absolute(), "relative junk root: {}", root.display());
             }
         }
+    }
+
+    #[test]
+    fn clean_empties_root_and_removes_subfolders() {
+        let _guard = crate::base::cancel::TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::base::cancel::reset();
+        let base = std::env::temp_dir().join(format!("pergo-junk-clean-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for index in 0..16 {
+            let dir = base.join(format!("cache-{index}")).join("deep");
+            assert!(std::fs::create_dir_all(&dir).is_ok());
+            assert!(std::fs::write(dir.join("junk.bin"), b"junk").is_ok());
+        }
+        assert!(std::fs::write(base.join("loose.bin"), b"loose").is_ok());
+        let group = JunkGroup {
+            id: "test".to_string(),
+            name: "Test".to_string(),
+            category: JunkCategory::JunkFiles,
+            detail: String::new(),
+            size: 0,
+            files: 0,
+            paths: vec![base.clone()],
+            recycle: false,
+            selected: true,
+        };
+        let (files, _bytes, errors) = clean(&[group], &mut |_| {});
+        assert_eq!(errors, 0);
+        assert!(files >= 17, "deleted files: {files}");
+        assert!(base.is_dir(), "the junk root itself stays");
+        assert!(
+            std::fs::read_dir(&base).is_ok_and(|mut entries| entries.next().is_none()),
+            "root is empty after cleaning"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+        crate::base::cancel::reset();
     }
 
     #[test]

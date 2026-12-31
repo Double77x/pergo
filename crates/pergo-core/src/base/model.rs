@@ -456,6 +456,10 @@ impl AutorunEntry {
 pub enum JunkCategory {
     /// Current user temp folder.
     UserTemp,
+    /// The user profile's `.cache` folder (XDG-style developer caches).
+    ProfileCache,
+    /// Developer tool caches outside the package managers.
+    DevCache,
     /// Windows temp folder.
     WindowsTemp,
     /// Browser caches.
@@ -480,8 +484,10 @@ pub enum JunkCategory {
 
 impl JunkCategory {
     /// All categories in display order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::UserTemp,
+        Self::ProfileCache,
+        Self::DevCache,
         Self::WindowsTemp,
         Self::BrowserCache,
         Self::CrashDumps,
@@ -498,6 +504,8 @@ impl JunkCategory {
     pub fn label(self) -> &'static str {
         match self {
             Self::UserTemp => "User temp",
+            Self::ProfileCache => "Profile cache",
+            Self::DevCache => "Developer caches",
             Self::WindowsTemp => "Windows temp",
             Self::BrowserCache => "Browser cache",
             Self::CrashDumps => "Crash dumps",

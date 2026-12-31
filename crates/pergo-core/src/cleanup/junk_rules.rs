@@ -370,51 +370,19 @@ pub fn scan_roots(
     // least two tasks. Each task starts at depth 1, as in the walk below.
     let (tasks, mut found_files) = fan_out_roots(roots, rules, now, &covered);
     if tasks.len() >= 2 {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        let workers = std::thread::available_parallelism()
-            .map_or(1, std::num::NonZero::get)
-            .min(8)
-            .min(tasks.len());
-        if workers >= 2 {
-            let next = AtomicUsize::new(0);
-            let parts = std::thread::scope(|scope| {
-                let mut handles = Vec::with_capacity(workers);
-                for _ in 0..workers {
-                    handles.push(scope.spawn(|| {
-                        let mut found = Vec::new();
-                        loop {
-                            let index = next.fetch_add(1, Ordering::Relaxed);
-                            if index >= tasks.len() {
-                                break;
-                            }
-                            found.extend(scan_stack(
-                                vec![(tasks[index].clone(), 1usize)],
-                                rules,
-                                now,
-                                &covered,
-                            ));
-                        }
-                        found
-                    }));
-                }
-                let mut all = Vec::new();
-                for handle in handles {
-                    if let Ok(part) = handle.join() {
-                        all.extend(part);
-                    }
-                }
-                all
-            });
-            found_files.extend(parts);
-            found_files.sort_by_key(|(path, _size)| normalize_path(path));
-            found_files.dedup_by(|a, b| normalize_path(&a.0) == normalize_path(&b.0));
-            return JunkScan {
-                size: found_files.iter().map(|(_path, size)| *size).sum(),
-                files: found_files.len(),
-                paths: found_files.into_iter().map(|(path, _size)| path).collect(),
-            };
-        }
+        use rayon::prelude::*;
+        let parts: Vec<Vec<(PathBuf, u64)>> = tasks
+            .par_iter()
+            .map(|task| scan_stack(vec![(task.clone(), 1usize)], rules, now, &covered))
+            .collect();
+        found_files.extend(parts.into_iter().flatten());
+        found_files.sort_by_key(|(path, _size)| normalize_path(path));
+        found_files.dedup_by(|a, b| normalize_path(&a.0) == normalize_path(&b.0));
+        return JunkScan {
+            size: found_files.iter().map(|(_path, size)| *size).sum(),
+            files: found_files.len(),
+            paths: found_files.into_iter().map(|(path, _size)| path).collect(),
+        };
     }
     let mut seen_files = HashSet::new();
     let mut seen_roots = HashSet::new();

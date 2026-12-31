@@ -18,27 +18,40 @@ pub enum CleanKind {
 }
 
 fn push_item(items: &mut Vec<CleanItem>, id: &str, name: &str, detail: &str, files: Vec<PathBuf>) {
-    let mut existing = Vec::new();
-    let mut size = 0u64;
-    let mut count = 0usize;
+    use rayon::prelude::*;
+
+    let mut existing: Vec<PathBuf> = Vec::new();
     for path in files {
-        if existing.contains(&path) {
-            continue;
-        }
-        existing.push(path.clone());
-        if path.is_file() {
-            if let Ok(meta) = path.metadata() {
-                size += meta.len();
-                count += 1;
-            }
-        } else if path.is_dir() {
-            let (bytes, entries) = util::dir_stats(&path);
-            if entries > 0 {
-                size += bytes;
-                count += entries;
-            }
+        if !existing.contains(&path) {
+            existing.push(path);
         }
     }
+    let measure = |path: &Path| {
+        if path.is_file() {
+            path.metadata().map_or((0, 0), |meta| (meta.len(), 1))
+        } else if path.is_dir() {
+            let (bytes, entries) = util::dir_stats(path);
+            if entries > 0 {
+                (bytes, entries)
+            } else {
+                (0, 0)
+            }
+        } else {
+            (0, 0)
+        }
+    };
+    let reduce = |a: (u64, usize), b: (u64, usize)| (a.0 + b.0, a.1 + b.1);
+    // Size each distinct path in parallel; folder walks reuse the same pool.
+    let (size, count) = if existing.len() < 2 {
+        existing
+            .iter()
+            .fold((0u64, 0usize), |total, path| reduce(total, measure(path)))
+    } else {
+        existing
+            .par_iter()
+            .map(|path| measure(path))
+            .reduce(|| (0u64, 0usize), reduce)
+    };
     if count == 0 && size == 0 {
         return;
     }
@@ -556,59 +569,19 @@ pub fn scan(kind: CleanKind) -> Vec<CleanItem> {
     }
 }
 
-fn clear_dir(path: &Path, ok: &mut usize, errors: &mut usize, out: &mut dyn FnMut(String)) {
-    let Ok(entries) = std::fs::read_dir(path) else {
-        *errors += 1;
-        return;
-    };
-    for entry in entries.flatten() {
-        let child = entry.path();
-        let Ok(ft) = entry.file_type() else {
-            *errors += 1;
-            continue;
-        };
-        if ft.is_dir() && !ft.is_symlink() {
-            clear_dir(&child, ok, errors, out);
-            let _ = std::fs::remove_dir(&child);
-        } else {
-            match std::fs::remove_file(&child) {
-                Ok(()) => *ok += 1,
-                Err(e) => {
-                    *errors += 1;
-                    out(format!("    FAIL {}: {e}", child.display()));
-                }
-            }
-        }
-    }
-}
-
 /// Clean the selected items. Returns `(removed, errors)`.
 pub fn clean(items: &[CleanItem], out: &mut dyn FnMut(String)) -> (usize, usize) {
     let mut ok = 0usize;
     let mut errors = 0usize;
+    let mut paths: Vec<PathBuf> = Vec::new();
     for item in items.iter().filter(|i| i.selected) {
         if crate::base::cancel::is_cancelled() {
             break;
         }
         out(format!("Cleaning {}", item.name));
         match &item.action {
-            CleanAction::DeletePaths(paths) => {
-                for path in paths {
-                    if crate::base::cancel::is_cancelled() {
-                        break;
-                    }
-                    if path.is_file() {
-                        match std::fs::remove_file(path) {
-                            Ok(()) => ok += 1,
-                            Err(e) => {
-                                errors += 1;
-                                out(format!("    FAIL {}: {e}", path.display()));
-                            }
-                        }
-                    } else if path.is_dir() {
-                        clear_dir(path, &mut ok, &mut errors, out);
-                    }
-                }
+            CleanAction::DeletePaths(item_paths) => {
+                paths.extend(item_paths.iter().cloned());
             }
             CleanAction::DeleteRegValues(batches) => {
                 for batch in batches {
@@ -637,6 +610,14 @@ pub fn clean(items: &[CleanItem], out: &mut dyn FnMut(String)) -> (usize, usize)
                     out(format!("    FAIL {e}"));
                 }
             },
+        }
+    }
+    if !paths.is_empty() && !crate::base::cancel::is_cancelled() {
+        let outcome = super::purge::purge_roots(&paths);
+        ok += outcome.files;
+        for failure in &outcome.failures {
+            errors += 1;
+            out(format!("    FAIL {failure}"));
         }
     }
     (ok, errors)
