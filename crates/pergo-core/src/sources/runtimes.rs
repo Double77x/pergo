@@ -1545,7 +1545,17 @@ pub fn run_action(
             }
             Ok(())
         }
-        ("pymanager" | "fnm" | "pyenv" | "nvm", RuntimeAction::Install(version)) => {
+        // `py` prompts `[Y/n]` before installing or uninstalling, and
+        // job children run with stdin closed, so without `--yes` the
+        // prompt reads EOF, declines, and `py` still prints
+        // "finished" with a success exit while removing nothing.
+        // The GUI has already confirmed with the user, so accept here.
+        ("pymanager", RuntimeAction::Install(version)) => {
+            let mut cmd = command(&program);
+            cmd.args(["install", "--yes", version]);
+            run_checked(&mut cmd, out)
+        }
+        ("fnm" | "pyenv" | "nvm", RuntimeAction::Install(version)) => {
             let mut cmd = command(&program);
             cmd.args(["install", version]);
             run_checked(&mut cmd, out)
@@ -1558,6 +1568,7 @@ pub fn run_action(
         ("pymanager", RuntimeAction::Uninstall(tags)) => {
             let mut cmd = command(&program);
             cmd.arg("uninstall");
+            cmd.arg("--yes");
             cmd.args(tags);
             run_checked(&mut cmd, out)
         }
