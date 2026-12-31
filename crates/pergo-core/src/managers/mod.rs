@@ -156,21 +156,24 @@ pub fn manager_available(mgr: &dyn PackageManager) -> bool {
 }
 
 /// Package caches shown on the Caches tab: managers with a cache-clearing
-/// command, plus `cargo`, which has no manager backend (pergo deletes its
-/// cache folders itself) but follows the Settings source checkbox like the
-/// rest. A row shows only when the size scan finds files in its folders.
+/// command, plus `cargo` and `npx`, which have no manager backend (pergo
+/// deletes their cache folders itself). `cargo` follows the Settings
+/// source checkbox like the rest; `npx` is not a manager and its row
+/// follows the `npm` checkbox. A row shows only when the size scan finds
+/// files in its folders.
 pub const CACHE_MANAGERS: &[&str] = &[
-    "scoop", "choco", "npm", "pnpm", "yarn", "bun", "pip", "uv", "dotnet", "cargo",
+    "scoop", "choco", "npm", "npx", "pnpm", "yarn", "bun", "pip", "uv", "dotnet", "cargo",
 ];
 
 /// What a package cache clears, for display: `(cache label, command)`.
-/// `cargo` shows how pergo deletes its folders. `None` when the manager
-/// has no cache command.
+/// `cargo` and `npx` show how pergo deletes their folders. `None` when
+/// the manager has no cache command.
 pub fn cache_info(name: &str) -> Option<(&'static str, &'static str)> {
     match name {
         "scoop" => Some(("Download cache", "scoop cache rm *")),
         "choco" => Some(("HTTP cache", "choco cache remove -y")),
         "npm" => Some(("npm cache", "npm cache clean --force")),
+        "npx" => Some(("npx cache", "delete _npx, _prebuilds and _logs")),
         "pnpm" => Some(("Metadata cache", "pnpm cache delete -y")),
         "pip" => Some(("Wheel and HTTP cache", "pip cache purge")),
         "uv" => Some(("uv cache", "uv cache clean")),
@@ -189,8 +192,9 @@ mod cargo_cache;
 pub mod choco;
 pub mod dotnet;
 mod metadata;
+mod npx_cache;
 
-pub use cache_size::cache_stats;
+pub use cache_size::{CacheUsage, cache_stats, cache_usage};
 pub mod npm;
 pub mod pip;
 pub mod pipx;
@@ -225,12 +229,15 @@ pub fn all_managers() -> Vec<Box<dyn PackageManager>> {
     ]
 }
 
-/// Clear one package cache. `cargo` has no manager backend and deletes its
-/// cache folders directly; every other name runs its manager's cache
-/// command.
+/// Clear one package cache. `cargo` and `npx` have no manager backend
+/// and delete their cache folders directly; every other name runs its
+/// manager's cache command.
 pub fn clear_cache(name: &str, out: &mut dyn FnMut(String)) -> Result<bool, String> {
     if name == "cargo" {
         return cargo_cache::clear(out);
+    }
+    if name == "npx" {
+        return npx_cache::clear(out);
     }
     let managers = all_managers();
     let Some(manager) = managers.iter().find(|m| m.name() == name) else {
@@ -239,35 +246,96 @@ pub fn clear_cache(name: &str, out: &mut dyn FnMut(String)) -> Result<bool, Stri
     manager.clear_cache(out)
 }
 
+/// JS global managers that share the npm registry and package ids, so a
+/// global install can move between them.
+pub const JS_SWAP_MANAGERS: &[&str] = &["npm", "pnpm", "yarn", "bun"];
+
+/// Managers a global package from `source` can move to: the JS family
+/// without the source itself. Empty when `source` has no swap family.
+pub fn swap_targets(source: &str) -> Vec<&'static str> {
+    if !JS_SWAP_MANAGERS.contains(&source) {
+        return Vec::new();
+    }
+    JS_SWAP_MANAGERS
+        .iter()
+        .copied()
+        .filter(|manager| *manager != source)
+        .collect()
+}
+
+/// True when `id` names one of the JS managers itself. Moving a manager
+/// this way would replace the tool mid-job (pnpm, for one, refuses to
+/// uninstall itself), so such packages are never offered a move.
+pub fn is_swap_self_id(id: &str) -> bool {
+    let id = id.trim();
+    JS_SWAP_MANAGERS
+        .iter()
+        .any(|manager| manager.eq_ignore_ascii_case(id))
+}
+
+/// The package to hand the target manager: same id at the installed
+/// version, which each manager's `install` pins from `available`.
+fn swap_target_package(pkg: &Package, target: &str) -> Package {
+    Package {
+        name: pkg.name.clone(),
+        id: pkg.id.clone(),
+        current: pkg.current.clone(),
+        available: pkg.current.clone(),
+        source: target.to_string(),
+        selected: false,
+    }
+}
+
+/// Move a global package to another manager at the same version: install
+/// with the target first, then remove the source copy. Installing first
+/// keeps the original working when the target install fails; a failure
+/// removing the source copy afterwards leaves both copies installed.
+pub fn move_package(
+    pkg: &Package,
+    target: &str,
+    out: &mut dyn FnMut(String),
+) -> Result<(), String> {
+    if !swap_targets(&pkg.source).contains(&target) {
+        return Err(format!("cannot move a {} package to {target}", pkg.source));
+    }
+    if is_swap_self_id(&pkg.id) {
+        return Err(format!(
+            "{} is a package manager itself and cannot be moved",
+            pkg.id
+        ));
+    }
+    let managers = all_managers();
+    let target_manager = managers
+        .iter()
+        .find(|manager| manager.name() == target)
+        .ok_or_else(|| format!("package manager not found: {target}"))?;
+    let source_manager = managers
+        .iter()
+        .find(|manager| manager.name() == pkg.source)
+        .ok_or_else(|| format!("package manager not found: {}", pkg.source))?;
+    if !manager_available(target_manager.as_ref()) {
+        return Err(format!("{target} is not installed or not on PATH"));
+    }
+    let spec = pin_at(&pkg.id, &pkg.current);
+    out(format!("Installing {spec} with {target}..."));
+    let target_pkg = swap_target_package(pkg, target);
+    target_manager
+        .install(&target_pkg, out)
+        .map_err(|e| format!("installing {spec} with {target} failed: {e}"))?;
+    out(format!("Removing the {} copy...", pkg.source));
+    source_manager.uninstall(pkg, out).map_err(|e| {
+        format!(
+            "installed with {target}, but removing the {} copy failed: {e}. \
+             Both copies now exist; uninstall the {} copy to finish the move.",
+            pkg.source, pkg.source
+        )
+    })
+}
+
 /// Re-install an npm global package with pnpm. Add it with pnpm first, then
 /// remove the npm copy. Uses the installed version when it is known.
 pub fn reinstall_with_pnpm(pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-    if !command("pnpm")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-    {
-        return Err("pnpm is not installed or not on PATH".to_string());
-    }
-    let spec = pnpm_spec(pkg);
-    out(format!("pnpm add -g {spec}"));
-    let mut add = command("pnpm");
-    add.args(["add", "-g", &spec]);
-    let status = run_streaming(&mut add, out)?;
-    if !status.success() {
-        return Err(format!("pnpm add failed (exit code {:?})", status.code()));
-    }
-    out(format!("npm uninstall -g {}", pkg.id));
-    let mut remove = command("npm");
-    remove.args(["uninstall", "-g", &pkg.id]);
-    let status = run_streaming(&mut remove, out)?;
-    if !status.success() {
-        return Err(format!(
-            "npm uninstall failed (exit code {:?})",
-            status.code()
-        ));
-    }
-    Ok(())
+    move_package(pkg, "pnpm", out)
 }
 
 /// Exact `@` pin for one package: `name@version`, or just `name` when the
@@ -290,11 +358,6 @@ pub fn pin_eq(id: &str, version: &str) -> String {
     } else {
         format!("{id}=={version}")
     }
-}
-
-/// Package spec for a pnpm global add: `name@version`, or just `name`.
-fn pnpm_spec(pkg: &Package) -> String {
-    pin_at(&pkg.id, &pkg.current)
 }
 
 /// Lower a spawned job child's scheduling priority so a build that
@@ -1040,7 +1103,10 @@ pub fn strip_ansi(s: &str) -> std::borrow::Cow<'_, str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{env_block, forward_line, parse_progress, pnpm_spec, quote_arg};
+    use super::{
+        env_block, forward_line, is_swap_self_id, parse_progress, quote_arg, swap_target_package,
+        swap_targets,
+    };
     use crate::base::model::Package;
 
     #[test]
@@ -1159,18 +1225,73 @@ mod tests {
     }
 
     #[test]
-    fn pnpm_spec_uses_current_version() {
-        let mut pkg = Package {
+    fn npx_is_a_cache_row_but_not_a_manager() {
+        assert!(super::CACHE_MANAGERS.contains(&"npx"));
+        assert!(super::cache_info("npx").is_some());
+        assert!(!super::MANAGER_NAMES.contains(&"npx"));
+        assert!(
+            !super::all_managers()
+                .iter()
+                .any(|manager| manager.name() == "npx")
+        );
+    }
+
+    #[test]
+    fn swap_targets_are_the_js_family_without_the_source() {
+        assert_eq!(swap_targets("npm"), ["pnpm", "yarn", "bun"]);
+        assert_eq!(swap_targets("bun"), ["npm", "pnpm", "yarn"]);
+        assert_eq!(swap_targets("winget"), Vec::<&str>::new());
+        assert_eq!(swap_targets("pipx"), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn swap_self_id_names_the_managers_themselves() {
+        assert!(is_swap_self_id("pnpm"));
+        assert!(is_swap_self_id(" NPM "));
+        assert!(!is_swap_self_id("typescript"));
+        assert!(!is_swap_self_id("@scope/pnpm"));
+    }
+
+    #[test]
+    fn swap_target_package_pins_the_installed_version() {
+        let pkg = Package {
             name: "left-pad".to_string(),
             id: "left-pad".to_string(),
             current: "1.3.0".to_string(),
             available: "1.4.0".to_string(),
             source: "npm".to_string(),
+            selected: true,
+        };
+        let target = swap_target_package(&pkg, "pnpm");
+        assert_eq!(target.source, "pnpm");
+        assert_eq!(target.available, "1.3.0");
+        assert_eq!(target.current, "1.3.0");
+        assert!(!target.selected);
+    }
+
+    #[test]
+    fn move_package_refuses_non_family_and_self_packages() {
+        let pkg = Package {
+            name: "ruff".to_string(),
+            id: "ruff".to_string(),
+            current: "0.8.0".to_string(),
+            available: String::new(),
+            source: "pipx".to_string(),
             selected: false,
         };
-        assert_eq!(pnpm_spec(&pkg), "left-pad@1.3.0");
-        pkg.current.clear();
-        assert_eq!(pnpm_spec(&pkg), "left-pad");
+        assert_eq!(
+            super::move_package(&pkg, "npm", &mut |_| {}).err(),
+            Some("cannot move a pipx package to npm".to_string())
+        );
+        let self_pkg = Package {
+            source: "npm".to_string(),
+            id: "pnpm".to_string(),
+            ..pkg
+        };
+        assert_eq!(
+            super::move_package(&self_pkg, "bun", &mut |_| {}).err(),
+            Some("pnpm is a package manager itself and cannot be moved".to_string())
+        );
     }
 
     #[test]

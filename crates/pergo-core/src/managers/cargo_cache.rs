@@ -22,10 +22,16 @@ pub fn cache_dirs(env: &dyn Fn(&str) -> Option<PathBuf>) -> Vec<PathBuf> {
 /// `Ok(true)` when there is nothing left to clear.
 pub fn clear(out: &mut dyn FnMut(String)) -> Result<bool, String> {
     let dirs = cache_dirs(&|key| util::env_path(key));
-    clear_dirs(&dirs, out)
+    clear_dirs(&dirs, "cargo", out)
 }
 
-fn clear_dirs(dirs: &[PathBuf], out: &mut dyn FnMut(String)) -> Result<bool, String> {
+/// Delete each of `dirs`, sending each step to `out`. Shared with the npx
+/// exec cache cleanup, which deletes its folders the same way.
+pub(crate) fn clear_dirs(
+    dirs: &[PathBuf],
+    label: &str,
+    out: &mut dyn FnMut(String),
+) -> Result<bool, String> {
     let mut removed = 0usize;
     let mut failed = 0usize;
     for dir in dirs {
@@ -38,6 +44,7 @@ fn clear_dirs(dirs: &[PathBuf], out: &mut dyn FnMut(String)) -> Result<bool, Str
         out(format!("Deleting {}", dir.display()));
         match util::delete_path_permanent(dir) {
             Ok(()) => removed += 1,
+            Err(e) if e == "stopped" => return Err(e),
             Err(e) => {
                 failed += 1;
                 out(format!("    FAIL {e}"));
@@ -49,7 +56,7 @@ fn clear_dirs(dirs: &[PathBuf], out: &mut dyn FnMut(String)) -> Result<bool, Str
         return Err(format!("{failed} {word} could not be deleted"));
     }
     if removed == 0 {
-        out("No cargo cache folders found.".to_string());
+        out(format!("No {label} cache folders found."));
     }
     Ok(true)
 }
@@ -113,7 +120,7 @@ mod tests {
 
         let dirs = vec![registry.join("cache"), registry.join("src")];
         let mut lines = Vec::new();
-        let result = clear_dirs(&dirs, &mut |line| lines.push(line));
+        let result = clear_dirs(&dirs, "cargo", &mut |line| lines.push(line));
         assert!(matches!(result, Ok(true)));
         assert!(lines.iter().any(|line| line.starts_with("Deleting ")));
         assert!(!registry.join("cache").exists());
@@ -121,7 +128,7 @@ mod tests {
         assert!(index.join("config.json").is_file());
 
         let mut lines = Vec::new();
-        let result = clear_dirs(&dirs, &mut |line| lines.push(line));
+        let result = clear_dirs(&dirs, "cargo", &mut |line| lines.push(line));
         assert!(matches!(result, Ok(true)));
         assert!(
             lines

@@ -242,6 +242,32 @@ pub fn source_paths(source: &str, id: &str) -> Vec<PathBuf> {
                     out.extend(shim_files(bin, name));
                 }
             }
+            if source == "pnpm"
+                && let Some(bin) = util::env_path("PNPM_HOME")
+                    .or_else(|| util::env_path("LOCALAPPDATA").map(|local| local.join("pnpm")))
+            {
+                out.extend(shim_files(&bin, name));
+            }
+        }
+        "bun" => {
+            let root = util::env_path("BUN_INSTALL")
+                .or_else(|| util::env_path("USERPROFILE").map(|profile| profile.join(".bun")));
+            if let Some(root) = root {
+                out.push(
+                    root.join("install")
+                        .join("global")
+                        .join("node_modules")
+                        .join(id),
+                );
+                out.extend(shim_files(&root.join("bin"), name));
+            }
+        }
+        "yarn" => {
+            if let Some(local) = util::env_path("LOCALAPPDATA") {
+                let global = local.join("Yarn").join("global");
+                out.push(global.join("node_modules").join(id));
+                out.extend(shim_files(&global, name));
+            }
         }
         "pip" => {
             if let Some(roaming) = util::env_path("APPDATA") {
