@@ -52,6 +52,14 @@ pub struct Palette {
     pub on_danger: u32,
     /// Success text (a finished package).
     pub synced: u32,
+    /// Disk usage treemap data colours, one per category in
+    /// `Category::index` order (code, toolchain, apps, system, synced,
+    /// git, media, documents, cache, agent scratch, other, games,
+    /// photos, virtual machines, downloads, backups). Zero
+    /// slots are derived from the anchors by `finalize_palette`, so
+    /// every theme gets a coherent set; flat themes may set individual
+    /// slots explicitly (`dataCode`, `dataCache`, ...).
+    pub data_colors: [u32; 16],
     /// Opacity of card surfaces over the glass backdrop.
     pub card_alpha: f32,
     /// Opacity of the window frame behind the cards.
@@ -70,6 +78,7 @@ impl Default for Palette {
             danger: DANGER,
             on_danger: ON_SIGNAL,
             synced: SYNCED,
+            data_colors: Self::derive_data_colors(SIGNAL, DANGER, SYNCED, false),
             card_alpha: CARD_ALPHA,
             frame_alpha: FRAME_ALPHA,
         }
@@ -90,6 +99,7 @@ impl Palette {
             danger: 0x00d9_2d20,
             on_danger: 0x00ff_ffff,
             synced: 0x001a_7f37,
+            data_colors: Self::derive_data_colors(0x00d1_4d08, 0x00d9_2d20, 0x001a_7f37, true),
             card_alpha: CARD_ALPHA_LIGHT,
             frame_alpha: FRAME_ALPHA_LIGHT,
         }
@@ -127,6 +137,84 @@ impl Palette {
         self.frame_alpha = (opacity * ratio).clamp(0.05, 0.95);
         self
     }
+
+    /// Derive treemap data colours from this palette's anchors, so
+    /// every theme (built-in, VS Code, flat) gets a data palette in
+    /// its own hue family without per-theme hand tuning. Hues are
+    /// offsets from the signal (accent) hue; synced and git take the
+    /// synced/danger hues. Order is `Category::index` order.
+    pub fn derive_data_colors(signal: u32, danger: u32, synced: u32, light: bool) -> [u32; 16] {
+        let (signal_h, _, _) = hsl_of(signal);
+        let (danger_h, _, _) = hsl_of(danger);
+        let (synced_h, synced_s, _) = hsl_of(synced);
+        let shift = if light { -0.08 } else { 0.0 };
+        let at = |h: f32, s: f32, l: f32| {
+            hex_of_hsl(h.rem_euclid(1.0), s, (l + shift).clamp(0.12, 0.85))
+        };
+        [
+            at(signal_h + 0.50, 0.50, 0.46),        // Code: opposite the accent
+            at(signal_h + 0.30, 0.42, 0.44),        // Toolchain
+            at(signal_h + 0.64, 0.38, 0.44),        // Apps
+            at(signal_h, 0.10, 0.32),               // System: dark slate, well below Other
+            at(synced_h, synced_s.max(0.35), 0.44), // Synced
+            at(danger_h, 0.50, 0.46),               // Git
+            at(signal_h + 0.04, 0.50, 0.48),        // Media: near the accent
+            at(signal_h + 0.55, 0.20, 0.52),        // Documents: quiet near Code
+            at(signal_h + 0.20, 0.36, 0.42),        // Cache
+            at(signal_h + 0.75, 0.40, 0.46),        // Agent scratch
+            at(signal_h, 0.05, 0.52),               // Other: light grey, well above System
+            at(signal_h + 0.88, 0.46, 0.46),        // Games: magenta family
+            at(signal_h + 0.42, 0.38, 0.52),        // Photos: light teal family
+            at(signal_h + 0.12, 0.44, 0.40),        // Virtual machines
+            at(signal_h + 0.70, 0.50, 0.40),        // Downloads: deep violet family
+            at(signal_h + 0.42, 0.22, 0.36),        // Backups: muted teal, darker than Photos
+        ]
+    }
+}
+
+/// `(hue, saturation, lightness)` of a `0xRRGGBB` colour, each 0..1.
+fn hsl_of(hex: u32) -> (f32, f32, f32) {
+    let red = ((hex >> 16) & 0xff) as f32 / 255.0;
+    let green = ((hex >> 8) & 0xff) as f32 / 255.0;
+    let blue = (hex & 0xff) as f32 / 255.0;
+    let highest = red.max(green).max(blue);
+    let lowest = red.min(green).min(blue);
+    let spread = highest - lowest;
+    let lightness = highest.midpoint(lowest);
+    if spread <= f32::EPSILON {
+        return (0.0, 0.0, lightness);
+    }
+    let saturation = spread / (1.0 - (2.0 * lightness - 1.0).abs());
+    let hue = if red >= green && red >= blue {
+        (((green - blue) / spread) % 6.0 + 6.0) % 6.0
+    } else if green >= blue {
+        (blue - red) / spread + 2.0
+    } else {
+        (red - green) / spread + 4.0
+    } / 6.0;
+    (hue, saturation, lightness)
+}
+
+fn hex_of_hsl(hue: f32, saturation: f32, lightness: f32) -> u32 {
+    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
+    let cross = chroma * (1.0 - ((hue * 6.0) % 2.0 - 1.0).abs());
+    let baseline = lightness - chroma / 2.0;
+    let (red, green, blue) = if hue < 1.0 / 6.0 {
+        (chroma, cross, 0.0)
+    } else if hue < 2.0 / 6.0 {
+        (cross, chroma, 0.0)
+    } else if hue < 3.0 / 6.0 {
+        (0.0, chroma, cross)
+    } else if hue < 4.0 / 6.0 {
+        (0.0, cross, chroma)
+    } else if hue < 5.0 / 6.0 {
+        (cross, 0.0, chroma)
+    } else {
+        (chroma, 0.0, cross)
+    };
+    let channel =
+        |value: f32| -> u32 { ((value + baseline).clamp(0.0, 1.0) * 255.0).round() as u32 };
+    (channel(red) << 16) | (channel(green) << 8) | channel(blue)
 }
 
 static PALETTE: LazyLock<RwLock<Palette>> = LazyLock::new(|| RwLock::new(Palette::default()));
@@ -136,6 +224,14 @@ fn current() -> Palette {
         Ok(p) => p.clone(),
         Err(e) => e.into_inner().clone(),
     }
+}
+
+/// Treemap data colour for a category slot (`Category::index` order)
+/// in the active theme.
+pub fn data_color(index: usize) -> Hsla {
+    let palette = current();
+    let hex = palette.data_colors.get(index).copied().unwrap_or(0);
+    hsla(hex, 1.0)
 }
 
 /// Replace the active palette. Call [`refresh`] to update GPUI afterwards.
@@ -855,7 +951,31 @@ pub fn progress(frac: f32, width: Pixels) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{contrast_ratio, tune_source_color};
+    use super::{Palette, contrast_ratio, hsl_of, tune_source_color};
+
+    #[test]
+    fn derived_data_colors_follow_the_theme_anchors() {
+        let orange = Palette::derive_data_colors(0x00fb_923c, 0x00f0_7a8c, 0x006c_cb5f, false);
+        assert!(orange.iter().all(|color| *color != 0), "{orange:06x?}");
+        // Code sits opposite the orange signal: a blue-family hue.
+        let (code_hue, _, _) = hsl_of(orange[0]);
+        assert!(
+            (0.45..0.75).contains(&code_hue),
+            "code hue {code_hue} for orange signal"
+        );
+        // A blue-accent theme shifts the data palette with it.
+        let blue = Palette::derive_data_colors(0x0033_66ff, 0x00f0_7a8c, 0x006c_cb5f, false);
+        assert_ne!(orange[0], blue[0]);
+        // Light themes derive darker slots than dark themes.
+        let light = Palette::derive_data_colors(0x00fb_923c, 0x00f0_7a8c, 0x006c_cb5f, true);
+        assert_ne!(orange, light);
+        // System (index 3) and Other (index 10) must not collapse
+        // into the same grey.
+        assert_ne!(orange[3], orange[10]);
+        // The built-in palettes carry a full derived set.
+        assert!(Palette::default().data_colors.iter().all(|c| *c != 0));
+        assert!(Palette::light_default().data_colors.iter().all(|c| *c != 0));
+    }
 
     #[test]
     fn source_colors_keep_contrast_on_light_and_dark_cards() {

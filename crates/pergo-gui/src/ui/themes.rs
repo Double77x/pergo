@@ -6,7 +6,11 @@
 //!   `colors` map). Theme colors are mapped to the Pergo [`Palette`].
 //! - Flat Pergo themes: `{ "name": "...", "background": "#...", "card": "#...",
 //!   "overlay": "#...", "text": "#...", "accent": "#...", "danger": "#...",
-//!   "success": "#..." }`. Missing keys keep the built-in values.
+//!   "success": "#..." }`. Missing keys keep the built-in values. Optional
+//!   `dataCode`, `dataToolchain`, `dataApps`, `dataSystem`, `dataSynced`,
+//!   `dataGit`, `dataMedia`, `dataDocuments`, `dataCache`,
+//!   `dataAgentScratch` and `dataOther` keys set treemap data colours;
+//!   unset slots derive from the theme anchors.
 
 use super::theme_data::{
     BASE_DARK, BASE_LIGHT, BUILTIN_THEMES, BuiltinThemeSpec, CARD_KEYS, DANGER_KEYS, GROUND_KEYS,
@@ -28,6 +32,26 @@ pub const DEFAULT_THEME_NAME: &str = "Default";
 /// a path on disk and [`load_theme_with_kind`] resolves it from the table.
 pub const BUILTIN_PREFIX: &str = "builtin:";
 
+/// Flat-theme treemap data colour keys, in `Category::index` order.
+const DATA_KEYS: [[&str; 2]; 16] = [
+    ["dataCode", "data_code"],
+    ["dataToolchain", "data_toolchain"],
+    ["dataApps", "data_apps"],
+    ["dataSystem", "data_system"],
+    ["dataSynced", "data_synced"],
+    ["dataGit", "data_git"],
+    ["dataMedia", "data_media"],
+    ["dataDocuments", "data_documents"],
+    ["dataCache", "data_cache"],
+    ["dataAgentScratch", "data_agent_scratch"],
+    ["dataOther", "data_other"],
+    ["dataGames", "data_games"],
+    ["dataPhotos", "data_photos"],
+    ["dataVirtualMachines", "data_virtual_machines"],
+    ["dataDownloads", "data_downloads"],
+    ["dataBackups", "data_backups"],
+];
+
 fn builtin_palette(spec: &BuiltinThemeSpec) -> Palette {
     finalize_palette(Palette {
         ground: spec.ground,
@@ -39,6 +63,7 @@ fn builtin_palette(spec: &BuiltinThemeSpec) -> Palette {
         danger: spec.danger,
         on_danger: spec.on_danger,
         synced: spec.synced,
+        data_colors: [0; 16],
         card_alpha: Palette::default_card_alpha(false),
         frame_alpha: Palette::default_frame_alpha(false),
     })
@@ -744,6 +769,15 @@ fn finalize_palette(mut p: Palette) -> Palette {
     p.on_danger = fg;
     p.danger = bg;
     p.synced = ensure_contrast(p.synced, p.ground, 4.5);
+    // Treemap data colours: keep explicit slots (flat themes), derive
+    // the rest from the finished anchors so every theme's data
+    // palette sits in its own hue family.
+    let derived = Palette::derive_data_colors(p.signal, p.danger, p.synced, light);
+    for (slot, fallback) in p.data_colors.iter_mut().zip(derived) {
+        if *slot == 0 {
+            *slot = fallback;
+        }
+    }
     p
 }
 
@@ -809,6 +843,7 @@ fn palette_from_vscode(raw: &RawTheme, kind_hint: Option<&str>) -> Palette {
         danger,
         on_danger: best_on(danger),
         synced,
+        data_colors: [0; 16],
         card_alpha: Palette::default_card_alpha(false),
         frame_alpha: Palette::default_frame_alpha(false),
     })
@@ -862,6 +897,12 @@ fn load_flat_theme(obj: &Map<String, Value>, fallback_name: &str) -> Result<Load
     let on_danger =
         get(&["onDanger", "on_danger", "dangerForeground"]).unwrap_or_else(|| best_on(danger));
     let synced = get(&["synced", "success"]).unwrap_or(default.synced);
+    // Optional treemap data colours per category (Category::index
+    // order); missing slots derive in finalize_palette.
+    let mut data_colors = [0u32; 16];
+    for (slot, keys) in data_colors.iter_mut().zip(DATA_KEYS) {
+        *slot = get(&keys).unwrap_or(0);
+    }
     let name = obj
         .get("name")
         .and_then(Value::as_str)
@@ -878,6 +919,7 @@ fn load_flat_theme(obj: &Map<String, Value>, fallback_name: &str) -> Result<Load
             danger,
             on_danger,
             synced,
+            data_colors,
             card_alpha: Palette::default_card_alpha(light),
             frame_alpha: Palette::default_frame_alpha(light),
         }),
@@ -1433,6 +1475,11 @@ mod tests {
                 "{} synced on ground",
                 entry.name
             );
+            assert!(
+                p.data_colors.iter().all(|color| *color != 0),
+                "{} data colours derived",
+                entry.name
+            );
             assert_eq!(entry.swatch, Some((p.ground, p.signal)), "{}", entry.name);
             let expect_light = matches!(
                 entry.name.as_str(),
@@ -1499,6 +1546,29 @@ mod tests {
         let (palette, name) = super::effective_palette(&config);
         assert_eq!(name, "Nord");
         assert_eq!(palette.ground, 0x002e_3440);
+    }
+
+    #[test]
+    fn flat_theme_data_colours_override_and_derive() {
+        let obj = serde_json::json!({
+            "name": "Data Test",
+            "background": "#101012",
+            "accent": "#fb923c",
+            "dataCode": "#112233",
+            "data_cache": "#445566"
+        });
+        let loaded = super::load_flat_theme(
+            obj.as_object().unwrap_or_else(|| panic!("object")),
+            "fallback",
+        )
+        .unwrap_or_else(|e| panic!("flat theme: {e}"));
+        let colors = loaded.palette.data_colors;
+        assert_eq!(colors[0], 0x0011_2233, "explicit dataCode slot kept");
+        assert_eq!(colors[8], 0x0044_5566, "explicit data_cache slot kept");
+        assert!(
+            colors.iter().all(|color| *color != 0),
+            "unset slots derived: {colors:06x?}"
+        );
     }
 
     #[test]
