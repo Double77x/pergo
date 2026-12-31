@@ -11,6 +11,16 @@ pub fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// FNV-1a 64-bit hash of `bytes` (used for cache keys and names).
+pub fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
 /// Human-readable size such as `12.3 MB`.
 pub fn format_bytes(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
@@ -428,14 +438,14 @@ pub fn expand_env(input: &str) -> String {
 /// Byte and file count of a directory tree, ignoring links and unreadable
 /// entries. Top-level child folders are walked in parallel.
 pub fn dir_stats(root: &Path) -> (u64, usize) {
-    dir_stats_inner(root, false, true)
+    dir_stats_inner(root, false)
 }
 
 /// Byte and file count of a directory tree, also counting empty folders.
 /// Links and unreadable entries are ignored; the root folder itself is not
 /// counted.
 pub fn dir_stats_with_empty(root: &Path) -> (u64, usize) {
-    dir_stats_inner(root, true, true)
+    dir_stats_inner(root, true)
 }
 
 /// Walk one subtree whose root counts as a non-root folder for empty-folder
@@ -475,8 +485,8 @@ fn walk_subtree(root: &Path, count_empty: bool) -> (u64, usize) {
     (bytes, files + empty_dirs)
 }
 
-fn dir_stats_inner(root: &Path, count_empty: bool, parallel: bool) -> (u64, usize) {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+fn dir_stats_inner(root: &Path, count_empty: bool) -> (u64, usize) {
+    use rayon::prelude::*;
 
     // Read the root once: count its files here and collect child folders.
     let Ok(entries) = std::fs::read_dir(root) else {
@@ -502,7 +512,7 @@ fn dir_stats_inner(root: &Path, count_empty: bool, parallel: bool) -> (u64, usiz
         }
     }
 
-    if !parallel || child_dirs.len() < 2 {
+    if child_dirs.len() < 2 {
         for dir in &child_dirs {
             let (sub_bytes, sub_files) = walk_subtree(dir, count_empty);
             bytes += sub_bytes;
@@ -512,70 +522,29 @@ fn dir_stats_inner(root: &Path, count_empty: bool, parallel: bool) -> (u64, usiz
     }
 
     // Fan out over the top-level child folders. Each subtree root counts as
-    // a non-root folder, matching the sequential walk.
-    let workers = std::thread::available_parallelism()
-        .map_or(1, std::num::NonZero::get)
-        .min(8)
-        .min(child_dirs.len());
-    if workers < 2 {
-        for dir in &child_dirs {
-            let (sub_bytes, sub_files) = walk_subtree(dir, count_empty);
-            bytes += sub_bytes;
-            files += sub_files;
-        }
-        return (bytes, files);
-    }
-
-    let next = AtomicUsize::new(0);
-    let indexed = std::thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(workers);
-        for _ in 0..workers {
-            handles.push(scope.spawn(|| {
-                let mut sub_bytes = 0u64;
-                let mut sub_files = 0usize;
-                loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    if index >= child_dirs.len() {
-                        break;
-                    }
-                    let (part_bytes, part_files) = walk_subtree(&child_dirs[index], count_empty);
-                    sub_bytes += part_bytes;
-                    sub_files += part_files;
-                }
-                (sub_bytes, sub_files)
-            }));
-        }
-        let mut totals = (0u64, 0usize);
-        for handle in handles {
-            if let Ok((part_bytes, part_files)) = handle.join() {
-                totals.0 += part_bytes;
-                totals.1 += part_files;
-            }
-        }
-        totals
-    });
-    bytes += indexed.0;
-    files += indexed.1;
+    // a non-root folder, matching the sequential walk. Rayon shares one
+    // worker pool across nested callers, such as junk groups scanning at the
+    // same time.
+    let (sub_bytes, sub_files) = child_dirs
+        .par_iter()
+        .map(|dir| walk_subtree(dir, count_empty))
+        .reduce(|| (0u64, 0usize), |a, b| (a.0 + b.0, a.1 + b.1));
+    bytes += sub_bytes;
+    files += sub_files;
     (bytes, files)
 }
 
 /// Byte and file count of several directory trees in one shared parallel
 /// walk, calling `on_root_done(index, stats)` as each tree completes, in
 /// completion order. Counting rules match [`dir_stats`]: symlinks and
-/// unreadable entries are skipped. One work queue serves every tree, so a
-/// large tree cannot strand idle workers while small trees wait behind it.
+/// unreadable entries are skipped. Every tree runs as tasks in one shared
+/// Rayon scope, so a large tree cannot strand idle workers while small trees
+/// wait behind it.
 pub fn dir_stats_many<F>(roots: &[PathBuf], on_root_done: F)
 where
     F: Fn(usize, (u64, usize)) + Sync + Send,
 {
-    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-    use std::sync::{Condvar, Mutex};
-
-    struct Shared {
-        queue: Mutex<Vec<(usize, PathBuf)>>,
-        empty: Condvar,
-        pending: AtomicUsize,
-    }
+    use std::sync::atomic::{AtomicU64, AtomicUsize};
     if roots.is_empty() {
         return;
     }
@@ -585,94 +554,70 @@ where
         .collect();
     // Folders queued or being walked per root; a root is done at zero.
     let root_pending: Vec<AtomicUsize> = roots.iter().map(|_| AtomicUsize::new(1)).collect();
-    let shared = Shared {
-        queue: Mutex::new(
-            roots
-                .iter()
-                .enumerate()
-                .map(|(index, root)| (index, root.clone()))
-                .collect(),
-        ),
-        empty: Condvar::new(),
-        pending: AtomicUsize::new(roots.len()),
-    };
-    let workers = std::thread::available_parallelism()
-        .map_or(1, std::num::NonZero::get)
-        .min(8);
-    std::thread::scope(|scope| {
-        let shared = &shared;
-        let totals = &totals;
-        let root_pending = &root_pending;
-        let on_root_done = &on_root_done;
-        for _ in 0..workers {
-            scope.spawn(|| {
-                loop {
-                    let item = {
-                        let mut queue = shared
-                            .queue
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        loop {
-                            if let Some(item) = queue.pop() {
-                                break item;
-                            }
-                            if shared.pending.load(Ordering::Acquire) == 0 {
-                                return;
-                            }
-                            queue = shared
-                                .empty
-                                .wait(queue)
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        }
-                    };
-                    let (index, dir) = item;
-                    if let Ok(entries) = std::fs::read_dir(&dir) {
-                        for entry in entries.flatten() {
-                            let Ok(ft) = entry.file_type() else {
-                                continue;
-                            };
-                            if ft.is_symlink() {
-                                continue;
-                            }
-                            if ft.is_dir() {
-                                root_pending[index].fetch_add(1, Ordering::AcqRel);
-                                shared.pending.fetch_add(1, Ordering::AcqRel);
-                                let mut queue = shared
-                                    .queue
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                queue.push((index, entry.path()));
-                                shared.empty.notify_one();
-                            } else if ft.is_file()
-                                && let Ok(meta) = entry.metadata()
-                            {
-                                totals[index].0.fetch_add(meta.len(), Ordering::Relaxed);
-                                totals[index].1.fetch_add(1, Ordering::Relaxed);
-                            }
-                        }
-                    }
-                    if root_pending[index].fetch_sub(1, Ordering::AcqRel) == 1 {
-                        on_root_done(
-                            index,
-                            (
-                                totals[index].0.load(Ordering::Acquire),
-                                totals[index].1.load(Ordering::Acquire),
-                            ),
-                        );
-                    }
-                    if shared.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
-                        // Notify under the queue lock so a waiter cannot miss
-                        // the final wakeup between checking and sleeping.
-                        let _queue = shared
-                            .queue
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        shared.empty.notify_all();
-                    }
-                }
+    rayon::in_place_scope(|scope| {
+        for (index, root) in roots.iter().enumerate() {
+            let dir = root.clone();
+            let totals = &totals;
+            let root_pending = &root_pending;
+            let on_root_done = &on_root_done;
+            scope.spawn(move |scope| {
+                count_root_dir(scope, index, &dir, totals, root_pending, on_root_done);
             });
         }
     });
+}
+
+/// Count one directory of a [`dir_stats_many`] root and spawn its child
+/// folders as rayon tasks. Totals batch per directory, then the root callback
+/// runs when its last folder finishes.
+fn count_root_dir<'scope, F>(
+    scope: &rayon::Scope<'scope>,
+    index: usize,
+    dir: &Path,
+    totals: &'scope [(std::sync::atomic::AtomicU64, std::sync::atomic::AtomicUsize)],
+    root_pending: &'scope [std::sync::atomic::AtomicUsize],
+    on_root_done: &'scope F,
+) where
+    F: Fn(usize, (u64, usize)) + Sync + Send,
+{
+    use std::sync::atomic::Ordering;
+    let (mut dir_bytes, mut dir_files) = (0u64, 0usize);
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        let mut children = Vec::new();
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                children.push(entry.path());
+            } else if ft.is_file()
+                && let Ok(meta) = entry.metadata()
+            {
+                dir_bytes += meta.len();
+                dir_files += 1;
+            }
+        }
+        for child in children {
+            root_pending[index].fetch_add(1, Ordering::AcqRel);
+            scope.spawn(move |scope| {
+                count_root_dir(scope, index, &child, totals, root_pending, on_root_done);
+            });
+        }
+    }
+    totals[index].0.fetch_add(dir_bytes, Ordering::Relaxed);
+    totals[index].1.fetch_add(dir_files, Ordering::Relaxed);
+    if root_pending[index].fetch_sub(1, Ordering::AcqRel) == 1 {
+        on_root_done(
+            index,
+            (
+                totals[index].0.load(Ordering::Acquire),
+                totals[index].1.load(Ordering::Acquire),
+            ),
+        );
+    }
 }
 
 /// Case-insensitive `*` and `?` wildcard match for file names.
@@ -954,6 +899,71 @@ pub fn recycle_path(path: &Path) -> Result<(), String> {
     delete_path_permanent(path)
 }
 
+/// Move a file or folder to the Recycle Bin, returning an error when the
+/// shell operation fails. Unlike [`recycle_path`], this never falls back
+/// to permanent delete, so callers that recycle user-marked items can
+/// promise that nothing is destroyed when recycling fails.
+/// Path spelling for shell file operations: the shell namespace
+/// rejects `\\?\` verbatim prefixes (error 124), which canonicalized
+/// paths carry, so strip them (with `\\?\UNC\` becoming `\\`).
+#[cfg(windows)]
+fn shell_path(path: &Path) -> std::path::PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return std::path::PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        return std::path::PathBuf::from(rest);
+    }
+    path.to_path_buf()
+}
+
+pub fn recycle_only(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::Shell::{
+            FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+            SHFILEOPSTRUCTW, SHFileOperationW,
+        };
+        use windows::core::PCWSTR;
+        let target = shell_path(path);
+        let mut wide_path: Vec<u16> = target.as_os_str().encode_wide().collect();
+        wide_path.push(0);
+        wide_path.push(0);
+        let flags =
+            (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_SILENT.0 | FOF_NOERRORUI.0) as u16;
+        let mut op = SHFILEOPSTRUCTW {
+            hwnd: HWND::default(),
+            wFunc: FO_DELETE,
+            pFrom: PCWSTR(wide_path.as_ptr()),
+            fFlags: flags,
+            ..Default::default()
+        };
+        let res = {
+            #[allow(unsafe_code)]
+            unsafe {
+                SHFileOperationW(&raw mut op)
+            }
+        };
+        if res == 0 && !op.fAnyOperationsAborted.as_bool() {
+            return Ok(());
+        }
+        let detail = if res != 0 {
+            std::io::Error::from_raw_os_error(res).to_string()
+        } else {
+            "the shell operation was cancelled".to_string()
+        };
+        return Err(format!("could not recycle {} ({detail})", path.display()));
+    }
+    #[allow(unreachable_code)]
+    Err(format!(
+        "recycling is not available on this platform: {}",
+        path.display()
+    ))
+}
+
 #[allow(clippy::permissions_set_readonly_false)]
 fn clear_readonly(path: &Path) -> std::io::Result<()> {
     let meta = std::fs::symlink_metadata(path)?;
@@ -970,10 +980,18 @@ fn clear_readonly(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Delete a file or folder without using the Recycle Bin.
-pub fn delete_path_permanent(path: &Path) -> Result<(), String> {
+/// Delete one entry (file, symlink, or folder tree) sequentially,
+/// clearing read-only attributes and retrying once on failure. This
+/// is the per-worker unit of [`delete_path_permanent`].
+fn delete_entry_sequential(path: &Path) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("could not delete {}: {e}", path.display()))?;
     let remove = || {
-        if path.is_dir() {
+        if meta.file_type().is_symlink() {
+            // A directory symlink/junction removes as a link, never
+            // by descending into its target.
+            std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path))
+        } else if meta.is_dir() {
             std::fs::remove_dir_all(path)
         } else {
             std::fs::remove_file(path)
@@ -988,6 +1006,116 @@ pub fn delete_path_permanent(path: &Path) -> Result<(), String> {
             Err(format!("could not delete {}: {first}", path.display()))
         }
     }
+}
+
+/// Delete a file or folder without using the Recycle Bin.
+///
+/// Folder contents are deleted in parallel: the tree is expanded to
+/// a frontier of at least a few tasks per worker (descending
+/// single-child chains so one huge subfolder still splits), then
+/// workers pull tasks and delete each subtree sequentially.
+/// `remove_dir_all` on a huge cache (the npx exec cache can hold a
+/// hundred thousand files) is syscall-bound, so this is several
+/// times faster on multicore machines. Symlinks are removed as
+/// links, never followed. Deletion stops between tasks when the
+/// cooperative cancel flag is set, returning `Err("stopped")`.
+pub fn delete_path_permanent(path: &Path) -> Result<(), String> {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) => return Err(format!("could not delete {}: {e}", path.display())),
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return delete_entry_sequential(path);
+    }
+    let workers = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .min(16);
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return delete_entry_sequential(path);
+    };
+    let mut tasks: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    if workers <= 1 || tasks.len() < 2 {
+        for task in &tasks {
+            if crate::base::cancel::is_cancelled() {
+                return Err("stopped".to_string());
+            }
+            delete_entry_sequential(task)?;
+        }
+        return std::fs::remove_dir(path)
+            .map_err(|e| format!("could not delete {}: {e}", path.display()));
+    }
+    // Expand the frontier: replace a real directory task with its
+    // children until there are enough tasks to keep every worker
+    // busy, or expansion stops making progress. Bounded so the
+    // expansion itself never walks a huge tree.
+    let target = workers.saturating_mul(8);
+    // Directories replaced by their children during expansion: they
+    // are empty once the workers finish and are removed below,
+    // deepest first (expansion order is parent-before-child).
+    let mut expanded_dirs: Vec<PathBuf> = Vec::new();
+    let mut expansions = 0usize;
+    while tasks.len() < target && expansions < 256 {
+        let Some(position) = tasks.iter().position(|task| {
+            !crate::base::cancel::is_cancelled()
+                && std::fs::symlink_metadata(task)
+                    .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink())
+        }) else {
+            break;
+        };
+        let dir = tasks.remove(position);
+        if let Ok(children) = std::fs::read_dir(&dir) {
+            let children: Vec<PathBuf> = children.flatten().map(|entry| entry.path()).collect();
+            if children.is_empty() {
+                tasks.push(dir);
+                break;
+            }
+            expansions += 1;
+            expanded_dirs.push(dir);
+            tasks.extend(children);
+        } else {
+            tasks.push(dir);
+            break;
+        }
+    }
+    let next = AtomicUsize::new(0);
+    let failures: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..workers.min(tasks.len().max(1)) {
+            scope.spawn(|| {
+                loop {
+                    if crate::base::cancel::is_cancelled() {
+                        if let Ok(mut failed) = failures.lock() {
+                            failed.push("stopped".to_string());
+                        }
+                        break;
+                    }
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(task) = tasks.get(index) else {
+                        break;
+                    };
+                    if let Err(error) = delete_entry_sequential(task)
+                        && let Ok(mut failed) = failures.lock()
+                    {
+                        failed.push(error);
+                    }
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().unwrap_or_default();
+    if failures.iter().any(|failure| failure == "stopped") {
+        return Err("stopped".to_string());
+    }
+    if let Some(first) = failures.into_iter().next() {
+        return Err(first);
+    }
+    for dir in expanded_dirs.iter().rev() {
+        std::fs::remove_dir(dir).map_err(|e| format!("could not delete {}: {e}", dir.display()))?;
+    }
+    std::fs::remove_dir(path).map_err(|e| format!("could not delete {}: {e}", path.display()))
 }
 
 /// Total size in bytes and item count in the Windows Recycle Bin.
@@ -1109,6 +1237,54 @@ fn write_json_file(dest: &Path, write: impl FnOnce(std::fs::File) -> bool) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn shell_path_strips_verbatim_prefixes() {
+        assert_eq!(
+            shell_path(Path::new(r"\\?\C:\Users\Dan\file.txt")),
+            PathBuf::from(r"C:\Users\Dan\file.txt")
+        );
+        assert_eq!(
+            shell_path(Path::new(r"\\?\UNC\server\share\file.txt")),
+            PathBuf::from(r"\\server\share\file.txt")
+        );
+        assert_eq!(
+            shell_path(Path::new(r"C:\plain\file.txt")),
+            PathBuf::from(r"C:\plain\file.txt")
+        );
+    }
+
+    #[test]
+    fn delete_path_permanent_removes_a_wide_tree() {
+        let _guard = crate::base::cancel::TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::base::cancel::reset();
+        let base = std::env::temp_dir().join(format!("pergo-delete-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        // Wide tree like the npx exec cache: many top-level folders,
+        // each with nested files, plus one loose file at the top.
+        for index in 0..24 {
+            let dir = base.join(format!("entry-{index}")).join("nested");
+            assert!(std::fs::create_dir_all(&dir).is_ok());
+            assert!(std::fs::write(dir.join("payload.bin"), b"payload").is_ok());
+            assert!(std::fs::write(base.join(format!("entry-{index}/top.txt")), b"top").is_ok());
+        }
+        assert!(std::fs::write(base.join("loose.bin"), b"loose").is_ok());
+        let result = delete_path_permanent(&base);
+        assert!(matches!(result, Ok(())), "{result:?}");
+        assert!(!base.exists());
+        let _ = std::fs::remove_dir_all(&base);
+        crate::base::cancel::reset();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recycle_only_errors_without_deleting_for_missing_paths() {
+        let missing = Path::new(r"C:\pergo-test-definitely-absent-7f3a9\file.bin");
+        assert!(recycle_only(missing).is_err());
+    }
 
     #[test]
     fn estimates_progress_from_expected_duration() {

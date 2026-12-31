@@ -5388,6 +5388,7 @@ name = "pergo-core"
 version = "0.3.3"
 dependencies = [
  "aho-corasick",
+ "rayon",
  "serde",
  "serde_json",
  "ureq",

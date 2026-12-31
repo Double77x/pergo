@@ -18,6 +18,7 @@ workspace = true
 
 [dependencies]
 aho-corasick.workspace = true
+rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ureq.workspace = true

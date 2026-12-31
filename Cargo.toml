@@ -56,6 +56,7 @@ pergo-gui = { version = "0.3.3", path = "crates/pergo-gui" }
 pergo-tui = { version = "0.3.3", path = "crates/pergo-tui" }
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 raw-window-handle = "0.6"
+rayon = "1"
 png = "0.18"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
