@@ -100,13 +100,14 @@ impl PergoApp {
                 }
             }
             Tab::Tools => self.ensure_tool_page(self.tool_page),
+            Tab::DiskUsage => self.ensure_disk_scan(),
             Tab::Runtimes => self.ensure_runtimes_scan(),
             Tab::Updates | Tab::Install => {}
         }
         cx.notify();
     }
 
-    pub(in crate::gui) fn refresh(&mut self) {
+    pub(in crate::gui) fn refresh(&mut self, cx: &mut Context<Self>) {
         match self.tab {
             Tab::Updates => {
                 if self.mode == Mode::Scanning {
@@ -136,6 +137,11 @@ impl PergoApp {
             Tab::Install => {}
             Tab::Autorun => self.refresh_autorun(),
             Tab::Tools => self.refresh_tool_page(),
+            Tab::DiskUsage => {
+                self.disk.drives_loaded = false;
+                self.refresh_drives();
+                self.start_disk_scan(cx, true);
+            }
             Tab::Runtimes => self.refresh_runtimes(),
         }
     }
@@ -146,7 +152,7 @@ impl PergoApp {
         if self.modal.is_some() {
             return;
         }
-        self.refresh();
+        self.refresh(cx);
         cx.notify();
     }
 

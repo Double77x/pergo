@@ -39,6 +39,13 @@ fn queued_actions_overlap(a: &QueuedAction, b: &QueuedAction) -> bool {
         (QueuedKind::UninstallInstalled(x), QueuedKind::UninstallInstalled(y)) => x
             .iter()
             .any(|p| y.iter().any(|q| p.source == q.source && p.id == q.id)),
+        (QueuedKind::SwapManager { item: x, .. }, QueuedKind::SwapManager { item: y, .. }) => {
+            x.source == y.source && x.id == y.id
+        }
+        (QueuedKind::SwapManager { item: x, .. }, QueuedKind::UninstallInstalled(y))
+        | (QueuedKind::UninstallInstalled(y), QueuedKind::SwapManager { item: x, .. }) => {
+            y.iter().any(|q| q.source == x.source && q.id == x.id)
+        }
         (QueuedKind::InstallOne(x), QueuedKind::InstallOne(y)) => {
             x.source == y.source && x.id == y.id
         }
@@ -349,6 +356,15 @@ impl PergoApp {
                     }
                 }
             }
+            QueuedKind::SwapManager { item, .. } => {
+                if let Some(row) = self
+                    .installed
+                    .iter_mut()
+                    .find(|row| row.source == item.source && row.id == item.id)
+                {
+                    row.selected = false;
+                }
+            }
             _ => {}
         }
     }
@@ -376,6 +392,7 @@ impl PergoApp {
                 QueuedKind::UninstallInstalled(items) => items
                     .iter()
                     .any(|item| item.source == source && item.id == id),
+                QueuedKind::SwapManager { item, .. } => item.source == source && item.id == id,
                 _ => false,
             })
             .map(|idx| idx + 1)
@@ -447,7 +464,7 @@ impl PergoApp {
     }
 
     /// 1-based place of a broken entry in the waiting queue.
-    fn queue_position_broken(&self, registry_key: &str) -> Option<usize> {
+    pub(in crate::gui) fn queue_position_broken(&self, registry_key: &str) -> Option<usize> {
         self.queue
             .iter()
             .position(|action| match &action.kind {
@@ -558,6 +575,12 @@ impl PergoApp {
             QueuedKind::BrokenDelete(entries) => entries
                 .iter()
                 .any(|entry| self.queue_position_broken(&entry.registry_key).is_some()),
+            QueuedKind::SwapManager { item, .. } => {
+                running(&item.source, &item.id)
+                    || self
+                        .queue_position_installed(&item.source, &item.id)
+                        .is_some()
+            }
             _ => false,
         }
     }
@@ -692,6 +715,12 @@ impl PergoApp {
             QueuedKind::BrokenDelete(entries) => {
                 self.start_broken_delete_items(entries, cx);
             }
+            QueuedKind::DiskDelete { targets, permanent } => {
+                self.start_disk_delete_items(targets, permanent, cx);
+            }
+            QueuedKind::SwapManager { item, target } => {
+                self.start_swap_manager(*item, target, cx);
+            }
         }
     }
 }
@@ -736,6 +765,46 @@ mod tests {
             kind: QueuedKind::UninstallPackage(pkg("ruff")),
         };
         assert!(queued_actions_overlap(&ruff, &uninstall));
+    }
+
+    #[test]
+    fn queued_overlap_detects_same_swap_row() {
+        use pergo_core::base::model::InstalledItem;
+        let swap = |id: &str, target: &str| QueuedAction {
+            label: format!("Move {id} to {target}"),
+            kind: QueuedKind::SwapManager {
+                item: Box::new(InstalledItem {
+                    source: "npm".to_string(),
+                    id: id.to_string(),
+                    ..InstalledItem::default()
+                }),
+                target: target.to_string(),
+            },
+        };
+        assert!(queued_actions_overlap(
+            &swap("typescript", "pnpm"),
+            &swap("typescript", "bun")
+        ));
+        assert!(!queued_actions_overlap(
+            &swap("typescript", "pnpm"),
+            &swap("vitest", "pnpm")
+        ));
+        let uninstall = QueuedAction {
+            label: "Uninstall typescript".to_string(),
+            kind: QueuedKind::UninstallInstalled(vec![InstalledItem {
+                source: "npm".to_string(),
+                id: "typescript".to_string(),
+                ..InstalledItem::default()
+            }]),
+        };
+        assert!(queued_actions_overlap(
+            &swap("typescript", "pnpm"),
+            &uninstall
+        ));
+        assert!(queued_actions_overlap(
+            &uninstall,
+            &swap("typescript", "pnpm")
+        ));
     }
 
     fn runtime_action(tool: &str, action: RuntimeAction) -> QueuedAction {

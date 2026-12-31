@@ -86,13 +86,18 @@ impl PergoApp {
 
     /// Ask the running job or scan to stop and kill its child process tree.
     pub(in crate::gui) fn stop_job(&mut self, cx: &mut Context<Self>) {
-        let active =
-            self.mode == Mode::Updating || self.mode == Mode::Scanning || self.installed_scanning;
+        let active = self.mode == Mode::Updating
+            || self.mode == Mode::Scanning
+            || self.installed_scanning
+            || self.disk.scanning;
         if !active {
             return;
         }
         self.stop_requested = true;
         cancel::stop();
+        if self.disk.scanning {
+            self.disk_stop_scans();
+        }
         let message = if self.mode == Mode::Updating {
             "Stopping current job..."
         } else {

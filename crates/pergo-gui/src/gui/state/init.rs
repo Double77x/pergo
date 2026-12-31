@@ -56,12 +56,24 @@ impl PergoApp {
         let cached_installed = cache.as_ref().is_some_and(|c| !c.installed.is_empty());
         scan::spawn_scan_gui(tx.clone(), enabled);
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search..."));
-        let sub = cx.subscribe_in(&filter, window, |this: &mut Self, state, event, _, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.filter_text = state.read(cx).value().to_string();
-                cx.notify();
-            }
-        });
+        let sub =
+            cx.subscribe_in(
+                &filter,
+                window,
+                |this: &mut Self, state, event, _, cx| match event {
+                    InputEvent::Change => {
+                        this.filter_text = state.read(cx).value().to_string();
+                        if this.filter_text.trim().is_empty() {
+                            this.disk.match_only = false;
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } if this.tab == Tab::DiskUsage => {
+                        this.disk_toggle_match_only(cx);
+                    }
+                    _ => {}
+                },
+            );
         let install_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Search enabled package managers to install")
         });
@@ -270,6 +282,7 @@ impl PergoApp {
             supply_chain_subs.push(sub);
             supply_chain_days_vec.push(seeded_days);
         }
+        let disk_state = super::super::disk_view::DiskUsageState::new(&config);
         let mut app = Self {
             packages: Vec::new(),
             packages_generation: 0,
@@ -317,6 +330,7 @@ impl PergoApp {
             junk: Vec::new(),
             junk_scanned: false,
             cache_stats: HashMap::new(),
+            cache_dirs: HashMap::new(),
             cache_stats_in_flight: 0,
             cache_stats_loaded: false,
             cache_stats_rescan: false,
@@ -427,6 +441,8 @@ impl PergoApp {
             broken_scanned: false,
             broken_scanning: false,
             cleaner_job: None,
+            disk: disk_state,
+            disk_focus: cx.focus_handle(),
             preview_index: 0,
             stop_requested: false,
             busy: None,

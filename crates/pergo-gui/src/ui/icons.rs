@@ -1302,11 +1302,10 @@ fn icon_cache_dir() -> Option<PathBuf> {
 /// support, or miss a cross-source or PATH match), at the cost of one
 /// re-extraction per icon.
 fn icon_cache_file(key: &str, extension: &str) -> Option<PathBuf> {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in b"v6:".iter().copied().chain(key.bytes()) {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
+    let mut bytes = Vec::with_capacity(3 + key.len());
+    bytes.extend_from_slice(b"v6:");
+    bytes.extend_from_slice(key.as_bytes());
+    let hash = pergo_core::base::util::fnv1a64(&bytes);
     Some(icon_cache_dir()?.join(format!("{hash:016x}.{extension}")))
 }
 

@@ -29,7 +29,8 @@ use std::rc::Rc;
 /// Rail icon for one junk category.
 fn junk_category_icon(cat: JunkCategory) -> AnyElement {
     let icon = match cat {
-        JunkCategory::UserTemp => AssetIconName::FolderOpen,
+        JunkCategory::UserTemp | JunkCategory::ProfileCache => AssetIconName::FolderOpen,
+        JunkCategory::DevCache => AssetIconName::Code,
         JunkCategory::WindowsTemp | JunkCategory::ExplorerCache => AssetIconName::Monitor,
         JunkCategory::BrowserCache => AssetIconName::Globe,
         JunkCategory::CrashDumps | JunkCategory::ShaderCache => AssetIconName::Boxes,
@@ -257,19 +258,14 @@ impl PergoApp {
         };
         let mut right = div().flex_none().flex().items_center().gap(px(8.));
         if updating {
-            right = right
-                .child(theme::progress(self.overall_frac(), px(120.)))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(rems(0.75))
-                        .text_color(theme::text_subtle())
-                        .child(format!(
-                            "{}/{}",
-                            util::format_count(self.progress.0),
-                            util::format_count(self.progress.1)
-                        )),
-                );
+            let frac = self.overall_frac();
+            right = right.child(theme::progress(frac, px(120.))).child(
+                div()
+                    .flex_none()
+                    .text_size(rems(0.75))
+                    .text_color(theme::text_subtle())
+                    .child(util::format_percent(frac)),
+            );
         } else {
             right = right.child(selected_pill(selected_label, selected_count > 0));
         }
@@ -575,7 +571,7 @@ impl PergoApp {
         };
         let ctx_open_path = match key {
             CacheRowKey::Junk(i) => self.junk.get(*i).and_then(|g| g.paths.first().cloned()),
-            CacheRowKey::Manager(_) => None,
+            CacheRowKey::Manager(name) => self.cache_location(name),
         };
         let ctx_paths = match key {
             CacheRowKey::Junk(i) => self.junk.get(*i).filter(|g| !g.paths.is_empty()).map(|g| {
@@ -585,7 +581,16 @@ impl PergoApp {
                     .collect::<Vec<_>>()
                     .join("\r\n")
             }),
-            CacheRowKey::Manager(_) => None,
+            CacheRowKey::Manager(name) => self
+                .cache_dirs
+                .get(name)
+                .filter(|dirs| !dirs.is_empty())
+                .map(|dirs| {
+                    dirs.iter()
+                        .map(|p| p.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join("\r\n")
+                }),
         };
         let ctx_command = ctx_manager
             .as_deref()
@@ -620,6 +625,8 @@ impl PergoApp {
                     }),
                 );
                 if let Some(path) = ctx_open_path.clone() {
+                    let disk_path = path.clone();
+                    let disk_is_dir = path.is_dir();
                     let open_app = app.clone();
                     menu = menu.item(
                         menu_item(AssetIconName::FolderOpen, "Open location").on_click(
@@ -632,6 +639,19 @@ impl PergoApp {
                             },
                         ),
                     );
+                    if disk_is_dir {
+                        let disk_app = app.clone();
+                        menu = menu.item(
+                            menu_item(AssetIconName::ChartPie, "Explore in Disk usage").on_click(
+                                move |_, _, cx| {
+                                    let path = disk_path.clone();
+                                    let _ = disk_app.update(cx, |this, cx| {
+                                        this.open_disk_usage(path, cx);
+                                    });
+                                },
+                            ),
+                        );
+                    }
                 }
                 let name_app = app.clone();
                 let name_text = ctx_name.clone();
@@ -667,10 +687,7 @@ impl PergoApp {
                         },
                     ));
                 }
-                menu.separator().item(
-                    menu_item(AssetIconName::FolderOpen, "Open data folder")
-                        .on_click(|_, _, _| crate::ui::widgets::open_config_folder()),
-                )
+                menu
             })
             .child(table_cells(
                 ("cache-cb", pos),

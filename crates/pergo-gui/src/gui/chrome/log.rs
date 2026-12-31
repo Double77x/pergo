@@ -35,21 +35,13 @@ fn log_line_height(entry: &LogLine) -> f32 {
     base * theme::font_scale()
 }
 
-/// Text beside a job item's progress bar: a percent when the worker reports
-/// one or there is duration history to estimate from, else the item's `x/y`
-/// position in the job.
-fn item_progress_label(has_history: bool, fraction: f32, cur: usize, tot: usize) -> String {
-    if has_history {
-        util::format_percent(fraction)
-    } else if tot > 0 {
-        format!(
-            "{}/{}",
-            util::format_count(cur.saturating_add(1).min(tot)),
-            util::format_count(tot)
-        )
-    } else {
-        "…".to_string()
-    }
+/// Text beside a job item's progress bar: always a percent, like
+/// every other progress readout. The fraction is the worker's own
+/// report or the elapsed-time estimate (history-based when there is
+/// history, the indeterminate creep otherwise), so a single-item
+/// cache clear shows a rising percent instead of `0/1`.
+fn item_progress_label(fraction: f32) -> String {
+    util::format_percent(fraction)
 }
 
 impl PergoApp {
@@ -65,7 +57,6 @@ impl PergoApp {
         let can_stop =
             self.mode == Mode::Updating || self.mode == Mode::Scanning || self.installed_scanning;
         let has_log = !self.session_log.is_empty();
-        let (cur, tot) = self.progress;
         let summary = if busy {
             self.current_job_item().map_or_else(
                 || "Working…".to_string(),
@@ -157,10 +148,10 @@ impl PergoApp {
                         // No reported fraction: estimate from elapsed time
                         // against this operation's recent durations, or creep
                         // while there is no history yet.
-                        let (f, has_history) = self
+                        let (f, _has_history) = self
                             .current_item_estimate()
                             .unwrap_or((util::indeterminate_fraction(0), false));
-                        let label = item_progress_label(has_history, f, cur, tot);
+                        let label = item_progress_label(f);
                         header = header.child(theme::progress(f, px(90.))).child(
                             div()
                                 .flex_none()
@@ -180,19 +171,14 @@ impl PergoApp {
                     }
                 }
             } else {
-                header = header
-                    .child(theme::progress(self.overall_frac(), px(120.)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(theme::FS_12)
-                            .text_color(theme::text_subtle())
-                            .child(format!(
-                                "{}/{}",
-                                util::format_count(cur),
-                                util::format_count(tot)
-                            )),
-                    );
+                let frac = self.overall_frac();
+                header = header.child(theme::progress(frac, px(120.))).child(
+                    div()
+                        .flex_none()
+                        .text_size(theme::FS_12)
+                        .text_color(theme::text_subtle())
+                        .child(util::format_percent(frac)),
+                );
             }
         } else if self.log_copied {
             header = header.child(
@@ -429,10 +415,11 @@ mod tests {
     }
 
     #[test]
-    fn item_progress_label_uses_percent_or_item_count() {
-        assert_eq!(item_progress_label(true, 0.456, 0, 2), "46%");
-        assert_eq!(item_progress_label(false, 0.1, 0, 2), "1/2");
-        assert_eq!(item_progress_label(false, 0.1, 1, 2), "2/2");
-        assert_eq!(item_progress_label(false, 0.1, 0, 0), "…");
+    fn item_progress_label_is_always_a_percent() {
+        assert_eq!(item_progress_label(0.456), "46%");
+        assert_eq!(item_progress_label(0.0), "0%");
+        assert_eq!(item_progress_label(1.0), "100%");
+        // Out-of-range estimates clamp instead of printing `101%`.
+        assert_eq!(item_progress_label(1.5), "100%");
     }
 }

@@ -164,8 +164,14 @@ impl PergoApp {
                     );
                     self.set_status_and_log(summary);
                 }
-                AppMsg::CacheStat { name, bytes, files } => {
-                    self.cache_stats.insert(name, (bytes, files));
+                AppMsg::CacheStat {
+                    name,
+                    bytes,
+                    files,
+                    dirs,
+                } => {
+                    self.cache_stats.insert(name.clone(), (bytes, files));
+                    self.cache_dirs.insert(name, dirs);
                     self.cache_stats_in_flight = self.cache_stats_in_flight.saturating_sub(1);
                     if self.cache_stats_in_flight == 0 {
                         self.cache_stats_loaded = true;
@@ -461,6 +467,57 @@ impl PergoApp {
                     self.set_status_and_log(summary);
                     self.unrecoverable.clear();
                 }
+                AppMsg::DiskScanDone {
+                    scan_id,
+                    root,
+                    result,
+                } => {
+                    self.apply_disk_scan_done(scan_id, &root, result, cx);
+                }
+                AppMsg::DiskCacheLoaded { key, root, outcome } => {
+                    self.apply_disk_cache_loaded(&key, &root, outcome, cx);
+                }
+                AppMsg::DiskDeleteDone {
+                    ok,
+                    fail,
+                    bytes,
+                    permanent,
+                } => {
+                    let verb = if permanent { "Deleted" } else { "Recycled" };
+                    let suffix = if permanent { "permanently" } else { "" };
+                    let summary = if fail == 0 {
+                        format!(
+                            "{verb} {} {} {suffix} · {} freed.",
+                            util::format_count(ok),
+                            plural(ok, "item", "items"),
+                            util::format_bytes(bytes)
+                        )
+                    } else {
+                        format!(
+                            "{verb} {} {} {suffix} · {} freed, {} left alone.",
+                            util::format_count(ok),
+                            plural(ok, "item", "items"),
+                            util::format_bytes(bytes),
+                            util::format_count(fail)
+                        )
+                    };
+                    self.set_status_and_log(summary);
+                    let before = self.disk.free_before.take();
+                    self.disk.drives_loaded = false;
+                    self.refresh_drives();
+                    if ok > 0
+                        && let (Some(before), Some((label, _, free))) = (before, &self.disk.meter)
+                    {
+                        self.push_log(format!(
+                            "{} free space {} -> {}",
+                            label,
+                            util::format_bytes(before),
+                            util::format_bytes(*free)
+                        ));
+                    }
+                    // The rescan starts from the UpdateFinished arm,
+                    // after the cancel flag reset there.
+                }
                 AppMsg::ToolDone { name, ok, error } => {
                     if !self.stop_requested {
                         if ok {
@@ -634,6 +691,7 @@ impl PergoApp {
                             | JobKind::ReinstallPnpm
                             | JobKind::Reinstall
                             | JobKind::Install
+                            | JobKind::Swap
                     ) {
                         self.installed_loaded = false;
                     }
@@ -647,6 +705,7 @@ impl PergoApp {
                         JobKind::Uninstall => "Uninstall",
                         JobKind::Cache => "Cache clear",
                         JobKind::ReinstallPnpm | JobKind::Reinstall => "Reinstall",
+                        JobKind::Swap => "Move",
                         JobKind::Install => "Install",
                         JobKind::LeftoverDelete => "Leftover cleanup",
                         JobKind::Cleaner => "Cleaner",
@@ -656,6 +715,8 @@ impl PergoApp {
                         JobKind::Runtime => "Runtime action",
                         JobKind::Autorun => "Autorun action",
                         JobKind::BrokenDelete => "Broken entry delete",
+                        JobKind::DiskDelete => "Disk recycle",
+                        JobKind::DiskDeletePermanent => "Disk permanent delete",
                     };
                     if self.job == JobKind::Tool {
                         if stopped {
@@ -676,6 +737,7 @@ impl PergoApp {
                                 | JobKind::Install
                                 | JobKind::ReinstallPnpm
                                 | JobKind::Reinstall
+                                | JobKind::Swap
                         ) {
                             self.set_status_and_log(summary);
                         } else {
@@ -705,6 +767,15 @@ impl PergoApp {
                         self.runtimes_loading = true;
                         self.runtimes_pending = pergo_core::sources::runtimes::TOOL_IDS.len();
                         super::super::workers::spawn_runtime_scan(&self.tx);
+                    }
+                    // A finished recycle leaves the tree stale: rescan
+                    // the same root so sizes match the disk again. The
+                    // cancel flag was reset above, so the fresh scan
+                    // does not stop at its first directory.
+                    if matches!(self.job, JobKind::DiskDelete | JobKind::DiskDeletePermanent)
+                        && !stopped
+                    {
+                        self.start_disk_scan(cx, true);
                     }
                 }
             }

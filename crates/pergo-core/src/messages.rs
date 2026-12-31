@@ -10,11 +10,14 @@ use crate::base::model::{
     ThemeEntry,
 };
 use crate::cleanup::cleaner::CleanKind;
+use crate::cleanup::disk_usage::ScanOutcome;
+use crate::cleanup::disk_usage::cache::LoadedSnapshot;
 use crate::sources::catalog::InstallCandidate;
 use crate::sources::release::ReleaseInfo;
 use crate::sources::runtimes::{AvailableSection, RuntimeToolState};
 use crate::sources::supply_chain::PolicyStatus;
 use crate::sources::update::AppRelease;
+use std::path::PathBuf;
 
 /// Top-level job mode shared by the frontends: what the app is currently
 /// doing (scanning, ready, running a job, confirming, in settings).
@@ -112,11 +115,12 @@ pub enum AppMsg {
     AutorunLoaded(Vec<AutorunEntry>),
     /// Lazily computed installed sizes: ((source, id), size in KB) per row.
     InstalledSizes(Vec<((String, String), u64)>),
-    /// Byte and file count for one package manager cache.
+    /// Byte and file count plus cache folders for one package manager cache.
     CacheStat {
         name: String,
         bytes: u64,
         files: usize,
+        dirs: Vec<std::path::PathBuf>,
     },
     /// Installed theme list loaded from disk.
     Themes(Vec<ThemeEntry>),
@@ -226,4 +230,28 @@ pub enum AppMsg {
     AppUpdate(Result<AppRelease, String>),
     /// Result of downloading and starting the Pergo self-update.
     AppUpdateInstalled(Result<(), String>),
+    /// A Disk usage scan finished (or was stopped/failed). The `scan_id`
+    /// matches the request so stale completions can be dropped.
+    DiskScanDone {
+        scan_id: u64,
+        root: PathBuf,
+        result: Result<ScanOutcome, String>,
+    },
+    /// The saved Disk usage snapshot for a root finished loading on a
+    /// worker thread (see `cache::load_fresh`). `key` is the folded
+    /// root key; `outcome` is `None` when no valid snapshot exists.
+    DiskCacheLoaded {
+        key: String,
+        root: PathBuf,
+        outcome: Option<LoadedSnapshot>,
+    },
+    /// A Disk usage delete job finished: items removed, items left
+    /// alone, and their allocated bytes. `permanent` is true for the
+    /// permanent-delete mode (no Recycle Bin).
+    DiskDeleteDone {
+        ok: usize,
+        fail: usize,
+        bytes: u64,
+        permanent: bool,
+    },
 }

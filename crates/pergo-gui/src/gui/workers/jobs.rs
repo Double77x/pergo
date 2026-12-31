@@ -13,6 +13,7 @@ use pergo_core::cleanup::leftover;
 use pergo_core::managers;
 use pergo_core::messages::{AppMsg, ItemState};
 use pergo_core::sources::{cache, programs, store};
+use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 
 fn find_manager<'a>(
@@ -667,5 +668,98 @@ pub(in crate::gui) fn spawn_uninstall_installed(
         }
         let _ = tx.send(AppMsg::UpdateFinished { ok, fail });
         finish_cleanup(&tx, JobKind::Uninstall, &succeeded);
+    });
+}
+
+/// True when `path` equals or sits under one of `roots`, comparing
+/// normalised lowercase paths.
+fn path_under_any(path: &str, roots: &[PathBuf]) -> bool {
+    fn norm(text: &str) -> String {
+        text.replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase()
+    }
+    let path = norm(path);
+    roots.iter().any(|root| {
+        let root = norm(&root.to_string_lossy());
+        path == root || path.starts_with(&format!("{root}\\"))
+    })
+}
+
+/// Move one JS global install to another manager at the same version, then
+/// scan for leftovers from the old copy. Install runs first, so a failed
+/// target install leaves the original installed and no scan runs. No
+/// uninstall-history record is written: the package stays installed, just
+/// under the target manager. Scan results under the target's own install
+/// paths are dropped, since the scanner matches by name and the new copy
+/// has no registry entry to guard it. The Leftovers view opens only when
+/// the scan finds something.
+pub(in crate::gui) fn spawn_swap_manager(tx: Sender<AppMsg>, item: InstalledItem, target: String) {
+    std::thread::spawn(move || {
+        let cleanup = leftover::target_for(&item);
+        let label = display_name(&item.name, &item.id).to_string();
+        let source_pkg = installed_to_package(&item);
+        let _ = tx.send(AppMsg::UpdateProgress(format!(
+            "[1/1] Moving {label} from {} to {target}",
+            item.source
+        )));
+        send_item_state(&tx, &item.source, &item.id, ItemState::Running(None));
+        let tx_log = tx.clone();
+        let (run_source, run_id) = (item.source.clone(), item.id.clone());
+        let mut log = |line: String| {
+            if let Some(frac) = managers::parse_progress(&line) {
+                let _ = tx_log.send(AppMsg::UpdateItem {
+                    source: run_source.clone(),
+                    id: run_id.clone(),
+                    state: ItemState::Running(Some(frac)),
+                });
+            }
+            send_output(&tx_log, &line);
+        };
+        match managers::move_package(&source_pkg, &target, &mut log) {
+            Ok(()) => {
+                send_item_state(&tx, &item.source, &item.id, ItemState::Done);
+                let _ = tx.send(AppMsg::UpdateProgress(format!(
+                    "Moved {label} from {} to {target}",
+                    item.source
+                )));
+                let _ = tx.send(AppMsg::Updated {
+                    source: item.source.clone(),
+                    id: item.id.clone(),
+                });
+                let _ = tx.send(AppMsg::Updated {
+                    source: target.clone(),
+                    id: item.id.clone(),
+                });
+                let _ = tx.send(AppMsg::UpdateProgress("PROGRESS 1/1".to_string()));
+                let _ = tx.send(AppMsg::UpdateFinished { ok: 1, fail: 0 });
+                let target_paths = leftover::source_paths(&target, &item.id);
+                let mut found = leftover::scan_targets(&[cleanup]);
+                found.retain(|found| !path_under_any(&found.path, &target_paths));
+                if found.is_empty() {
+                    let _ = tx.send(AppMsg::UpdateProgress(format!(
+                        "No leftover items found for {label}."
+                    )));
+                } else {
+                    let _ = tx.send(AppMsg::LeftoversStarted {
+                        names: vec![item.name.clone()],
+                    });
+                    let _ = tx.send(AppMsg::LeftoversDone(found));
+                }
+            }
+            Err(e) => {
+                if cancel::is_cancelled() {
+                    let _ = tx.send(AppMsg::UpdateProgress(format!("Stopped at {label}.")));
+                } else {
+                    let _ = tx.send(AppMsg::UpdateProgress(format!(
+                        "Failed to move {label} from {} to {target}: {e}",
+                        item.source
+                    )));
+                }
+                send_item_state(&tx, &item.source, &item.id, ItemState::Failed);
+                let _ = tx.send(AppMsg::UpdateProgress("PROGRESS 1/1".to_string()));
+                let _ = tx.send(AppMsg::UpdateFinished { ok: 0, fail: 1 });
+            }
+        }
     });
 }

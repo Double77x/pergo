@@ -1,9 +1,11 @@
 //! Queue popover: actions waiting for the current job to finish, shown as
 //! a flyout from the app logo with pause, reorder, and cancel controls.
+//! Running Disk usage scans appear in their own Scanning section (they
+//! run in parallel and never block dispatch) and count toward the badge.
 
 use super::PergoApp;
 use crate::ui::theme::{self, ButtonKind};
-use crate::ui::widgets::{icon_button, section_label, truncated_text};
+use crate::ui::widgets::{icon_button, loading_spinner, section_label, truncated_text};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -139,12 +141,27 @@ impl PergoApp {
     /// Queue flyout from the app logo: waiting actions with reorder and
     /// cancel controls, plus pause/resume.
     pub(super) fn render_queue_popover(&self, cx: &mut Context<Self>) -> AnyElement {
-        let tip = if self.queue.is_empty() {
+        // Running disk scans appear in the queue beside waiting
+        // actions: they run in parallel and never block dispatch,
+        // but the user should see that work is happening here.
+        let scanning = self.disk.pending_scans.len();
+        let tip = if self.queue.is_empty() && scanning == 0 {
             "Queue".to_string()
+        } else if self.queue.is_empty() {
+            format!(
+                "Queue · {} scanning",
+                pergo_core::base::util::format_count(scanning)
+            )
         } else if self.queue_paused {
             format!(
                 "Queue paused · {} waiting",
                 pergo_core::base::util::format_count(self.queue.len())
+            )
+        } else if scanning > 0 {
+            format!(
+                "Queue · {} waiting · {} scanning",
+                pergo_core::base::util::format_count(self.queue.len()),
+                pergo_core::base::util::format_count(scanning)
             )
         } else {
             format!(
@@ -153,13 +170,25 @@ impl PergoApp {
             )
         };
         let labels: Vec<String> = self.queue.iter().map(|a| a.label.clone()).collect();
+        let scan_ids: Vec<u64> = self
+            .disk
+            .pending_scans
+            .iter()
+            .map(|pending| pending.scan_id)
+            .collect();
+        let scan_labels: Vec<String> = self
+            .disk
+            .pending_scans
+            .iter()
+            .map(|pending| format!("Scanning {}", pending.root.display()))
+            .collect();
         let paused = self.queue_paused;
         let app = cx.entity().downgrade();
         Popover::new("queue-popover")
             .anchor(Anchor::TopLeft)
             .trigger(QueueTrigger {
                 tip,
-                count: self.queue.len(),
+                count: self.queue.len() + scanning,
                 paused: self.queue_paused,
                 selected: false,
                 open: false,
@@ -180,7 +209,47 @@ impl PergoApp {
                             .child("Paused. The next item starts when you resume."),
                     );
                 }
-                if labels.is_empty() {
+                if !scan_labels.is_empty() {
+                    content = content.child(section_label("Scanning"));
+                    for (scan_id, label) in scan_ids.iter().zip(scan_labels.iter()) {
+                        let scan_id = *scan_id;
+                        let cancel_entity = app.clone();
+                        content = content.child(
+                            div()
+                                .h(theme::H_ROW)
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(theme::GAP_SM)
+                                .px(theme::GAP_XS)
+                                .rounded(theme::R_8)
+                                .hover(|s| s.bg(theme::wash()))
+                                .child(div().flex_none().child(loading_spinner(14.0)))
+                                .child(
+                                    truncated_text(("queue-scan-label", scan_id), label.clone())
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(rems(0.8125))
+                                        .text_color(theme::text_muted()),
+                                )
+                                .child(
+                                    icon_button(
+                                        ("queue-scan-cancel", scan_id),
+                                        AssetIconName::X,
+                                        "Stop scan",
+                                        true,
+                                    )
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        let _ = cancel_entity.update(cx, |this, cx| {
+                                            this.disk_cancel_scan(scan_id, cx);
+                                        });
+                                    }),
+                                ),
+                        );
+                    }
+                }
+                if labels.is_empty() && scan_labels.is_empty() {
                     content = content.child(
                         div()
                             .text_size(rems(0.75))
@@ -189,9 +258,9 @@ impl PergoApp {
                                 "Queue is empty. While a job runs, action buttons can add work here.",
                             ),
                     );
-                } else {
+                } else if !labels.is_empty() {
                     let mut rows = Vec::new();
-                    let last = labels.len() - 1;
+                    let last = labels.len().saturating_sub(1);
                     for (idx, label) in labels.iter().enumerate() {
                         let up_entity = app.clone();
                         let down_entity = app.clone();
@@ -308,10 +377,18 @@ impl PergoApp {
                             div()
                                 .text_size(rems(0.75))
                                 .text_color(theme::text_subtle())
-                                .child(format!(
-                                    "{} waiting",
-                                    pergo_core::base::util::format_count(labels.len())
-                                )),
+                                .child(if scan_labels.is_empty() {
+                                    format!(
+                                        "{} waiting",
+                                        pergo_core::base::util::format_count(labels.len())
+                                    )
+                                } else {
+                                    format!(
+                                        "{} waiting · {} scanning",
+                                        pergo_core::base::util::format_count(labels.len()),
+                                        pergo_core::base::util::format_count(scan_labels.len())
+                                    )
+                                }),
                         ),
                 )
             })

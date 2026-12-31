@@ -120,7 +120,7 @@ impl PergoApp {
             cx.notify();
             return;
         }
-        if self.progress_active() {
+        if self.queue_busy() {
             self.do_broken_entry_delete(cx);
             return;
         }

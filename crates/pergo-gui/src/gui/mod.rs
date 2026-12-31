@@ -32,6 +32,7 @@ use pergo_core::sources::runtimes::{
 use pergo_core::sources::update;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
@@ -43,6 +44,7 @@ mod caches;
 mod chrome;
 mod column_menu;
 mod columns;
+mod disk_view;
 mod font_picker;
 mod hidden;
 mod hunter_modal;
@@ -82,6 +84,15 @@ pub(super) fn cleaner_label(kind: CleanKind) -> &'static str {
     }
 }
 
+/// One marked item on the Disk usage review modal: its path, its
+/// allocated bytes, and why it cannot be recycled when blocked.
+#[derive(Clone)]
+pub(super) struct DiskReviewItem {
+    pub(super) path: PathBuf,
+    pub(super) bytes: u64,
+    pub(super) blocked: Option<String>,
+}
+
 /// Open modal. One modal opens at a time; pickers open from Settings.
 #[derive(Clone)]
 pub(super) enum Modal {
@@ -108,6 +119,17 @@ pub(super) enum Modal {
     RuntimeInstall(String),
     RuntimeRemove(Vec<RuntimeVersion>),
     RuntimeManagers,
+    DiskUsageReview {
+        items: Vec<DiskReviewItem>,
+        permanent: bool,
+    },
+    /// Final confirmation before a permanent Disk usage delete.
+    DiskPermanentConfirm(Vec<DiskReviewItem>),
+    /// Move one JS global install to another manager, after confirmation.
+    SwapManager {
+        item: Box<InstalledItem>,
+        target: String,
+    },
 }
 
 /// One action waiting for the current job to finish. Payloads are captured
@@ -194,6 +216,20 @@ impl QueuedAction {
                     kind: QueuedKind::UnrecoverableDelete(vec![item]),
                 })
                 .collect(),
+            QueuedKind::DiskDelete { targets, permanent } if targets.len() > 1 => targets
+                .into_iter()
+                .map(|(path, bytes)| QueuedAction {
+                    label: if permanent {
+                        format!("Delete {} permanently", path.display())
+                    } else {
+                        format!("Recycle {}", path.display())
+                    },
+                    kind: QueuedKind::DiskDelete {
+                        targets: vec![(path, bytes)],
+                        permanent,
+                    },
+                })
+                .collect(),
             QueuedKind::Runtime {
                 tool,
                 tool_label,
@@ -246,6 +282,18 @@ pub(super) enum QueuedKind {
         enable: bool,
     },
     BrokenDelete(Vec<BrokenEntry>),
+    /// Remove marked Disk usage items: `(path, allocated bytes)` each.
+    /// Recycled to the Recycle Bin by default, permanently when
+    /// `permanent` is true (confirmed in its own modal first).
+    DiskDelete {
+        targets: Vec<(PathBuf, u64)>,
+        permanent: bool,
+    },
+    /// Move one JS global install to another manager at the same version.
+    SwapManager {
+        item: Box<InstalledItem>,
+        target: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -264,6 +312,9 @@ pub(super) enum JobKind {
     Runtime,
     Autorun,
     BrokenDelete,
+    DiskDelete,
+    DiskDeletePermanent,
+    Swap,
 }
 
 impl JobKind {
@@ -276,7 +327,12 @@ impl JobKind {
             Self::Cache | Self::Cleaner => "Cleaning",
             Self::ReinstallPnpm | Self::Reinstall => "Reinstalling",
             Self::Install => "Installing",
-            Self::LeftoverDelete | Self::Unrecoverable | Self::BrokenDelete => "Deleting",
+            Self::DiskDelete => "Recycling",
+            Self::DiskDeletePermanent
+            | Self::LeftoverDelete
+            | Self::Unrecoverable
+            | Self::BrokenDelete => "Deleting",
+            Self::Swap => "Moving",
             Self::FreeSpace | Self::Tool | Self::Runtime | Self::Autorun => "Running",
         }
     }
@@ -297,6 +353,7 @@ enum Tab {
     Installed,
     Caches,
     Install,
+    DiskUsage,
     Autorun,
     Tools,
     Runtimes,
@@ -492,6 +549,7 @@ pub struct PergoApp {
     junk: Vec<JunkGroup>,
     junk_scanned: bool,
     cache_stats: HashMap<String, (u64, usize)>,
+    cache_dirs: HashMap<String, Vec<PathBuf>>,
     cache_stats_in_flight: usize,
     cache_stats_loaded: bool,
     cache_stats_rescan: bool,
@@ -637,6 +695,10 @@ pub struct PergoApp {
     broken_scanned: bool,
     broken_scanning: bool,
     cleaner_job: Option<CleanKind>,
+    /// Disk usage tab state (scan, navigation, marks).
+    disk: disk_view::DiskUsageState,
+    /// Keyboard focus handle for the Disk usage treemap canvas.
+    disk_focus: FocusHandle,
     preview_index: usize,
     stop_requested: bool,
     busy: Option<String>,

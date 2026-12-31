@@ -14,7 +14,7 @@ use pergo_core::messages::Mode;
 impl PergoApp {
     pub(super) fn render_toolbar(&self, _filtered: &[usize], cx: &mut Context<Self>) -> Div {
         let busy = matches!(self.mode, Mode::Scanning | Mode::Updating);
-        let (cur, tot) = if self.mode == Mode::Scanning {
+        let (_cur, tot) = if self.mode == Mode::Scanning {
             self.scan_progress
         } else {
             self.progress
@@ -25,11 +25,7 @@ impl PergoApp {
         } else {
             self.scan_frac()
         };
-        let frac_text = if updating {
-            util::format_percent(frac)
-        } else {
-            format!("{}/{}", util::format_count(cur), util::format_count(tot))
-        };
+        let frac_text = util::format_percent(frac);
         let selected = self
             .packages
             .iter()

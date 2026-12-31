@@ -111,8 +111,9 @@ fn is_error(text: &str) -> bool {
     ERROR_PREFIXES.iter().any(|prefix| text.starts_with(prefix))
 }
 
-const SUCCESS_PREFIXES: [&str; 11] = [
+const SUCCESS_PREFIXES: [&str; 12] = [
     "Updated ",
+    "Moved ",
     "Uninstalled ",
     "Installed ",
     "Reinstalled ",
@@ -186,6 +187,7 @@ pub(in crate::gui) fn done_message(kind: JobKind, pkg: &Package) -> String {
             }
         }
         JobKind::ReinstallPnpm => format!("Reinstalled {label} with pnpm"),
+        JobKind::Swap => format!("Moved {label}"),
         _ => format!("Finished {label}"),
     }
 }
@@ -202,6 +204,7 @@ pub(in crate::gui) fn action_verb(kind: JobKind) -> &'static str {
         JobKind::Uninstall => "uninstall",
         JobKind::Install => "install",
         JobKind::ReinstallPnpm | JobKind::Reinstall => "reinstall",
+        JobKind::Swap => "move",
         _ => "finish",
     }
 }
@@ -265,6 +268,11 @@ mod tests {
             LogLine::parse("    FAIL pip: boom".to_string()).kind,
             LogKind::Error
         );
+        assert_eq!(
+            LogLine::parse("Moved typescript from npm to pnpm".to_string()).kind,
+            LogKind::Success
+        );
+        assert_eq!(action_verb(JobKind::Swap), "move");
         assert_eq!(
             LogLine::parse("ERR: winget: timed out".to_string()).kind,
             LogKind::Error

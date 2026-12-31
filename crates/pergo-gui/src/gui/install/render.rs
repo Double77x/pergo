@@ -221,20 +221,14 @@ impl PergoApp {
         let compact = self.toolbar_compact(800.0);
         let mut toolbar_right = div().flex_none().flex().items_center().gap(px(8.));
         if busy_install {
-            let (cur, tot) = self.progress;
-            toolbar_right = toolbar_right
-                .child(theme::progress(self.overall_frac(), px(120.)))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(rems(0.75))
-                        .text_color(theme::text_subtle())
-                        .child(format!(
-                            "{}/{}",
-                            util::format_count(cur),
-                            util::format_count(tot)
-                        )),
-                );
+            let frac = self.overall_frac();
+            toolbar_right = toolbar_right.child(theme::progress(frac, px(120.))).child(
+                div()
+                    .flex_none()
+                    .text_size(rems(0.75))
+                    .text_color(theme::text_subtle())
+                    .child(util::format_percent(frac)),
+            );
         }
         let search_enabled = !(loading || self.install.text.trim().is_empty());
         let search_pill = crate::ui::widgets::search_pill_button(

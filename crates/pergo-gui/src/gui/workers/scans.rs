@@ -249,11 +249,12 @@ pub(in crate::gui) fn spawn_cache_stats(tx: &Sender<AppMsg>, names: &[&'static s
     for &name in names {
         let tx = tx.clone();
         std::thread::spawn(move || {
-            let (bytes, files) = managers::cache_stats(name);
+            let usage = managers::cache_usage(name);
             let _ = tx.send(AppMsg::CacheStat {
                 name: name.to_string(),
-                bytes,
-                files,
+                bytes: usage.bytes,
+                files: usage.files,
+                dirs: usage.dirs,
             });
         });
     }

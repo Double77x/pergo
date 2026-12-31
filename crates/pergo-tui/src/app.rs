@@ -136,7 +136,10 @@ impl App {
             | AppMsg::ShellOpened { .. }
             | AppMsg::ProgramIcons(_)
             | AppMsg::AppUpdate(_)
-            | AppMsg::AppUpdateInstalled(_) => {}
+            | AppMsg::AppUpdateInstalled(_)
+            | AppMsg::DiskScanDone { .. }
+            | AppMsg::DiskCacheLoaded { .. }
+            | AppMsg::DiskDeleteDone { .. } => {}
             AppMsg::UpdateFinished { ok, fail } => {
                 self.mode = Mode::Done;
                 self.status = format!(

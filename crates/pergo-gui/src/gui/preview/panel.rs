@@ -29,6 +29,7 @@ impl PergoApp {
                 .cache_rows()
                 .iter()
                 .any(|key| self.cache_row_selected(key)),
+            Tab::DiskUsage => self.disk.tree.is_some() && self.disk.pane_node().is_some(),
             _ => false,
         }
     }
@@ -76,10 +77,17 @@ impl PergoApp {
             .overflow_hidden()
     }
 
-    /// One label and value row in the Info block. Click a copyable value to
-    /// copy it and show the confirmation toast.
+    /// One label and value row in the Info block. Labels take their
+    /// natural width and values right-align to a common edge (the
+    /// copy icon slot is reserved on plain rows so copyable and
+    /// plain values line up). Click a copyable value to copy it and
+    /// show the confirmation toast.
     fn info_row(idx: usize, row: InfoRow, cx: &mut Context<Self>) -> Div {
         let label = row.label;
+        let value_text = theme::type_detail(
+            truncated_text(("preview-value", idx), row.value).text_align(TextAlign::Right),
+        )
+        .flex_1();
         let value = if let Some(copy) = row.copy {
             div()
                 .id(("preview-copy", idx))
@@ -94,9 +102,7 @@ impl PergoApp {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.copy_to_clipboard(copy.clone(), label, cx);
                 }))
-                .child(
-                    theme::type_detail(truncated_text(("preview-value", idx), row.value)).flex_1(),
-                )
+                .child(value_text)
                 .child(
                     Icon::new(IconName::Copy)
                         .size(px(12.))
@@ -104,7 +110,15 @@ impl PergoApp {
                         .text_color(theme::text_subtle()),
                 )
         } else {
-            theme::type_detail(truncated_text(("preview-value", idx), row.value)).flex_1()
+            div()
+                .id(("preview-value-plain", idx))
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(theme::GAP_XS)
+                .child(value_text)
+                .child(div().w(rems(0.75)).flex_none())
         };
         div()
             .flex()
@@ -118,7 +132,6 @@ impl PergoApp {
             )
             .child(
                 div()
-                    .w(px(88.))
                     .flex_none()
                     .whitespace_nowrap()
                     .text_size(theme::FS_12)
@@ -150,7 +163,7 @@ impl PergoApp {
         let supported = match self.tab {
             Tab::Updates if !self.hidden_view => true,
             Tab::Installed if !self.leftovers_open => true,
-            Tab::Install | Tab::Caches => true,
+            Tab::Install | Tab::Caches | Tab::DiskUsage => true,
             _ => false,
         };
         let open = supported && preview_open(self.viewport_width, self.details_layout_enabled());
@@ -163,6 +176,7 @@ impl PergoApp {
             Tab::Installed => self.render_installed_preview(cx),
             Tab::Install => self.render_install_preview(cx),
             Tab::Caches => self.render_cache_preview(cx),
+            Tab::DiskUsage => self.render_disk_preview(cx),
             Tab::Autorun | Tab::Tools | Tab::Runtimes => return None,
         };
         let progress = sample.progress.clamp(0.0, 1.0);

@@ -86,10 +86,12 @@ impl PergoApp {
     /// cache folder leaves no row of zeros, like the empty junk groups
     /// the junk scan already drops.
     fn cache_row_enabled(&self, name: &str) -> bool {
-        cache_row_shows(
-            self.config.is_manager_enabled(name),
-            self.cache_stats.get(name),
-        )
+        // `npx` has no Settings checkbox of its own; its exec cache row
+        // follows the npm one.
+        let enabled = self
+            .config
+            .is_manager_enabled(if name == "npx" { "npm" } else { name });
+        cache_row_shows(enabled, self.cache_stats.get(name))
     }
 
     fn cache_sort_key(&self, key: &CacheRowKey) -> CacheSortKey {

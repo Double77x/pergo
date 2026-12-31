@@ -12,7 +12,7 @@ use pergo_core::base::util;
 use pergo_core::managers;
 use pergo_core::messages::Mode;
 pub(in crate::gui) use rows::CacheRowKey;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Busy label while the junk scan runs.
 pub(super) const JUNK_SCAN_LABEL: &str = "Scanning junk files";
@@ -42,6 +42,7 @@ impl PergoApp {
             return;
         }
         self.cache_stats.clear();
+        self.cache_dirs.clear();
         self.cache_stats_loaded = false;
         self.cache_stats_in_flight = managers::CACHE_MANAGERS.len();
         workers::spawn_cache_stats(&self.tx, managers::CACHE_MANAGERS);
@@ -132,7 +133,18 @@ impl PergoApp {
         self.queue_clear_caches(names, groups, cx);
     }
 
-    /// Open the first folder or file behind one junk group in Explorer.
+    /// Main folder of one package manager cache, preferring an existing
+    /// folder so an uncreated fallback path never opens an error.
+    pub(super) fn cache_location(&self, name: &str) -> Option<PathBuf> {
+        let dirs = self.cache_dirs.get(name)?;
+        dirs.iter()
+            .find(|dir| dir.is_dir())
+            .or_else(|| dirs.first())
+            .cloned()
+    }
+
+    /// Open the first folder or file behind one junk group or cache in
+    /// Explorer, or reveal the file when the location is a file.
     pub(super) fn open_cache_location(&mut self, path: &Path) {
         let result = if path.is_dir() {
             util::open_folder(path)

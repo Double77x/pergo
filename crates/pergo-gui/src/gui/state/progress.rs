@@ -8,7 +8,11 @@ use std::time::Instant;
 impl PergoApp {
     /// True while a job or scan is running (drives the progress ticker).
     pub(in crate::gui) fn progress_active(&self) -> bool {
-        self.is_busy() || self.mode == Mode::Scanning || self.installed_scanning
+        self.is_busy()
+            || self.mode == Mode::Scanning
+            || self.installed_scanning
+            || self.disk.scanning
+            || !self.disk.loading_cache.is_empty()
     }
 
     /// Record a completed step/item/scan duration sample (EMA-smoothed)

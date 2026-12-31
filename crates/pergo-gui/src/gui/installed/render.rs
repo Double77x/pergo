@@ -12,6 +12,7 @@ use crate::ui::widgets::{
     toolbar_group,
 };
 use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::component::Icon;
 use gpui_kit::component::menu::ContextMenuExt;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
@@ -38,35 +39,23 @@ impl PergoApp {
         let list_empty = idxs.is_empty();
         let mut right = div().flex_none().flex().items_center().gap(px(8.));
         if updating {
-            let (cur, tot) = self.progress;
-            right = right
-                .child(theme::progress(self.overall_frac(), px(120.)))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(rems(0.75))
-                        .text_color(theme::text_subtle())
-                        .child(format!(
-                            "{}/{}",
-                            util::format_count(cur),
-                            util::format_count(tot)
-                        )),
-                );
+            let frac = self.overall_frac();
+            right = right.child(theme::progress(frac, px(120.))).child(
+                div()
+                    .flex_none()
+                    .text_size(rems(0.75))
+                    .text_color(theme::text_subtle())
+                    .child(util::format_percent(frac)),
+            );
         } else if scanning && self.installed_progress.1 > 0 {
-            let (cur, tot) = self.installed_progress;
-            right = right
-                .child(theme::progress(self.installed_scan_frac(), px(120.)))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(rems(0.75))
-                        .text_color(theme::text_subtle())
-                        .child(format!(
-                            "{}/{}",
-                            util::format_count(cur),
-                            util::format_count(tot)
-                        )),
-                );
+            let frac = self.installed_scan_frac();
+            right = right.child(theme::progress(frac, px(120.))).child(
+                div()
+                    .flex_none()
+                    .text_size(rems(0.75))
+                    .text_color(theme::text_subtle())
+                    .child(util::format_percent(frac)),
+            );
         } else {
             right = right.child(selected_pill(
                 format!("{} selected", util::format_count(selected)),
@@ -316,6 +305,23 @@ impl PergoApp {
         });
         let website = item.website.trim().to_string();
         let website = (!website.is_empty()).then_some(website);
+        // JS globals can move to another manager; a target that already
+        // has this package installed is shown disabled.
+        let swap_items: Vec<(String, bool)> = if pergo_core::managers::is_swap_self_id(&item.id) {
+            Vec::new()
+        } else {
+            pergo_core::managers::swap_targets(&item.source)
+                .into_iter()
+                .map(|target| {
+                    let installed = self
+                        .installed
+                        .iter()
+                        .any(|row| row.source == target && row.id == item.id);
+                    (target.to_string(), installed)
+                })
+                .collect()
+        };
+        let swap_item = item.clone();
         let app = cx.entity().downgrade();
         table_row(("inst-row", i), selected)
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -324,10 +330,13 @@ impl PergoApp {
                 }
                 cx.notify();
             }))
-            .context_menu(move |menu, _, _| {
+            .context_menu(move |menu, window, cx| {
+                let swap_items = swap_items.clone();
+                let swap_item = swap_item.clone();
                 let app_action = app.clone();
                 let app_leftover = app.clone();
                 let app_open = app.clone();
+                let app_disk = app.clone();
                 let app_copy_name = app.clone();
                 let app_copy_id = app.clone();
                 let app_copy_line = app.clone();
@@ -363,7 +372,59 @@ impl PergoApp {
                                 });
                             },
                         ),
+                    )
+                    .item(
+                        menu_item(AssetIconName::ChartPie, "Explore in Disk usage").on_click(
+                            move |_, _, cx| {
+                                let _ = app_disk.update(cx, |this, cx| {
+                                    if let Some(target) = this.installed.get(i).cloned() {
+                                        this.open_disk_for_installed(&target, cx);
+                                    }
+                                });
+                            },
+                        ),
                     );
+                if !swap_items.is_empty() {
+                    let app_swap = app.clone();
+                    menu = menu.submenu_with_icon(
+                        Some(
+                            Icon::new(AssetIconName::RefreshCw)
+                                .size(px(14.))
+                                .relative()
+                                .top(px(1.)),
+                        ),
+                        "Move to manager",
+                        window,
+                        cx,
+                        move |menu, _, _| {
+                            let app_swap = app_swap.clone();
+                            let swap_item = swap_item.clone();
+                            let mut menu = menu;
+                            for (target, installed) in &swap_items {
+                                let app_t = app_swap.clone();
+                                let item_t = swap_item.clone();
+                                let target_t = target.clone();
+                                let label = if *installed {
+                                    format!("Move to {target} (already installed)")
+                                } else {
+                                    format!("Move to {target}")
+                                };
+                                menu = menu.item(
+                                    menu_item(AssetIconName::RefreshCw, label)
+                                        .disabled(*installed)
+                                        .on_click(move |_, _, cx| {
+                                            let item_t = item_t.clone();
+                                            let target_t = target_t.clone();
+                                            let _ = app_t.update(cx, |this, cx| {
+                                                this.request_swap_manager(item_t, target_t, cx);
+                                            });
+                                        }),
+                                );
+                            }
+                            menu
+                        },
+                    );
+                }
                 if let Some(url) = website.clone() {
                     let app_website = app.clone();
                     menu = menu.item(menu_item(AssetIconName::Globe, "Open website").on_click(
@@ -413,11 +474,6 @@ impl PergoApp {
                                 });
                             },
                         ),
-                    )
-                    .separator()
-                    .item(
-                        menu_item(AssetIconName::FolderOpen, "Open data folder")
-                            .on_click(|_, _, _| crate::ui::widgets::open_config_folder()),
                     )
             })
             .child(cells)

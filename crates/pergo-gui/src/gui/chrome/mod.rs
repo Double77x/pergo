@@ -1,4 +1,4 @@
-//! Window chrome: top bar with the seven tabs, body layout, Updates sidebar,
+//! Window chrome: top bar with the eight tabs, body layout, Updates sidebar,
 //! and the shared log card.
 //!
 //! Layout lives here. The top bar is in `topbar`, the sidebar in `sidebar`,
@@ -85,6 +85,7 @@ impl PergoApp {
             Tab::Installed => self.render_installed_card(cx),
             Tab::Install => self.render_install_card(cx),
             Tab::Caches => self.render_cache_card(cx),
+            Tab::DiskUsage => self.render_disk_card(window, cx),
             Tab::Autorun => self.render_autorun_card(cx),
             Tab::Tools => self.render_tools_card(cx),
             Tab::Runtimes => self.render_runtimes_card(cx),

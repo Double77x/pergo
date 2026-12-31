@@ -4,7 +4,8 @@ use super::super::{PergoApp, ToolPage};
 use super::{card, toolbar};
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{
-    group_segment_end, group_segment_start, rail_row, toolbar_group, truncated_text,
+    group_segment_end, group_segment_start, queue_badge_slot, rail_row, toolbar_group,
+    truncated_text,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -305,7 +306,7 @@ impl PergoApp {
     }
 
     fn render_broken_entries(&self, cx: &mut Context<Self>) -> Div {
-        let busy = self.progress_active();
+        let busy = self.queue_busy();
         let selected = self
             .broken_entries
             .iter()
@@ -428,6 +429,7 @@ impl PergoApp {
                     continue;
                 };
                 let selected = entry.selected;
+                let queue_position = self.queue_position_broken(&entry.registry_key);
                 let meta = if entry.publisher.is_empty() && entry.version.is_empty() {
                     entry.registry_key.clone()
                 } else if entry.publisher.is_empty() {
@@ -466,6 +468,7 @@ impl PergoApp {
                             cx.notify();
                         }))
                         .child(theme::checkbox(("broken-cb", i), selected))
+                        .child(queue_badge_slot(queue_position, self.queue_paused))
                         .child(
                             div()
                                 .flex_1()

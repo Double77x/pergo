@@ -12,8 +12,6 @@ use gpui_kit::component::{Icon, IconName, IconNamed, Sizable};
 use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::*;
-use pergo_core::base::config::Config;
-use pergo_core::managers;
 use std::sync::{Arc, LazyLock};
 
 /// A quiet 26 px icon button beside content, with a tooltip.
@@ -658,7 +656,8 @@ pub fn source_icon_sized(src: &str, size: f32) -> AnyElement {
         "winget" => Some(&*SOURCE_WINGET),
         "scoop" => Some(&*SOURCE_SCOOP),
         "choco" => Some(&*SOURCE_CHOCO),
-        "npm" => Some(&*SOURCE_NPM),
+        // npx exec cache runs through the npm binary, so it shares npm's mark.
+        "npm" | "npx" => Some(&*SOURCE_NPM),
         "pnpm" => Some(&*SOURCE_PNPM),
         // pipx installs Python applications and uv tool runs through the
         // uv binary, so both share their parent manager's mark.
@@ -734,11 +733,4 @@ pub fn source_color(src: &str) -> Rgba {
         _ => return theme::text(),
     };
     theme::source_color(base)
-}
-
-/// Open the Pergo data folder in Explorer.
-pub fn open_config_folder() {
-    let dir = Config::dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = managers::command("explorer").arg(&dir).spawn();
 }

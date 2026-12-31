@@ -241,6 +241,24 @@ impl PergoApp {
                 } else {
                     InfoRow::plain(IconName::FileText, "Files", "—")
                 });
+                let open_path = self.cache_location(name);
+                if let Some(location) = &open_path {
+                    rows.push(InfoRow::copy(
+                        IconName::FolderOpen,
+                        "Location",
+                        location.display().to_string(),
+                    ));
+                }
+                let copy_path = self
+                    .cache_dirs
+                    .get(name)
+                    .filter(|dirs| !dirs.is_empty())
+                    .map(|dirs| {
+                        dirs.iter()
+                            .map(|p| p.display().to_string())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    });
                 Some(CachePreview {
                     source: name.clone(),
                     name: name.clone(),
@@ -249,8 +267,8 @@ impl PergoApp {
                     rows,
                     description: None,
                     command: (!cmd.is_empty()).then(|| cmd.to_string()),
-                    open_path: None,
-                    copy_path: None,
+                    open_path,
+                    copy_path,
                     clear_label: "Clear cache",
                 })
             }

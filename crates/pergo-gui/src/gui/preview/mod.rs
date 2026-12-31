@@ -6,6 +6,7 @@
 //! `installed`, `install`, and `caches`.
 
 mod caches;
+mod disk;
 mod install;
 mod installed;
 mod package;

@@ -102,7 +102,7 @@ impl PergoApp {
             footer = footer.child(
                 sidebar_row_action("side-refresh", IconName::RefreshCw, "Refresh", rail).on_click(
                     cx.listener(|this, _, _, cx| {
-                        this.refresh();
+                        this.refresh(cx);
                         cx.notify();
                     }),
                 ),
@@ -124,6 +124,9 @@ impl PergoApp {
     pub(super) fn render_sidebar(&self, width: f32, rail: bool, cx: &mut Context<Self>) -> Div {
         if self.tab == Tab::Caches {
             return self.render_cache_sidebar(width, rail, cx);
+        }
+        if self.tab == Tab::DiskUsage {
+            return self.render_disk_sidebar(width, rail, cx);
         }
         if self.tab == Tab::Install {
             return self.render_install_sidebar(width, rail, cx);

@@ -84,6 +84,83 @@ impl PergoApp {
         cx.notify();
     }
 
+    /// Ask to move one JS global install to another manager, with
+    /// confirmation when enabled. Every move goes through the shared
+    /// queue: it runs at once when idle and queued behind any running
+    /// job otherwise.
+    pub(in crate::gui) fn request_swap_manager(
+        &mut self,
+        item: InstalledItem,
+        target: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.progress_active() {
+            self.queue_swap_manager(item, target, cx);
+            return;
+        }
+        if self.config.confirm_before_uninstall {
+            self.modal = Some(Modal::SwapManager {
+                item: Box::new(item),
+                target,
+            });
+            cx.notify();
+        } else {
+            self.queue_swap_manager(item, target, cx);
+        }
+    }
+
+    /// Enter one move in the shared queue (runs at once when idle).
+    pub(in crate::gui) fn queue_swap_manager(
+        &mut self,
+        item: InstalledItem,
+        target: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.modal = None;
+        let label = format!("Move {} to {target}", item.name);
+        self.queue_or_run(
+            QueuedAction {
+                label,
+                kind: QueuedKind::SwapManager {
+                    item: Box::new(item),
+                    target,
+                },
+            },
+            cx,
+        );
+    }
+
+    /// Start moving one Installed row to another manager at the same
+    /// version: the target install runs first, then the source copy is
+    /// removed and its leftovers are scanned.
+    pub(in crate::gui) fn start_swap_manager(
+        &mut self,
+        item: InstalledItem,
+        target: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.modal = None;
+        if let Some(row) = self
+            .installed
+            .iter_mut()
+            .find(|row| row.source == item.source && row.id == item.id)
+        {
+            row.selected = false;
+        }
+        self.prepare_job();
+        self.mode = Mode::Updating;
+        self.job = JobKind::Swap;
+        self.progress = (0, 1);
+        self.status = format!("Moving {} from {} to {target}...", item.name, item.source);
+        self.start_installed_job_items(std::slice::from_ref(&item));
+        self.push_log_run(format!(
+            "Moving {} from {} to {target}",
+            item.name, item.source
+        ));
+        workers::spawn_swap_manager(self.tx.clone(), item, target);
+        cx.notify();
+    }
+
     /// Scan leftovers for the selected Installed rows.
     pub(super) fn start_leftover_from_selection(&mut self, cx: &mut Context<Self>) {
         let selected = self.selected_installed();

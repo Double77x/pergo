@@ -172,6 +172,13 @@ impl PergoApp {
                         cx,
                     ))
                     .child(self.tab_button(
+                        "tab-disk",
+                        AssetIconName::ChartPie,
+                        "Disk usage",
+                        Tab::DiskUsage,
+                        cx,
+                    ))
+                    .child(self.tab_button(
                         "tab-autorun",
                         AssetIconName::Rocket,
                         "Autorun",

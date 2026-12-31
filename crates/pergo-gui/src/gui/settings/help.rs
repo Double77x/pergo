@@ -148,7 +148,7 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 11] = [
             ),
             (
                 "Junk files",
-                "Junk rows list temporary files, browser caches, crash dumps, update cache, recent files, thumbnails, prefetch, Recycle Bin, and loose junk files matched by the extension, exclude, and 24-hour last-access rules.",
+                "Junk rows list temporary files, browser caches, crash dumps, update cache, Windows setup temp files, recent files, thumbnails, prefetch, Recycle Bin, and loose junk files matched by the extension, exclude, and 24-hour last-access rules. Previous Windows installation (Windows.old) is listed unselected by default because it is the rollback copy.",
             ),
             (
                 "Clear selected",
@@ -166,6 +166,10 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 11] = [
             (
                 "Cleaners",
                 "Browsers, Office, and Windows cleaners scan and clear history and trace items. Press Scan, then Clear selected.",
+            ),
+            (
+                "Broken entries",
+                "Scans uninstall registry entries for missing programs and MSI products. Select entries and press Remove selected. Pergo backs up each key first and removes it from the Installed list. Removal queues behind running work.",
             ),
             (
                 "Zero Write and Trim",

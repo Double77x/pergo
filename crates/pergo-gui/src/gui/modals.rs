@@ -1,6 +1,6 @@
 //! Modal overlay dispatch and confirmation dialogs.
 
-use super::{Modal, PergoApp};
+use super::{DiskReviewItem, Modal, PergoApp};
 use crate::ui::theme::{self, ButtonKind};
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
@@ -113,6 +113,13 @@ impl PergoApp {
             Modal::RuntimeInstall(tool) => self.render_runtime_install_modal(&tool, window, cx),
             Modal::RuntimeManagers => self.render_runtime_managers_modal(cx),
             Modal::RuntimeRemove(list) => Self::render_runtime_remove_confirm(&list, cx),
+            Modal::DiskUsageReview { items, permanent } => {
+                Self::render_disk_review(&items, permanent, window, cx)
+            }
+            Modal::DiskPermanentConfirm(items) => Self::render_disk_permanent_confirm(&items, cx),
+            Modal::SwapManager { item, target } => {
+                Self::render_swap_manager_confirm(&item, &target, cx)
+            }
         };
         div()
             .absolute()
@@ -395,6 +402,50 @@ impl PergoApp {
                             this.start_uninstall_installed(targets.clone(), cx);
                         }),
                     ),
+                ),
+        )
+    }
+
+    fn render_swap_manager_confirm(
+        item: &InstalledItem,
+        target: &str,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let spec = pergo_core::managers::pin_at(&item.id, &item.version);
+        let body = format!(
+            "Install {spec} with {target}, then remove the {} copy at the same version? \
+             If removing the {} copy fails, both copies stay installed. \
+             Leftovers from the {} copy are scanned afterwards.",
+            item.source, item.source, item.source
+        );
+        let item = item.clone();
+        let target = target.to_string();
+        let action = match target.as_str() {
+            "npm" => "Move to npm",
+            "pnpm" => "Move to pnpm",
+            "yarn" => "Move to yarn",
+            "bun" => "Move to bun",
+            _ => "Move",
+        };
+        modal_panel("Move package").child(modal_text(body)).child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    theme::button("swap-cancel", "Cancel", ButtonKind::Standard).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.modal = None;
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .child(
+                    theme::button("swap-ok", action, ButtonKind::Standard).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.queue_swap_manager(item.clone(), target.clone(), cx);
+                        },
+                    )),
                 ),
         )
     }
@@ -703,6 +754,254 @@ impl PergoApp {
                                 this.do_broken_entry_delete(cx);
                             }),
                         ),
+                    ),
+            )
+    }
+
+    /// Review screen for Disk usage marks: every marked item with its
+    /// size, blocked items named with their reason, then one action.
+    fn render_disk_review(
+        items: &[DiskReviewItem],
+        permanent: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use gpui_kit::component::scroll::ScrollableElement as _;
+        let actionable: Vec<&DiskReviewItem> =
+            items.iter().filter(|item| item.blocked.is_none()).collect();
+        let total: u64 = actionable.iter().map(|item| item.bytes).sum();
+        let noun = if actionable.len() == 1 {
+            "item"
+        } else {
+            "items"
+        };
+        let body = if actionable.is_empty() {
+            if permanent {
+                "None of these items can be deleted permanently.".to_string()
+            } else {
+                "None of these items can be recycled.".to_string()
+            }
+        } else if permanent {
+            format!(
+                "Permanently delete {} {noun} ({})? Items do not go to the Recycle Bin and cannot be restored.",
+                util::format_count(actionable.len()),
+                util::format_bytes(total)
+            )
+        } else {
+            format!(
+                "Move {} {noun} ({}) to the Recycle Bin? Items can be restored until the Bin is emptied.",
+                util::format_count(actionable.len()),
+                util::format_bytes(total)
+            )
+        };
+        let mut list = div()
+            .id("disk-review-list")
+            .h(modal_list_height(
+                window.viewport_size().height.as_f32(),
+                210.0,
+            ))
+            .flex_none()
+            .overflow_y_scrollbar()
+            .flex()
+            .flex_col()
+            .gap(theme::GAP_XS)
+            .p(theme::LIST_INSET)
+            .rounded(theme::R_8)
+            .bg(theme::wash())
+            .border_1()
+            .border_color(theme::line());
+        for (index, item) in items.iter().enumerate() {
+            let mut row = div()
+                .id(("disk-review-row", index))
+                .h(theme::H_ROW)
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(theme::GAP_SM)
+                .px(theme::LIST_ROW_PAD)
+                .rounded(theme::R_8)
+                .child(
+                    crate::ui::widgets::truncated_text(
+                        ("disk-review-path", index),
+                        item.path.display().to_string(),
+                    )
+                    .flex_1()
+                    .text_size(rems(0.8125))
+                    .text_color(theme::text()),
+                );
+            row = if item.blocked.is_some() {
+                row.child(
+                    div()
+                        .flex_none()
+                        .text_size(theme::FS_12)
+                        .text_color(theme::danger())
+                        .child("Blocked"),
+                )
+            } else {
+                row.child(
+                    div()
+                        .flex_none()
+                        .text_size(rems(0.75))
+                        .text_color(theme::text_subtle())
+                        .child(util::format_bytes(item.bytes)),
+                )
+            };
+            list = list.child(row);
+        }
+        let mut panel = modal_panel(if permanent {
+            "Delete marked items permanently"
+        } else {
+            "Recycle marked items"
+        })
+        .child(modal_text(body))
+        .child(list)
+        .child(
+            div().flex().items_center().justify_end().child(
+                theme::button(
+                    "disk-review-mode",
+                    if permanent {
+                        "Use Recycle Bin instead"
+                    } else {
+                        "Delete permanently instead..."
+                    },
+                    ButtonKind::Standard,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let next = match &this.modal {
+                        Some(Modal::DiskUsageReview { items, permanent }) => {
+                            Some((items.clone(), !*permanent))
+                        }
+                        _ => None,
+                    };
+                    if let Some((items, permanent)) = next {
+                        this.modal = Some(Modal::DiskUsageReview { items, permanent });
+                        cx.notify();
+                    }
+                })),
+            ),
+        );
+        for blocked in items.iter().filter(|item| item.blocked.is_some()) {
+            if let Some(reason) = &blocked.blocked {
+                panel = panel.child(modal_text(format!("{}: {reason}", blocked.path.display())));
+            }
+        }
+        let confirm_items = items.to_vec();
+        panel.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    theme::button("disk-review-cancel", "Cancel", ButtonKind::Standard).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.modal = None;
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .child(
+                    theme::button(
+                        "disk-review-ok",
+                        if permanent {
+                            "Continue"
+                        } else {
+                            "Move to Recycle Bin"
+                        },
+                        if actionable.is_empty() {
+                            ButtonKind::Disabled
+                        } else {
+                            ButtonKind::Danger
+                        },
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if permanent {
+                            this.modal = Some(Modal::DiskPermanentConfirm(confirm_items.clone()));
+                            cx.notify();
+                        } else if let Some(Modal::DiskUsageReview { items, .. }) =
+                            this.modal.clone()
+                        {
+                            this.do_disk_delete(items, false, cx);
+                        }
+                    })),
+                ),
+        )
+    }
+
+    /// Final confirmation for permanent Disk usage deletion: names the
+    /// count, total bytes and paths, and cannot be undone.
+    fn render_disk_permanent_confirm(items: &[DiskReviewItem], cx: &mut Context<Self>) -> Div {
+        let actionable: Vec<&DiskReviewItem> =
+            items.iter().filter(|item| item.blocked.is_none()).collect();
+        let total: u64 = actionable.iter().map(|item| item.bytes).sum();
+        let noun = if actionable.len() == 1 {
+            "item"
+        } else {
+            "items"
+        };
+        let body = if actionable.is_empty() {
+            "None of these items can be deleted permanently.".to_string()
+        } else {
+            format!(
+                "Delete {} {noun} permanently? {} will be removed without going to the Recycle Bin and cannot be recovered.",
+                util::format_count(actionable.len()),
+                util::format_bytes(total)
+            )
+        };
+        let mut preview = String::new();
+        for item in actionable.iter().take(10) {
+            if !preview.is_empty() {
+                preview.push('\n');
+            }
+            preview.push_str(&item.path.display().to_string());
+        }
+        let hidden = actionable.len().saturating_sub(10);
+        if hidden > 0 {
+            use std::fmt::Write as _;
+            let _ = write!(preview, "\nand {} more", util::format_count(hidden));
+        }
+        modal_panel("Delete permanently")
+            .child(modal_text(body))
+            .when(!preview.is_empty(), |panel| {
+                panel.child(
+                    div()
+                        .p(theme::LIST_INSET)
+                        .rounded(theme::R_8)
+                        .bg(theme::wash())
+                        .border_1()
+                        .border_color(theme::line())
+                        .text_size(theme::FS_12)
+                        .text_color(theme::text_muted())
+                        .child(preview),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        theme::button("disk-perm-cancel", "Cancel", ButtonKind::Standard).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.modal = None;
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        theme::button(
+                            "disk-perm-ok",
+                            "Delete forever",
+                            if actionable.is_empty() {
+                                ButtonKind::Disabled
+                            } else {
+                                ButtonKind::Danger
+                            },
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(Modal::DiskPermanentConfirm(items)) = this.modal.clone() {
+                                this.do_disk_delete(items, true, cx);
+                            }
+                        })),
                     ),
             )
     }

@@ -26,7 +26,7 @@ impl PergoApp {
         let p = &self.active()[i];
         let selected = p.selected;
         let job_state = match self.job {
-            JobKind::Upgrade | JobKind::ReinstallPnpm | JobKind::Reinstall => {
+            JobKind::Upgrade | JobKind::ReinstallPnpm | JobKind::Reinstall | JobKind::Swap => {
                 self.job_item_state(&p.source, &p.id)
             }
             _ => None,
@@ -83,6 +83,8 @@ impl PergoApp {
                 let reinstall_pkg = reinstall_pkg.clone();
                 let open_app = open_app.clone();
                 let open_pkg = open_pkg.clone();
+                let disk_app = open_app.clone();
+                let disk_pkg = open_pkg.clone();
                 let website_app = website_app.clone();
                 let website = website.clone();
                 let mut menu = menu
@@ -174,6 +176,16 @@ impl PergoApp {
                                 });
                             },
                         ),
+                    )
+                    .item(
+                        menu_item(AssetIconName::ChartPie, "Explore in Disk usage").on_click(
+                            move |_, _, cx| {
+                                let pkg = disk_pkg.clone();
+                                let _ = disk_app.update(cx, |this, cx| {
+                                    this.open_disk_for_package(&pkg, cx);
+                                });
+                            },
+                        ),
                     );
                 if let Some(url) = website {
                     menu = menu.item(menu_item(AssetIconName::Globe, "Open website").on_click(
@@ -235,6 +247,7 @@ impl PergoApp {
                 let label = match self.job {
                     JobKind::Uninstall => "Removing…",
                     JobKind::ReinstallPnpm | JobKind::Reinstall => "Reinstalling…",
+                    JobKind::Swap => "Moving…",
                     JobKind::Install => "Installing…",
                     _ => "Updating…",
                 };
