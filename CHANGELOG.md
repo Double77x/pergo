@@ -4,10 +4,23 @@ All notable changes to Pergo are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-31
+
+### Added
+
+- Disk usage tab: a size treemap for drives and folders with hover and keyboard navigation, Age and filtered layouts, a live scan preview, session and saved snapshot loading, and a details preview for the selected tile. Mark files and folders for recycle or permanent delete through the shared queue, with protected-path checks. Updates, Installed, and Caches row menus can open a location in Disk usage.
+- Agent mode for scripts and coding agents: `pergo agent <command>` prints one JSON envelope for updates, installed, search, caches, junk, disk, broken, autorun, cleaners, and diagnose. Mutations use plan and apply with a single-use 15-minute token, revalidation at apply time, and the off-by-default `agent_allow_mutations` setting in `pergo.config.json`. `pergo agent mcp` serves the same surface as MCP tools over stdio.
+- npx cache row for the npm cache root's `_npx`, `_prebuilds`, and `_logs` folders. It follows the npm source checkbox and deletes directly. Cache row menus and previews open the clicked row's own folders, copy all resolved folders, and open them in Disk usage.
+- JS global package moves between npm, pnpm, Yarn, and Bun with confirmation and leftover scans. Pergo installs the same id and version with the target first, removes the source copy, and skips package manager packages. Leftover paths cover pnpm shims, Bun global packages, and Yarn global packages.
+- Junk scan targets for profile `.cache`, developer caches, Windows setup temp files, and an opt-in Windows.old group, with new Profile cache and Developer caches categories. Windows.old starts unselected so the rollback copy remains until chosen.
+- A 16-slot data colour palette for every theme. Built-in, VS Code, and flat themes derive a coherent treemap palette from their accents, and flat themes can override individual slots such as `dataCode` and `data_cache`.
+- Queue badges on Broken entries, running Disk usage scans in the queue popover, Disk usage deletes and JS moves in the shared queue, and percent labels on every progress readout.
+
 ### Changed
 
 - Every mutating view action now runs through the shared action queue on a worker thread (Runtimes install/uninstall/set-default, Autorun run/remove/service toggle, and Broken entries delete included): action buttons flip to "Queue …" while work runs instead of disabling, and these actions no longer block the UI thread.
 - Settings > Supply chain: Apply/Remove re-checks only the changed row (spinner with "Checking…" in that row) instead of clearing and reloading the whole list; other rows keep their probed state.
+- In-app help now covers the Disk usage tab, agent mode, and the new cleanup targets.
 
 ### Fixed
 
@@ -16,6 +29,12 @@ All notable changes to Pergo are documented here. The format follows [Keep a Cha
 - User-scope winget installs, upgrades, and uninstalls from an elevated Pergo now retry unelevated successfully: the retry spawns via `CreateProcessWithTokenW` with a duplicated Explorer token, because `CreateProcessAsUserW` fails with `ERROR_PRIVILEGE_NOT_HELD` (0x80070522) from elevated callers. When a retry still cannot start, the original administrator-context error is preserved.
 - Log lines from tools that write CRLF endings (for example cmd.exe) were silently dropped; they now reach the log.
 - Reinstalling after an installer-technology change now falls back to the program's own uninstaller when winget cannot uninstall (Microsoft Edge), then to installing over the existing version when removal itself is blocked (sticky Edge, exit 93). If that also fails the package is hidden from updates, and choosing Skip on the prompt hides it too; restore either from the Hidden view.
+- PyManager install and uninstall now pass `--yes` to accept its confirmation prompt. Job children run with stdin closed, so its `[Y/n]` prompt previously read EOF, declined, and exited successfully without changing anything.
+
+### Performance
+
+- Disk usage scans list drives through Windows directory APIs with an elevated NTFS MFT fast path, walk folders in parallel, and keep a compact tree and saved snapshots, so large drives scan faster and saved results can load without a new scan.
+- Junk target scans and junk-rule matching run in parallel, cleaner items are sized in parallel, and junk and cleaner deletion use the shared parallel purge helper while keeping target and path order deterministic.
 
 ## [0.3.3] - 2026-12-30
 
