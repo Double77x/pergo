@@ -272,6 +272,7 @@ pub mod scoop;
 pub mod uv;
 pub mod uvtool;
 pub mod winget;
+pub mod winget_state;
 pub mod yarn;
 
 /// Capabilities shared by the JavaScript package managers, which pin
@@ -1118,6 +1119,59 @@ pub const LIST_TIMEOUT: Duration = Duration::from_secs(180);
 /// Time limit for winget listing commands, which can refresh its source index.
 pub const WINGET_LIST_TIMEOUT: Duration = Duration::from_secs(300);
 
+/// Run a package-manager listing command and check its exit status. Exit
+/// codes in `allowed` count as success (for example npm `outdated` returns 1
+/// when updates exist, and Chocolatey enhanced output can return 2).
+pub fn listing_output(
+    cmd: &mut Command,
+    timeout: Duration,
+    allowed: &[i32],
+) -> Result<std::process::Output, String> {
+    let out = output_with_timeout(cmd, timeout)?;
+    let code = out.status.code();
+    if out.status.success() || code.is_some_and(|code| allowed.contains(&code)) {
+        return Ok(out);
+    }
+    let stderr_raw = String::from_utf8_lossy(&out.stderr);
+    let stdout_raw = String::from_utf8_lossy(&out.stdout);
+    let stderr = strip_ansi(&stderr_raw);
+    let stdout = strip_ansi(&stdout_raw);
+    let detail = stderr
+        .lines()
+        .chain(stdout.lines())
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("no error output");
+    Err(format!("exit code {code:?}: {detail}"))
+}
+
+/// True when a value is safe to pass to a package-manager command as a
+/// positional argument or option value: non-empty, without control
+/// characters, and not beginning with `-` (which would parse as an option).
+pub fn safe_cli_value(value: &str) -> bool {
+    let trimmed = value.trim();
+    !trimmed.is_empty() && !trimmed.starts_with('-') && !trimmed.chars().any(char::is_control)
+}
+
+/// Error text for an unsafe package id or version.
+pub fn unsafe_cli_value_error(kind: &str, value: &str) -> String {
+    if value.trim().is_empty() {
+        format!("{kind} is empty")
+    } else {
+        format!("{kind} {value:?} cannot be passed to a package manager command")
+    }
+}
+
+/// Check a package id or version before building a command that takes it as a
+/// positional argument or option value.
+pub fn validate_cli_value(kind: &str, value: &str) -> Result<(), String> {
+    if safe_cli_value(value) {
+        Ok(())
+    } else {
+        Err(unsafe_cli_value_error(kind, value))
+    }
+}
+
 /// Run `cmd` streaming its output, mapping a non-zero exit to the shared
 /// `exit code {:?}` error text. Managers with custom failure handling (held
 /// retry lines, labelled steps) keep using `run_streaming` directly.
@@ -1924,15 +1978,21 @@ mod option_tests {
         let native_pip = pkg("pip");
         assert_eq!(
             pip::build_install_args(&native_pip, &opts, false),
-            ["install", "tool==2.0.0"]
+            ["install", "tool==2.0.0", "--no-input", "--no-color"]
         );
         assert_eq!(
             pip::build_install_args(&native_pip, &opts, true),
-            ["install", "--upgrade", "tool==2.0.0"]
+            [
+                "install",
+                "--upgrade",
+                "tool==2.0.0",
+                "--no-input",
+                "--no-color"
+            ]
         );
         assert_eq!(
             pip::build_uninstall_args(&native_pip, &opts),
-            ["uninstall", "-y", "tool"]
+            ["uninstall", "-y", "--no-input", "--no-color", "tool"]
         );
         let uv_pkg = pkg("uv");
         assert_eq!(
@@ -1994,15 +2054,15 @@ mod option_tests {
         let choco_pkg = pkg("choco");
         assert_eq!(
             choco::build_args("install", &choco_pkg, &opts),
-            ["install", "tool", "-y"]
+            ["install", "tool", "-y", "--no-progress"]
         );
         assert_eq!(
             choco::build_args("upgrade", &choco_pkg, &opts),
-            ["upgrade", "tool", "-y"]
+            ["upgrade", "tool", "-y", "--no-progress"]
         );
         assert_eq!(
             choco::build_args("uninstall", &choco_pkg, &opts),
-            ["uninstall", "tool", "-y"]
+            ["uninstall", "tool", "-y", "--no-progress"]
         );
         let scoop_pkg = pkg("scoop");
         assert_eq!(
@@ -2011,7 +2071,7 @@ mod option_tests {
         );
         assert_eq!(
             scoop::build_args("update", &scoop_pkg, &opts),
-            ["/c", "scoop", "update", "tool"]
+            ["/c", "scoop", "update", "tool", "--force"]
         );
         let winget_pkg = pkg("winget");
         let install = cmd_args(&winget::install_command(&winget_pkg, &opts));
@@ -2041,7 +2101,13 @@ mod option_tests {
         let pip_opts = full_options("pip");
         assert_eq!(
             pip::build_install_args(&pip_pkg, &pip_opts, false),
-            ["install", "tool==1.5.0", "--one"]
+            [
+                "install",
+                "tool==1.5.0",
+                "--no-input",
+                "--no-color",
+                "--one"
+            ]
         );
         let uvtool_pkg = pkg("uvtool");
         let uv_opts = full_options("uvtool");
@@ -2064,6 +2130,8 @@ mod option_tests {
                 "tool",
                 "--version",
                 "1.5.0",
+                "--arch",
+                "x64",
                 "--two"
             ]
         );

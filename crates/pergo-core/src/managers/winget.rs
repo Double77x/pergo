@@ -9,12 +9,14 @@
 use crate::base::model::{InstalledItem, Package, RegistryRef};
 use crate::base::package_options::PackageOptions;
 use crate::managers::{
-    Capabilities, PackageManager, WINGET_LIST_TIMEOUT, command, metadata, output_with_timeout,
-    run_checked, run_streaming, run_streaming_unelevated, strip_ansi,
+    Capabilities, PackageManager, WINGET_LIST_TIMEOUT, command, listing_output, metadata,
+    run_checked, run_streaming, run_streaming_unelevated, strip_ansi, validate_cli_value,
+    winget_state,
 };
 use crate::system::registry::{Root, View};
 use std::collections::HashSet;
 use std::io::Read as _;
+use std::time::{Duration, Instant};
 
 /// One installed package from `winget list --details`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -41,13 +43,25 @@ impl PackageManager for Winget {
     fn list_upgrades(&self) -> Result<Vec<Package>, String> {
         let mut cmd = command("winget");
         cmd.args([
-            "upgrade",
+            "update",
+            "--include-unknown",
             "--disable-interactivity",
             "--accept-source-agreements",
         ]);
-        let out = output_with_timeout(&mut cmd, WINGET_LIST_TIMEOUT)?;
-        let text = String::from_utf8_lossy(&out.stdout).to_string();
-        Ok(parse_table(&text, "winget"))
+        let out = listing_output(&mut cmd, WINGET_LIST_TIMEOUT, &[NO_INSTALLED_PACKAGE])?;
+        let raw = String::from_utf8_lossy(&out.stdout);
+        let text = strip_ansi(&raw);
+        if let Some(line) = text
+            .lines()
+            .map(str::trim)
+            .find(|line| is_source_failure(line))
+        {
+            return Err(format!("WinGet source error: {line}"));
+        }
+        let mut pkgs = parse_table(&text, "winget");
+        reconcile_visual_studio_installer(&mut pkgs);
+        winget_state::apply_to_upgrades(&mut pkgs);
+        Ok(pkgs)
     }
     fn list_installed(&self) -> Result<Vec<Package>, String> {
         Ok(list_tracked()?
@@ -124,15 +138,64 @@ impl PackageManager for Winget {
         opts: &PackageOptions,
         out: &mut dyn FnMut(String),
     ) -> Result<(), String> {
+        validate_cli_value("package id", &pkg.id)?;
         if is_rustup_package(pkg) {
             return install_rustup(pkg, out);
         }
-        run_winget_with_retries(
+        let target = opts
+            .version
+            .as_deref()
+            .unwrap_or(pkg.available.trim())
+            .trim()
+            .to_string();
+        let result = run_winget_with_retries(
             &mut || upgrade_command(pkg, false, opts),
             &mut || upgrade_command(pkg, true, opts),
             pkg,
             out,
-        )
+        );
+        match result {
+            Ok(()) => {
+                winget_state::record_success(&pkg.id, &target);
+                Ok(())
+            }
+            Err(error)
+                if error == UPDATE_NOT_APPLICABLE_MESSAGE
+                    && (opts.scope.is_some() || opts.architecture.is_some()) =>
+            {
+                let relaxed = PackageOptions {
+                    scope: None,
+                    architecture: None,
+                    ..opts.clone()
+                };
+                out("The update is not applicable with the saved scope or architecture; retrying with defaults.".to_string());
+                match run_winget_with_retries(
+                    &mut || upgrade_command(pkg, false, &relaxed),
+                    &mut || upgrade_command(pkg, true, &relaxed),
+                    pkg,
+                    out,
+                ) {
+                    Ok(()) => {
+                        winget_state::record_success(&pkg.id, &target);
+                        Ok(())
+                    }
+                    Err(retry_error) => {
+                        if retry_error == UPDATE_NOT_APPLICABLE_MESSAGE
+                            || retry_error == UPDATE_NOT_SUPPORTED_MESSAGE
+                        {
+                            winget_state::record_refused(&pkg.id, &target);
+                        }
+                        Err(retry_error)
+                    }
+                }
+            }
+            Err(error) => {
+                if error == UPDATE_NOT_APPLICABLE_MESSAGE || error == UPDATE_NOT_SUPPORTED_MESSAGE {
+                    winget_state::record_refused(&pkg.id, &target);
+                }
+                Err(error)
+            }
+        }
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         self.install_with(pkg, &PackageOptions::default(), out)
@@ -143,31 +206,60 @@ impl PackageManager for Winget {
         opts: &PackageOptions,
         out: &mut dyn FnMut(String),
     ) -> Result<(), String> {
+        validate_cli_value("package id", &pkg.id)?;
         if is_rustup_package(pkg) {
             return install_rustup(pkg, out);
         }
-        let (status, mut first) = run_attempt(&mut || install_command(pkg, opts), false, out)?;
-        if status.success() {
+        let (status, first) = run_attempt(&mut || install_command(pkg, opts), false, out)?;
+        if succeeded(status) {
             return Ok(());
         }
-        if status.code() == Some(ADMIN_CONTEXT_NOT_PERMITTED) {
-            // User-scope package refused from an administrator context:
+        let mut current = first;
+        let mut code = status.code();
+        if current.is_installer_busy(code) {
+            out(
+                "Another Windows Installer operation is in progress. Waiting for it to finish…"
+                    .to_string(),
+            );
+            if wait_for_windows_installer(MSI_BUSY_WAIT) {
+                let (retry_status, retry) =
+                    match run_attempt(&mut || install_command(pkg, opts), false, out) {
+                        Ok(pair) => pair,
+                        Err(e) => {
+                            let message = current.error(code, out);
+                            return Err(format!("{message} (retry could not start: {e})"));
+                        }
+                    };
+                if succeeded(retry_status) {
+                    return Ok(());
+                }
+                current.flush(out);
+                current = retry;
+                code = retry_status.code();
+            }
+        }
+        if code == Some(ADMIN_CONTEXT_NOT_PERMITTED)
+            || code == Some(INSTALLER_CANNOT_RUN_ELEVATED)
+            || current.admin_context
+        {
+            // User-scope package or an installer that refuses elevation:
             // retry once without administrator rights.
-            let (retry_status, mut retry) =
+            let (retry_status, retry) =
                 match run_attempt(&mut || install_command(pkg, opts), true, out) {
                     Ok(pair) => pair,
                     Err(e) => {
-                        let message = first.error(status.code(), out);
+                        let message = current.error(code, out);
                         return Err(format!("{message} (unelevated retry could not start: {e})"));
                     }
                 };
-            if retry_status.success() {
+            if succeeded(retry_status) {
                 return Ok(());
             }
-            first.flush(out);
-            return Err(retry.error(retry_status.code(), out));
+            current.flush(out);
+            current = retry;
+            code = retry_status.code();
         }
-        Err(first.error(status.code(), out))
+        Err(current.error(code, out))
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         self.uninstall_with(pkg, &PackageOptions::default(), out)
@@ -178,6 +270,7 @@ impl PackageManager for Winget {
         opts: &PackageOptions,
         out: &mut dyn FnMut(String),
     ) -> Result<(), String> {
+        validate_cli_value("package id", &pkg.id)?;
         run_winget_with_retries(
             &mut || uninstall_command(pkg, false, opts),
             &mut || uninstall_command(pkg, true, opts),
@@ -187,7 +280,8 @@ impl PackageManager for Winget {
     }
 }
 
-/// Winget exit code when no installed package matches the input criteria.
+/// Winget exit code when no installed package matches the input criteria,
+/// and when no packages are installed for a listing.
 const NO_INSTALLED_PACKAGE: i32 = -1_978_335_212;
 
 /// Winget exit code when the new version uses a different install technology.
@@ -199,11 +293,102 @@ const INSTALLER_TYPE_CHANGED: i32 = -1_978_335_090;
 /// such attempts retry once without administrator rights.
 const ADMIN_CONTEXT_NOT_PERMITTED: i32 = -1_978_335_107;
 
+/// Winget exit code when the installer refuses to run elevated.
+const INSTALLER_CANNOT_RUN_ELEVATED: i32 = -1_978_335_146;
+
+/// Winget exit code when the operation needs administrator rights.
+const NEEDS_ELEVATION: i32 = -1_978_335_207;
+
+/// Win32 error code for an operation that needs elevation.
+const APPX_NEEDS_ELEVATION: u32 = 0x8007_3D28;
+
 /// Winget exit code for a failed uninstall. Some packages (Microsoft
 /// Edge is the known case) cannot be removed through winget's installer
 /// path at all; callers compare against this message to fall back to the
 /// program's own ARP uninstaller.
 const UNINSTALL_FAILED: i32 = -1_978_335_184;
+
+/// Winget codes that mean a restart is required to finish the operation.
+const RESTART_REQUIRED_CODES: [i32; 2] = [-1_978_334_967, -1_978_334_965];
+
+/// Winget codes that mean the package (or target version) is already installed.
+const ALREADY_INSTALLED_CODES: [i32; 3] = [-1_978_334_963, -1_978_335_153, -1_978_334_962];
+
+/// Winget exit code when the publisher says to update another way.
+const UPDATE_NOT_SUPPORTED: i32 = -1_978_334_956;
+
+/// Winget exit code when the offered update does not apply on this system.
+const UPDATE_NOT_APPLICABLE: i32 = -1_978_335_189;
+
+/// Winget exit code when another Windows Installer operation is running.
+const MSI_BUSY: i32 = -1_978_334_974;
+
+/// Error text for an update that does not apply on this system.
+const UPDATE_NOT_APPLICABLE_MESSAGE: &str = "WinGet found no applicable update for this system.";
+
+/// Error text for an update the publisher requires another method for.
+const UPDATE_NOT_SUPPORTED_MESSAGE: &str = "WinGet cannot update this package. Its publisher requires updating it another way, for example from inside the app itself.";
+
+/// How long to wait for a running Windows Installer operation.
+const MSI_BUSY_WAIT: Duration = Duration::from_secs(300);
+
+fn is_source_failure(line: &str) -> bool {
+    let lower = line.trim().to_ascii_lowercase();
+    lower.starts_with("failed when searching source")
+        || lower.starts_with("failed when opening source")
+        || lower.starts_with("failed in attempting to update the source")
+}
+
+fn is_already_installed(code: Option<i32>) -> bool {
+    code.is_some_and(|code| ALREADY_INSTALLED_CODES.contains(&code))
+}
+
+fn succeeded(status: std::process::ExitStatus) -> bool {
+    status.success() || is_already_installed(status.code())
+}
+
+/// Wait until no Windows Installer transaction holds `Global\_MSIExecute`.
+/// Returns true when the mutex is free (or when the check is unavailable).
+fn wait_for_windows_installer(timeout: Duration) -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_ACCESS_RIGHTS};
+        use windows::core::PCWSTR;
+        let name = crate::base::util::wide("Global\\_MSIExecute");
+        let deadline = Instant::now() + timeout;
+        loop {
+            let opened = {
+                #[allow(unsafe_code)]
+                unsafe {
+                    OpenMutexW(
+                        SYNCHRONIZATION_ACCESS_RIGHTS(0x0010_0000),
+                        false,
+                        PCWSTR(name.as_ptr()),
+                    )
+                }
+            };
+            match opened {
+                Ok(handle) => {
+                    #[allow(unsafe_code)]
+                    unsafe {
+                        let _ = CloseHandle(handle);
+                    }
+                }
+                Err(_) => return true,
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = timeout;
+        true
+    }
+}
 
 /// Error text for a winget uninstall failure. Callers compare against
 /// this constant (as a prefix, since the winget error line may follow)
@@ -247,6 +432,18 @@ struct UpgradeAttempt {
 }
 
 impl UpgradeAttempt {
+    /// True when Winget could not change the package because another
+    /// Windows Installer operation is running.
+    fn is_installer_busy(&self, code: Option<i32>) -> bool {
+        code == Some(MSI_BUSY)
+            || code == Some(1618)
+            || (code == Some(UNINSTALL_FAILED)
+                && self
+                    .failed_line
+                    .as_deref()
+                    .is_some_and(|line| line.trim_end().ends_with("1618")))
+    }
+
     fn log(&mut self, line: String, out: &mut dyn FnMut(String)) {
         if is_no_installed_package(&line) {
             self.missing = true;
@@ -277,6 +474,28 @@ impl UpgradeAttempt {
     fn error(&mut self, code: Option<i32>, out: &mut dyn FnMut(String)) -> String {
         if self.changed_type || code == Some(INSTALLER_TYPE_CHANGED) {
             return INSTALLER_TYPE_CHANGED_MESSAGE.to_string();
+        }
+        if code.is_some_and(|code| RESTART_REQUIRED_CODES.contains(&code)) {
+            return format!(
+                "A restart is required to finish this update (WinGet exit code {code:?})."
+            );
+        }
+        if code == Some(UPDATE_NOT_SUPPORTED) {
+            return UPDATE_NOT_SUPPORTED_MESSAGE.to_string();
+        }
+        if code == Some(UPDATE_NOT_APPLICABLE) {
+            return UPDATE_NOT_APPLICABLE_MESSAGE.to_string();
+        }
+        if self.is_installer_busy(code) {
+            return "Another installation is still in progress. Wait for it to finish, then try again.".to_string();
+        }
+        if code == Some(INSTALLER_CANNOT_RUN_ELEVATED) {
+            return "This installer cannot run from an elevated process. Retry without administrator rights.".to_string();
+        }
+        if code == Some(NEEDS_ELEVATION)
+            || code.is_some_and(|code| code as u32 == APPX_NEEDS_ELEVATION)
+        {
+            return "This package needs administrator rights. Run Pergo as administrator and try again.".to_string();
         }
         self.flush(out);
         if code == Some(UNINSTALL_FAILED) {
@@ -323,12 +542,37 @@ fn run_winget_with_retries(
     out: &mut dyn FnMut(String),
 ) -> Result<(), String> {
     let (status, mut current) = run_attempt(&mut by_id, false, out)?;
-    if status.success() {
+    if succeeded(status) {
         return Ok(());
     }
     let mut unelevated = false;
     let mut code = status.code();
-    if code == Some(ADMIN_CONTEXT_NOT_PERMITTED) || current.admin_context {
+    if current.is_installer_busy(code) {
+        out(
+            "Another Windows Installer operation is in progress. Waiting for it to finish…"
+                .to_string(),
+        );
+        if wait_for_windows_installer(MSI_BUSY_WAIT) {
+            let result = run_attempt(&mut by_id, false, out);
+            let (retry_status, retry) = match result {
+                Ok(pair) => pair,
+                Err(e) => {
+                    let message = current.error(code, out);
+                    return Err(format!("{message} (retry could not start: {e})"));
+                }
+            };
+            if succeeded(retry_status) {
+                return Ok(());
+            }
+            current.flush(out);
+            current = retry;
+            code = retry_status.code();
+        }
+    }
+    if code == Some(ADMIN_CONTEXT_NOT_PERMITTED)
+        || code == Some(INSTALLER_CANNOT_RUN_ELEVATED)
+        || current.admin_context
+    {
         unelevated = true;
         let (retry_status, retry) = match run_attempt(&mut by_id, true, out) {
             Ok(pair) => pair,
@@ -337,7 +581,7 @@ fn run_winget_with_retries(
                 return Err(format!("{message} (unelevated retry could not start: {e})"));
             }
         };
-        if retry_status.success() {
+        if succeeded(retry_status) {
             return Ok(());
         }
         current.flush(out);
@@ -357,7 +601,7 @@ fn run_winget_with_retries(
                 return Err(e);
             }
         };
-        if retry_status.success() {
+        if succeeded(retry_status) {
             return Ok(());
         }
         return Err(retry.error(retry_status.code(), out));
@@ -384,6 +628,14 @@ fn push_extra_args(cmd: &mut std::process::Command, args: &[String]) {
     }
 }
 
+/// Pass `--source` when a package comes from a non-default `WinGet` source.
+fn push_source(cmd: &mut std::process::Command, pkg: &Package) {
+    let source = pkg.source.trim();
+    if !source.is_empty() && !source.eq_ignore_ascii_case("winget") {
+        cmd.args(["--source", source]);
+    }
+}
+
 /// Build the winget install command for one package.
 pub(super) fn install_command(pkg: &Package, opts: &PackageOptions) -> std::process::Command {
     let mut cmd = command("winget");
@@ -397,6 +649,7 @@ pub(super) fn install_command(pkg: &Package, opts: &PackageOptions) -> std::proc
         "--accept-source-agreements",
         "--disable-interactivity",
     ]);
+    push_source(&mut cmd, pkg);
     let version = opts.version.as_deref().unwrap_or(pkg.available.trim());
     if !version.is_empty() {
         cmd.args(["--version", version]);
@@ -424,7 +677,9 @@ pub(super) fn upgrade_command(
         "--accept-package-agreements",
         "--accept-source-agreements",
         "--disable-interactivity",
+        "--include-unknown",
     ]);
+    push_source(&mut cmd, pkg);
     if let Some(version) = opts.version.as_deref() {
         cmd.args(["--version", version]);
     }
@@ -453,6 +708,75 @@ pub(super) fn uninstall_command(
     ]);
     push_extra_args(&mut cmd, &opts.uninstall_args);
     cmd
+}
+
+/// Winget package id of the Visual Studio Installer.
+const VISUAL_STUDIO_INSTALLER_ID: &str = "Microsoft.VisualStudio.Installer";
+
+/// Fix the Visual Studio Installer row in winget's update list.
+///
+/// The Visual Studio Installer updates itself in place but leaves the old
+/// version in its Add/Remove Programs entry, so winget keeps offering the
+/// same update after the installer is already newer. Read the real version
+/// from the installed `setup.exe`, use it as the current version, and drop
+/// the row when the installed installer is at least the offered version.
+fn reconcile_visual_studio_installer(upgrades: &mut Vec<Package>) {
+    let installed = visual_studio_installer_version();
+    reconcile_visual_studio_installer_with(upgrades, installed.as_deref());
+}
+
+fn reconcile_visual_studio_installer_with(upgrades: &mut Vec<Package>, installed: Option<&str>) {
+    let Some(installed) = installed
+        .map(str::trim)
+        .filter(|version| !version.is_empty())
+    else {
+        return;
+    };
+    upgrades.retain_mut(|pkg| {
+        if !pkg
+            .id
+            .trim()
+            .eq_ignore_ascii_case(VISUAL_STUDIO_INSTALLER_ID)
+        {
+            return true;
+        }
+        let available = pkg.available.trim();
+        if !available.is_empty()
+            && crate::sources::versions::compare_versions(installed, available)
+                != std::cmp::Ordering::Less
+        {
+            return false;
+        }
+        if crate::sources::versions::compare_versions(installed, pkg.current.trim())
+            == std::cmp::Ordering::Greater
+        {
+            pkg.current = installed.to_string();
+        }
+        true
+    });
+}
+
+/// Version of the installed Visual Studio Installer from its `setup.exe`
+/// file version, or `None` when the installer is not found.
+fn visual_studio_installer_version() -> Option<String> {
+    for var in ["ProgramFiles(x86)", "ProgramFiles"] {
+        let Some(root) = std::env::var_os(var) else {
+            continue;
+        };
+        let path = std::path::PathBuf::from(root)
+            .join("Microsoft Visual Studio")
+            .join("Installer")
+            .join("setup.exe");
+        let Some(path) = path.to_str() else {
+            continue;
+        };
+        if let Some(version) = crate::base::util::file_version_string(path, "FileVersion")
+            .or_else(|| crate::base::util::file_version_string(path, "ProductVersion"))
+        {
+            return Some(version);
+        }
+    }
+    None
 }
 
 /// Winget package id of the Rustup installer.
@@ -584,7 +908,7 @@ fn list_tracked() -> Result<Vec<WingetInstalled>, String> {
         "--disable-interactivity",
         "--accept-source-agreements",
     ]);
-    let out = output_with_timeout(&mut cmd, WINGET_LIST_TIMEOUT)?;
+    let out = listing_output(&mut cmd, WINGET_LIST_TIMEOUT, &[NO_INSTALLED_PACKAGE])?;
     let raw = String::from_utf8_lossy(&out.stdout);
     let text = strip_ansi(&raw);
     let rows = parse_details(&text);
@@ -598,7 +922,7 @@ fn list_tracked() -> Result<Vec<WingetInstalled>, String> {
         "--disable-interactivity",
         "--accept-source-agreements",
     ]);
-    let out = output_with_timeout(&mut cmd, WINGET_LIST_TIMEOUT)?;
+    let out = listing_output(&mut cmd, WINGET_LIST_TIMEOUT, &[NO_INSTALLED_PACKAGE])?;
     let raw = String::from_utf8_lossy(&out.stdout);
     let text = strip_ansi(&raw);
     Ok(parse_rows(&text, None, true)
@@ -753,61 +1077,177 @@ fn arch_label(arch: &str) -> &'static str {
     }
 }
 
+/// Column positions for one Winget table, in character cells of the header.
+#[derive(Clone, Copy)]
+struct WingetColumns {
+    name: usize,
+    id: usize,
+    version: usize,
+    available: Option<usize>,
+    source: Option<usize>,
+}
+
+const NAME_HEADERS: &[&str] = &[
+    "Name",
+    "Nom",
+    "Nombre",
+    "Nome",
+    "Название",
+    "Наименование",
+    "名前",
+    "이름",
+    "名称",
+    "名稱",
+    "Nazwa",
+    "Naam",
+];
+const ID_HEADERS: &[&str] = &[
+    "Id",
+    "ID",
+    "Identifiant",
+    "Identificador",
+    "Kennung",
+    "아이디",
+    "識別子",
+    "标识符",
+    "識別碼",
+    "Identyfikator",
+];
+const VERSION_HEADERS: &[&str] = &[
+    "Version",
+    "Versión",
+    "Versione",
+    "Версия",
+    "バージョン",
+    "버전",
+    "版本",
+    "Wersja",
+    "Versie",
+];
+const AVAILABLE_HEADERS: &[&str] = &[
+    "Available",
+    "Disponible",
+    "Disponibile",
+    "Verfügbar",
+    "Доступна",
+    "Доступно",
+    "利用可能",
+    "사용 가능",
+    "可用",
+    "Actualización",
+    "Aggiornamento",
+    "Aktualisierung",
+];
+const SOURCE_HEADERS: &[&str] = &[
+    "Source",
+    "Fuente",
+    "Origine",
+    "Quelle",
+    "Источник",
+    "ソース",
+    "출처",
+    "源",
+    "來源",
+    "Bron",
+];
+
+fn find_alias(hay: &[char], aliases: &[&str]) -> Option<usize> {
+    aliases
+        .iter()
+        .filter_map(|alias| find_substr(hay, alias))
+        .min()
+}
+
+fn header_columns(line: &str) -> Option<WingetColumns> {
+    let hay: Vec<char> = line.chars().collect();
+    let name = find_alias(&hay, NAME_HEADERS)?;
+    let id = find_alias(&hay, ID_HEADERS)?;
+    let version = find_alias(&hay, VERSION_HEADERS)?;
+    let available = find_alias(&hay, AVAILABLE_HEADERS);
+    let source = find_alias(&hay, SOURCE_HEADERS);
+    if !(name < id && id < version) {
+        return None;
+    }
+    if available.is_some_and(|position| position <= version) {
+        return None;
+    }
+    if source.is_some_and(|position| position <= version) {
+        return None;
+    }
+    if let (Some(available), Some(source)) = (available, source)
+        && source <= available
+    {
+        return None;
+    }
+    Some(WingetColumns {
+        name,
+        id,
+        version,
+        available,
+        source,
+    })
+}
+
 /// Parse `winget list` output. Only rows that belong to a source (winget or
 /// msstore) are returned, so plain Add/Remove Programs entries are skipped.
 fn parse_rows(text: &str, default_source: Option<&str>, managed_only: bool) -> Vec<Package> {
-    let lines: Vec<&str> = text.lines().collect();
-    // find header line
-    let mut header_idx = None;
-    for (i, l) in lines.iter().enumerate() {
-        if l.contains("Name")
-            && l.contains("Id")
-            && l.contains("Version")
-            && l.contains("Available")
-            && l.contains("Source")
-        {
-            header_idx = Some(i);
+    let lines: Vec<&str> = text
+        .lines()
+        .map(|line| line.trim_end_matches('\r'))
+        .collect();
+    let mut header = None;
+    for (index, line) in lines.iter().enumerate() {
+        if line.to_ascii_lowercase().contains("have pins") {
+            continue;
+        }
+        if let Some(columns) = header_columns(line) {
+            header = Some((index, columns));
             break;
         }
     }
-    let Some(hi) = header_idx else { return vec![] };
-    let header: Vec<char> = lines[hi].chars().collect();
-    let i_name = find_substr(&header, "Name").unwrap_or(0);
-    let i_id = find_substr(&header[i_name..], "Id").map_or(i_name, |x| x + i_name);
-    let i_ver = find_substr(&header[i_id..], "Version").map_or(i_id, |x| x + i_id);
-    let i_avl = find_substr(&header[i_ver..], "Available").map_or(i_ver, |x| x + i_ver);
-    let i_src = find_substr(&header[i_avl..], "Source").map_or(i_avl, |x| x + i_avl);
-
+    let Some((hi, columns)) = header else {
+        return vec![];
+    };
+    if !managed_only && columns.available.is_none() {
+        return vec![];
+    }
     let mut seen = HashSet::new();
     let mut out = Vec::new();
-    for l in &lines[hi + 1..] {
-        let t = l.trim();
+    for line in &lines[hi + 1..] {
+        let t = line.trim();
         if t.is_empty() {
             continue;
         }
-        if t.chars().all(|c| c == '-') {
+        if t.chars().all(|c| c == '-' || c == ' ') {
             continue;
         }
-        if t.contains("upgrades available") {
-            break;
-        }
-        if t.contains("package(s) have") {
-            break;
-        }
-        if t.contains("The following") {
+        let lower = t.to_ascii_lowercase();
+        if lower.contains("have pins") || lower.starts_with("the following") {
             continue;
         }
-        let lc: Vec<char> = l.chars().collect();
+        if lower.contains("upgrades available") || lower.contains("package(s) have") {
+            break;
+        }
+        let lc: Vec<char> = line.chars().collect();
         let get = |a: usize, b: usize| -> String {
             let end = b.min(lc.len());
             let start = a.min(end);
             lc[start..end].iter().collect::<String>().trim().to_string()
         };
-        let name = get(i_name, i_id);
-        let id = get(i_id, i_ver);
-        let current = get(i_ver, i_avl);
-        let available = get(i_avl, i_src);
-        let src = get(i_src, lc.len());
+        let version_end = columns.available.or(columns.source).unwrap_or(lc.len());
+        let name = get(columns.name, columns.id);
+        let id = get(columns.id, columns.version);
+        let current = get(columns.version, version_end);
+        let available = columns.available.map_or_else(String::new, |start| {
+            let end = match columns.source {
+                Some(source) if source > start => source,
+                _ => lc.len(),
+            };
+            get(start, end)
+        });
+        let src = columns
+            .source
+            .map_or_else(String::new, |start| get(start, lc.len()));
         if id.is_empty() {
             continue;
         }
@@ -841,7 +1281,8 @@ mod tests {
         NO_INSTALLED_PACKAGE, UNINSTALL_FAILED, UpgradeAttempt, WINGET_UNINSTALL_FAILED_MESSAGE,
         WingetInstalled, install_command, is_admin_context, is_installer_type_changed,
         is_no_installed_package, is_rustup_package, is_winget_owned, local_identifier_ref,
-        parse_details, rustup_init_url, uninstall_command, upgrade_command,
+        parse_details, reconcile_visual_studio_installer_with, rustup_init_url, uninstall_command,
+        upgrade_command,
     };
     use crate::base::model::Package;
     use crate::system::registry::{Root, View};
@@ -981,6 +1422,56 @@ mod tests {
         );
     }
 
+    fn installer_update(current: &str, available: &str) -> Package {
+        Package {
+            name: "Microsoft Visual Studio Installer".to_string(),
+            id: "Microsoft.VisualStudio.Installer".to_string(),
+            current: current.to_string(),
+            available: available.to_string(),
+            source: "winget".to_string(),
+            selected: false,
+        }
+    }
+
+    #[test]
+    fn drops_visual_studio_installer_update_when_installed_is_newer() {
+        let mut rows = vec![installer_update("3.13.2069.59209", "4.12.34.54489")];
+        reconcile_visual_studio_installer_with(&mut rows, Some("4.13.39.59135"));
+        assert!(rows.is_empty());
+        let mut equal = vec![installer_update("3.13.2069.59209", "4.12.34.54489")];
+        reconcile_visual_studio_installer_with(&mut equal, Some("4.12.34.54489"));
+        assert!(equal.is_empty());
+    }
+
+    #[test]
+    fn shows_real_current_version_for_visual_studio_installer_update() {
+        let mut rows = vec![installer_update("3.13.2069.59209", "4.12.34.54489")];
+        reconcile_visual_studio_installer_with(&mut rows, Some("4.0.0.1"));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].current, "4.0.0.1");
+        let mut old = vec![installer_update("3.13.2069.59209", "4.12.34.54489")];
+        reconcile_visual_studio_installer_with(&mut old, Some("3.13.2069.59209"));
+        assert_eq!(old[0].current, "3.13.2069.59209");
+    }
+
+    #[test]
+    fn ignores_other_packages_and_missing_installer_version() {
+        let mut rows = vec![Package {
+            name: "Example Tool".to_string(),
+            id: "Example.Tool".to_string(),
+            current: "1.0".to_string(),
+            available: "2.0".to_string(),
+            source: "winget".to_string(),
+            selected: false,
+        }];
+        reconcile_visual_studio_installer_with(&mut rows, Some("9.9.9"));
+        assert_eq!(rows.len(), 1);
+        let mut unresolved = vec![installer_update("3.13.2069.59209", "4.12.34.54489")];
+        reconcile_visual_studio_installer_with(&mut unresolved, None);
+        assert_eq!(unresolved.len(), 1);
+        assert_eq!(unresolved[0].current, "3.13.2069.59209");
+    }
+
     #[test]
     fn rustup_package_is_matched_case_insensitively_with_trim() {
         let rustup = |id: &str| Package {
@@ -1086,6 +1577,17 @@ mod tests {
         assert_eq!(upgrade.last().map(String::as_str), Some("--force"));
         let plain_upgrade = args(&upgrade_command(&pkg, false, &PackageOptions::default()));
         assert!(!plain_upgrade.iter().any(|arg| arg == "--version"));
+        assert!(plain_upgrade.iter().any(|arg| arg == "--include-unknown"));
+        let msstore = Package {
+            source: "msstore".to_string(),
+            ..pkg.clone()
+        };
+        let store_args = args(&upgrade_command(
+            &msstore,
+            false,
+            &PackageOptions::default(),
+        ));
+        assert!(store_args.windows(2).any(|w| w == ["--source", "msstore"]));
         let uninstall = args(&uninstall_command(&pkg, false, &opts));
         assert_eq!(uninstall.last().map(String::as_str), Some("--purge"));
     }

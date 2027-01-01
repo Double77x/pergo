@@ -144,31 +144,139 @@ fn crate_versions(value: &Value) -> Vec<String> {
         .collect()
 }
 
-fn base_part(version: &str) -> &str {
-    version.split(['-', '+']).next().unwrap_or(version)
+/// Core version and optional prerelease text, without a leading `v` or build
+/// metadata (`+...`).
+fn version_parts(version: &str) -> (&str, Option<&str>) {
+    let version = version.trim().trim_start_matches(['v', 'V']);
+    let version = version.split('+').next().unwrap_or(version);
+    match version.split_once('-') {
+        Some((core, pre)) if !core.is_empty() && !pre.is_empty() => (core, Some(pre)),
+        _ => (version, None),
+    }
 }
 
-fn compare_versions(a: &str, b: &str) -> Ordering {
-    let core_a = base_part(a).trim_start_matches('v');
-    let core_b = base_part(b).trim_start_matches('v');
-    let parts_a: Vec<&str> = core_a.split('.').collect();
-    let parts_b: Vec<&str> = core_b.split('.').collect();
-    for index in 0..parts_a.len().max(parts_b.len()) {
-        let left = parts_a.get(index).copied().unwrap_or("0");
-        let right = parts_b.get(index).copied().unwrap_or("0");
-        let order = match (left.parse::<u64>(), right.parse::<u64>()) {
-            (Ok(left), Ok(right)) => left.cmp(&right),
-            _ => left.cmp(right),
+/// Compare one dot-separated core segment (for example `01`, `3`, `3a`).
+fn compare_segment(left: &str, right: &str) -> Ordering {
+    if let (Ok(left), Ok(right)) = (left.parse::<u64>(), right.parse::<u64>()) {
+        return left.cmp(&right);
+    }
+    compare_tokens(left, right)
+}
+
+/// Compare digit and text runs, so `1a` is ordered as `1` then `a`.
+fn compare_tokens(left: &str, right: &str) -> Ordering {
+    let left = left.to_ascii_lowercase();
+    let right = right.to_ascii_lowercase();
+    let mut l = left.chars().peekable();
+    let mut r = right.chars().peekable();
+    loop {
+        match (l.peek().copied(), r.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(a), Some(b)) => {
+                if a.is_ascii_digit() && b.is_ascii_digit() {
+                    let mut an = String::new();
+                    while l.peek().is_some_and(char::is_ascii_digit) {
+                        if let Some(c) = l.next() {
+                            an.push(c);
+                        }
+                    }
+                    let mut bn = String::new();
+                    while r.peek().is_some_and(char::is_ascii_digit) {
+                        if let Some(c) = r.next() {
+                            bn.push(c);
+                        }
+                    }
+                    let order = match (an.parse::<u64>(), bn.parse::<u64>()) {
+                        (Ok(a), Ok(b)) => a.cmp(&b),
+                        _ => an
+                            .trim_start_matches('0')
+                            .len()
+                            .cmp(&bn.trim_start_matches('0').len()),
+                    };
+                    if order != Ordering::Equal {
+                        return order;
+                    }
+                } else {
+                    let order = a.cmp(&b);
+                    l.next();
+                    r.next();
+                    if order != Ordering::Equal {
+                        return order;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Rank common prerelease labels so `alpha < beta < rc < release`.
+fn prerelease_rank(label: &str) -> u8 {
+    match label {
+        "dev" | "nightly" | "snapshot" | "a" | "alpha" => 0,
+        "b" | "beta" => 1,
+        "c" | "pre" | "preview" => 2,
+        "rc" => 3,
+        _ => 4,
+    }
+}
+
+fn compare_prerelease(left: &str, right: &str) -> Ordering {
+    let left: Vec<&str> = left.split(['.', '-']).filter(|s| !s.is_empty()).collect();
+    let right: Vec<&str> = right.split(['.', '-']).filter(|s| !s.is_empty()).collect();
+    for index in 0..left.len().max(right.len()) {
+        let (Some(a), Some(b)) = (left.get(index), right.get(index)) else {
+            return left.len().cmp(&right.len());
+        };
+        let order = match (a.parse::<u64>(), b.parse::<u64>()) {
+            (Ok(a), Ok(b)) => a.cmp(&b),
+            (Ok(_), Err(_)) => Ordering::Less,
+            (Err(_), Ok(_)) => Ordering::Greater,
+            (Err(_), Err(_)) => prerelease_rank(&a.to_ascii_lowercase())
+                .cmp(&prerelease_rank(&b.to_ascii_lowercase()))
+                .then_with(|| compare_tokens(a, b)),
         };
         if order != Ordering::Equal {
             return order;
         }
     }
-    match (is_prerelease(a), is_prerelease(b)) {
-        (false, true) => Ordering::Greater,
-        (true, false) => Ordering::Less,
-        _ => a.cmp(b),
+    Ordering::Equal
+}
+
+/// Compare two version strings as package managers order them.
+///
+/// Trailing zero components are equal (`1.0` == `1.0.0`). A prerelease sorts
+/// before its release (`1.0.0-rc.1 < 1.0.0`). Build metadata is ignored.
+pub(crate) fn compare_versions(a: &str, b: &str) -> Ordering {
+    let (core_a, pre_a) = version_parts(a);
+    let (core_b, pre_b) = version_parts(b);
+    let parts_a: Vec<&str> = core_a.split('.').collect();
+    let parts_b: Vec<&str> = core_b.split('.').collect();
+    for index in 0..parts_a.len().max(parts_b.len()) {
+        let left = parts_a.get(index).copied().unwrap_or("0");
+        let right = parts_b.get(index).copied().unwrap_or("0");
+        let order = compare_segment(left, right);
+        if order != Ordering::Equal {
+            return order;
+        }
     }
+    match (pre_a, pre_b) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(left), Some(right)) => compare_prerelease(left, right),
+    }
+}
+
+/// True only when `available` is strictly newer than `current`.
+pub fn is_newer_version(current: &str, available: &str) -> bool {
+    let current = current.trim();
+    let available = available.trim();
+    if current.is_empty() || available.is_empty() {
+        return false;
+    }
+    compare_versions(current, available) == Ordering::Less
 }
 
 fn finalize(versions: Vec<String>) -> Vec<String> {
@@ -226,6 +334,24 @@ mod tests {
             crate_versions(&crates),
             vec!["1.2.0".to_string(), "1.3.0".to_string()]
         );
+    }
+
+    #[test]
+    fn orders_prereleases_and_normalizes_zero_components() {
+        use super::{compare_versions, is_newer_version};
+        use std::cmp::Ordering;
+        assert_eq!(compare_versions("1.0", "1.0.0"), Ordering::Equal);
+        assert_eq!(
+            compare_versions("1.0.0-alpha", "1.0.0-beta"),
+            Ordering::Less
+        );
+        assert_eq!(compare_versions("1.0.0-beta", "1.0.0-rc.1"), Ordering::Less);
+        assert_eq!(compare_versions("1.0.0-rc.1", "1.0.0"), Ordering::Less);
+        assert_eq!(compare_versions("1.0.0+build.5", "1.0.0"), Ordering::Equal);
+        assert!(is_newer_version("1.0.0", "1.0.1"));
+        assert!(!is_newer_version("2.0.0-rc.1", "1.9.0"));
+        assert!(!is_newer_version("1.0", "1.0.0"));
+        assert!(!is_newer_version("", "2.0.0"));
     }
 
     #[test]
