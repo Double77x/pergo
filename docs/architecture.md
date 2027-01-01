@@ -27,7 +27,8 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
     storage.rs        data folder (`%APPDATA%\pergo`, custom path in HKCU) and move
     model.rs          `Package`, `InstalledItem`, `Program`, `CleanupTarget`,
                       leftover, autorun, junk, cleaner, backup, Store, tool types
-    util.rs           formatting, env expansion, command-line parsing
+    package_options.rs per-package install options (`PackageOptions`) and validation
+    util.rs           formatting, env expansion, command-line parsing, `split_args`
     cancel.rs         cooperative job cancel flag, active child pid, process-tree kill
     elevate.rs        administrator relaunch and UAC helper for Chocolatey jobs
     console.rs        attach the parent console for CLI output
@@ -39,6 +40,7 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
     store.rs          Microsoft Store app listing and Remove-AppxPackage
     catalog.rs        Install tab search: winget/scoop/choco, npm registry, PyPI
     release.rs        release date/creation/download metadata lookups
+    versions.rs       available version lists per source (winget, choco, registries)
     update.rs         GitHub Releases update check, self-update, and bundled changelog
   cleanup/
     leftover.rs       cleanup target scans and delete (Recycle Bin, registry backups)
@@ -80,6 +82,10 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
     tools.rs          built-in Windows tools list, console runs, and shell launch
     hunter.rs         visible window list, process end, program matching
     dead_registry.rs  conservative orphaned uninstall registry scanner
+    history.rs        operation history store (finished jobs, items, logs)
+    manager_health.rs saved per-manager listing health and maintenance results
+    maintenance.rs    manager maintenance actions (winget sources, Scoop cleanup)
+    reboot.rs         restart detection, retry-after-restart store (dedupe, 3 attempts, 7-day expiry)
   ui/
     theme.rs          runtime palette tokens, GPUI theme colors, shared widgets
     themes.rs         theme file parsing, import, VS Code theme discovery
@@ -99,9 +105,9 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
       init.rs         startup config, inputs, subscriptions, poll loop
       messages.rs     worker message drain (`PergoApp::drain`)
       progress.rs     progress bars and time estimates
-      queue.rs        action queue, busy and log helpers
+      queue.rs        action queue, resource locks and dispatcher, busy and log helpers
       installed.rs    installed scans, leftovers, icons, folder sizes
-      jobs.rs         job items, update and uninstall starts
+      jobs.rs         running job registry, job items, item lookups, start/stop helpers
       shell.rs        tabs, refresh, toggles, palette, clipboard, toast, log
       toolbar.rs      list filters, selection, toolbar search fields
     chrome/           window chrome
@@ -132,7 +138,8 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
       install.rs      Install result preview
       caches.rs       Caches row preview
       disk.rs         Disk usage tile preview
-    hidden.rs         hidden upgrades view
+    history.rs        operation history view (finished jobs, items, log)
+    hidden.rs         hidden and skipped upgrades view
     installed/        Installed tab: source checkboxes, rows, uninstall and
                       leftover actions, row menu
       mod.rs          shared column text and source labels
@@ -162,6 +169,7 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
       actions.rs      run, remove, service toggle, open folder
     tools_view/       Tools tab
       mod.rs          actions, scanning, cleaning, deletion handlers
+      managers.rs     Managers page: health rows, checks, maintenance actions
       render.rs       sidebar, Windows tools, Broken entries view
       cleaners.rs     cleaner pages, Unrecoverable delete
       free_space_page.rs  Zero Write and Trim page, pass stepper, time estimate
@@ -170,11 +178,13 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
       columns.rs      columns, widths, sorting, resize, column menu
       render.rs       sidebar, results card, and rows
     modals.rs         modal overlay, confirmations for every destructive action
+    package_options.rs per-package options modal: fields per manager capability,
+                      version picker, validation, save/reset to Config.package_options
     settings/         Settings modal (General / Sources / Appearance /
                       Updates / Uninstalled / Help)
       mod.rs          page navigation, shared rows and page switch
       theme.rs        colour scheme, backdrop, theme apply/import/delete
-      general.rs      General/Sources pages and cache settings row
+      general.rs      General/Sources pages, cache settings row, parallel operations stepper
       appearance.rs   colour scheme, theme picker grid, glass, font
       updates.rs      update check, Update now, changelog panel
       help.rs         fixed help topics and search filter
@@ -182,7 +192,8 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
     backups_modal.rs  backup list modal
     hunter_modal.rs   Hunter mode window picker
     policy.rs         age policy checks
-    queue_modal.rs    action queue popover from the logo (pause, reorder, cancel)
+    retry.rs          retry-after-restart prompt, History banner, retry-all actions
+    queue_modal.rs    action queue popover from the logo (running, waiting, scanning, pause, reorder, cancel)
     scan.rs           background update and installed scan workers
     workers/          background workers
       mod.rs          re-exports for the worker API
@@ -238,11 +249,24 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    their selection clears as they enter the queue
    (`deselect_queued_targets`). When the
    current job finishes, `drain` dispatches the next queued action through
-   the same start paths. The app logo is a popover trigger (`queue_modal.rs`):
-   its badge shows waiting actions plus running Disk usage scans (with a hover
-   tooltip naming the counts), running scans get a Scanning section with
-   per-scan stop, and the flyout offers pause/resume, reorder, and cancel. The queue is
-   in-memory only. Winget install/upgrade/uninstall attempts that fail
+   the same start paths. Each started job gets an id from `begin_running_job`
+   and registers a `RunningJob` (`kind`, `label`, `items`, `progress`,
+   `resources`); worker messages include that `job_id`, and `UpdateFinished`
+   removes only that job. `Config.max_parallel_operations` (1 to 8, default 1)
+   caps how many jobs run at once. The dispatcher picks the first queued action
+   whose `ResourceSet` does not conflict with a running job's locks: package
+   actions lock their package and manager, cache clear and runtime actions
+   lock the manager or tool, disk jobs lock `disk`, autorun and broken-entry
+   jobs lock `registry`, and Windows tools lock both. With `1` this picks the
+   head of the queue exactly as before. The app logo is a popover trigger
+   (`queue_modal.rs`): its badge counts running jobs, waiting actions, and
+   running Disk usage scans; the flyout lists Running jobs with elapsed time,
+   Waiting actions with reorder and cancel, and Scanning roots with per-scan
+   stop, plus pause/resume. Stop cancels all running jobs. The queue is
+   in-memory only. Failed package jobs that need a restart are saved in
+   `retry-after-restart.json` (`system/reboot.rs`); after the next boot the
+   History tab banner and startup prompt queue them again through the normal
+   action paths (`retry.rs`). Winget install/upgrade/uninstall attempts that fail
    with the administrator-context refusal (user-scope packages while
    Pergo runs elevated, exit `0x8A150011`) retry once unelevated with a
    duplicated Explorer token, spawned via `CreateProcessWithTokenW`
@@ -583,6 +607,32 @@ disk.
 - Autorun runs `autorun::scan` and filters Runs, RunOnce, Startup folder
   items, and services. The table switches to the services column set and
   `services.*` keys when the Services filter is active.
+- Tools > Managers shows one row per enabled manager: saved health
+  (`system/manager_health.rs`: status badge, last success, last failure,
+  duration and package count tooltip), Check and Check all (`--version`
+  re-probe), Refresh (reload health), and maintenance actions
+  (`system/maintenance.rs`: winget source update/reset, Scoop cleanup, and
+  `clear-cache:<manager>` for managers with a cache command). Destructive
+  actions ask for confirmation; admin actions are blocked with a tooltip
+  when Pergo runs unelevated. Maintenance commands run hidden with a
+  15-minute cap, stream to the log, and are saved to History and
+  `manager-health.json`. Scan and listing failures update health through
+  `sources/scan.rs`, and listing commands use `managers::output_with_timeout`
+  (180 s, 300 s for winget).
+- Per-package options (`base/package_options.rs`) are saved in
+  `Config.package_options` and edited from the Install confirmation or preview,
+  the Updates row menu or preview, and the Installed preview (uninstall
+  arguments only). The modal hides fields a manager does not support. Managers
+  implement `capabilities()` and `*_with` methods that add the supported
+  options as separate command arguments (never one shell string): winget
+  supports all fields; choco version and arguments; scoop arguments only; the
+  JS and pip-family managers version and arguments; dotnet version and
+  arguments; cargo location (`--root`) and arguments. Workers load the saved
+  options once per job, the elevated helper reads the same config, and agent
+  `apply` uses the same lookup. Custom arguments are split with
+  `util::split_args`, and cmd-shim managers reject shell metacharacters.
+  `sources/versions.rs::list_versions` fills the version picker on a worker
+  thread (`AppMsg::PackageVersions`).
 - Tools hosts Windows tools (`tools::TOOLS`), Browsers/Office/Windows cleaners
   (`cleaner.rs`, whose folder deletion uses the shared parallel `purge.rs`),
   Zero Write and Trim (`free_space.rs`), Unrecoverable delete
@@ -718,7 +768,8 @@ the data folder: `%APPDATA%\pergo` by default, or the custom folder saved in
 back to the default folder. Settings > General > Storage shows the data folder
 with Open folder, Change folder, and Use default actions. `storage::move_to`
 moves `pergo.config.json`, `backups/`, `logs/`, `themes/`, `cache.json`,
-`release-cache.json`, `uninstalled.json`, and `icons/`, updates the registry
+`release-cache.json`, `uninstalled.json`, `history.json`, `manager-health.json`,
+and `icons/`, updates the registry
 setting, and rewrites saved theme paths with `Config::relocate_theme_paths`.
 Table keys are namespaced per view (`updates.name`, `installed.name`).
 

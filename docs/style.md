@@ -151,11 +151,17 @@ action itself, and a popover on Maximise would break the snap-layouts flyout.
 
 Every modal uses the same structure:
 
-- Panel width `MODAL_W` (440), padding `MODAL_PAD` (20), panel gap
-  `GAP_MD` (12), radius `R_12`, background `theme::overlay()`. Panels cap
+- Panel width `MODAL_W` (27.5 rem, 440 px at 100%), padding `MODAL_PAD` (20),
+  panel gap `GAP_MD` (12), radius `R_12`, background `theme::overlay()`.
+  Widths are in rems, so modals scale with the Appearance font size setting.
+  Option forms that pair inputs with buttons use `MODAL_W_WIDE` (30 rem,
+  480 px at 100%). Panels cap
   at the window size minus `MODAL_MARGIN` (48) on each side, so they keep
   a margin on small laptop windows; list boxes shrink first
   (`modal_list_height`) and scroll.
+- A button beside an input field uses `theme::field_button` at `H_FIELD`
+  (2 rem), the same height as the input, and shares its rem padding so both
+  controls scale together.
 - Title at 15 px, then the body at 13 px.
 - A list box is `MODAL_LIST_H` (300) high, bordered and rounded `R_8`.
   Rows are `H_ROW` (32) high: inset `LIST_INSET`, padding `LIST_ROW_PAD`,

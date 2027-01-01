@@ -26,18 +26,18 @@
 
 - `crates/pergo/`: thin binary crate. `src/main.rs` handles CLI flags, agent dispatch, update/elevated helper modes, and starts `pergo_gui::gui::run`. `assets/` holds the app icon; `build.rs` embeds it.
 - `crates/pergo-core/`:
-  - `base/`: `config.rs` (settings), `storage.rs` (data folder), `model.rs` (`Package`, `InstalledItem`, `Program`, `CleanupTarget`, feature types), `util.rs` (formatting, env expansion, command parsing), `elevate.rs` (administrator relaunch, UAC helper), `console.rs` (parent console).
-  - `sources/`: `inventory.rs` (fifteen Installed sources), `scan.rs` (update/installed scans), `cache.rs` (Installed cache), `programs.rs`, `store.rs`, `catalog.rs` (Install search), `release.rs`, `update.rs` (self-update/changelog), `runtimes.rs` (rustup/PyManager/fnm), `supply_chain.rs` (cooldowns).
+  - `base/`: `config.rs` (settings), `storage.rs` (data folder), `model.rs` (`Package`, `InstalledItem`, `Program`, `CleanupTarget`, feature types), `package_options.rs` (per-package install options), `util.rs` (formatting, env expansion, command parsing, `split_args`/`join_args`), `elevate.rs` (administrator relaunch, UAC helper), `console.rs` (parent console).
+  - `sources/`: `inventory.rs` (fifteen Installed sources), `scan.rs` (update/installed scans), `cache.rs` (Installed cache), `programs.rs`, `store.rs`, `catalog.rs` (Install search), `release.rs`, `versions.rs` (per-package version lists), `update.rs` (self-update/changelog), `runtimes.rs` (rustup/PyManager/fnm), `supply_chain.rs` (cooldowns).
   - `cleanup/`: `leftover.rs`, `leftover_scan/` (`mod.rs`, `tokens.rs`, `guard.rs`, `scan.rs`, `tests.rs`), `leftover_data.rs`, `junk.rs` + `junk_targets.rs`, `purge.rs` (shared parallel delete), `junk_rules.rs`, `cleaner.rs`, `free_space.rs` (Zero Write and Trim), `unrecoverable.rs`, `disk_usage/` (parallel scan, classification, treemap layout, recycle guards).
-  - `system/`: `registry.rs`, `registry_paths.rs`, `backup.rs`, `logs.rs`, `retention.rs`, `autorun.rs`, `tools.rs`, `hunter.rs`, `dead_registry.rs`.
-  - `managers/`: winget, scoop, choco, npm, pnpm, yarn, bun, pip, uv, pipx, uvtool, dotnet, cargo.
+  - `system/`: `registry.rs`, `registry_paths.rs`, `backup.rs`, `logs.rs`, `retention.rs`, `autorun.rs`, `tools.rs`, `hunter.rs`, `dead_registry.rs`, `history.rs`, `manager_health.rs`, `maintenance.rs`, `reboot.rs` (restart detection and retry-after-restart store).
+  - `managers/`: winget, scoop, choco, npm, pnpm, yarn, bun, pip, uv, pipx, uvtool, dotnet, cargo. Each implements `capabilities()` and the `install_with`/`upgrade_with`/`uninstall_with` methods that add saved package options to separate command arguments.
   - `agent.rs` + `agent/` (`plan.rs` plan/apply tokens and validation, `mcp.rs` JSON-RPC stdio): machine-readable `pergo agent` surface. `messages.rs`: worker messages.
 - `crates/pergo-gui/`:
   - `ui/`: `theme.rs` (palette tokens, `set_palette`/`refresh`), `themes.rs` (theme loading, import, VS Code discovery), `theme_data.rs` (built-in palettes), `widgets.rs` (shared widgets), `dialogs.rs`, `fonts.rs`, `icons.rs`.
-  - `gui/mod.rs`: shell (eight tabs, sidebar, modals, job kinds, window setup). `state/` (`init.rs`, `messages.rs`, `progress.rs`, `queue.rs`, `installed.rs`, `jobs.rs`, `shell.rs`, `toolbar.rs`), `chrome/` (`topbar.rs`, `sidebar.rs`, `log.rs`), `table/` (`columns.rs`, `widths.rs`, `sort.rs`, `header.rs`).
+  - `gui/mod.rs`: shell (eight tabs, sidebar, modals, job kinds, `RunningJob`, window setup). `state/` (`init.rs`, `messages.rs`, `progress.rs`, `queue.rs`, `installed.rs`, `jobs.rs`, `shell.rs`, `toolbar.rs`), `chrome/` (`topbar.rs`, `sidebar.rs`, `log.rs`), `table/` (`columns.rs`, `widths.rs`, `sort.rs`, `header.rs`). `queue.rs` holds resource locks (`ResourceSet`, `resources_of`, `conflicts`, `pick_next_compatible`) for parallel jobs. `retry.rs` holds the retry-after-restart prompt, banner, and action mapping.
   - Tabs: `package_view/` (Updates), `installed/` + `installed_columns.rs`, `leftovers.rs`, `caches/`, `disk_view/` (scan, render, sidebar, canvas, actions), `autorun_view/`, `tools_view/`, `runtimes_view/`, `cleaners.rs`, `free_space_page.rs`, `install/`, `hidden.rs`.
-  - Modals/settings: `modals.rs`, `settings/` (`general.rs`, `supply_chain.rs`, `theme.rs`, `appearance.rs`, `updates.rs`, `help.rs`), `font_picker.rs`, `themes_modal.rs`, `backups_modal.rs`, `hunter_modal.rs`, `help.rs`.
-  - Workers and shared parts: `workers/` (`jobs.rs`, `caches.rs`, `scans.rs`, `icons.rs`, `tools.rs`, `disk.rs`), `scan.rs`, `policy.rs`, `preview/` (details pane).
+  - Modals/settings: `modals.rs`, `package_options.rs` (per-package options modal), `settings/` (`general.rs`, `supply_chain.rs`, `theme.rs`, `appearance.rs`, `updates.rs`, `help.rs`), `font_picker.rs`, `themes_modal.rs`, `backups_modal.rs`, `hunter_modal.rs`, `help.rs`.
+  - Workers and shared parts: `workers/` (`jobs.rs`, `caches.rs`, `scans.rs`, `icons.rs`, `tools.rs`, `disk.rs`), `scan.rs`, `policy.rs`, `preview/` (details pane). Worker start functions take a `job_id`; progress and completion messages (`JobProgress`, `UpdateItem`, `Updated`, `UpdateFinished`) carry it so parallel jobs update only their own state.
 - `crates/pergo-tui/`: `app.rs` (state/messages), `ui.rs` (ratatui rendering).
 - `crates/xtask/`: quality-gate engine (`cargo run -p xtask -- ...`); config in `config/xtask.json`.
 - `.agents/skills/`: executable task knowledge; `.agents/SKILLS.md` is generated (run `bash scripts/generate-skills-md.sh`).
@@ -79,7 +79,8 @@ All agents read `.agents/skills/` directly. The repository has no tool-specific 
   (`pergo.agent.v1`: `ok` plus `data`, or `error {code, message}`) to
   stdout. Exit codes: 0 ok, 2 usage error, 1 other failure. Human
   `--list`/`--tui`/GUI modes are unchanged.
-- Read commands: `pergo agent updates` (available upgrades),
+- Read commands: `pergo agent updates` (available upgrades; saved Hide and
+  skip rules from Updates are left out, the release-age policy is GUI-only),
   `pergo agent installed [query]` (installed inventory, deduped,
   optional case-insensitive filter), `pergo agent search <query>`
   (package catalogs), `pergo agent caches` (manager cache rows plus
