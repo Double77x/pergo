@@ -193,7 +193,7 @@ impl PergoApp {
             .overflow_hidden()
             .child(Self::sidebar_header("Tools", rail, cx))
             .child(list)
-            .child(Self::render_sidebar_footer(Vec::new(), true, rail, cx))
+            .child(self.render_sidebar_footer(Vec::new(), true, rail, cx))
     }
 
     pub(in crate::gui) fn render_tools_card(&self, cx: &mut Context<Self>) -> Div {

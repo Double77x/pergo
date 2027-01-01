@@ -76,7 +76,6 @@ impl PergoApp {
         }
         match self.tab {
             Tab::Updates => match self.updates_extra {
-                Some(UpdatesExtra::History) => self.render_history_card(cx),
                 Some(UpdatesExtra::Hidden) => self.render_hidden_card(cx),
                 None => self.render_updates_card(window, cx),
             },
@@ -87,6 +86,7 @@ impl PergoApp {
             Tab::Autorun => self.render_autorun_card(cx),
             Tab::Tools => self.render_tools_card(cx),
             Tab::Runtimes => self.render_runtimes_card(cx),
+            Tab::History => self.render_history_card(cx),
         }
     }
 }

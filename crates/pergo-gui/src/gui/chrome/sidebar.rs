@@ -83,6 +83,7 @@ impl PergoApp {
     /// In rail form the caller passes rail actions as `extra` and the
     /// Refresh/Settings actions render as icon buttons with tooltips.
     pub(in crate::gui) fn render_sidebar_footer(
+        &self,
         extra: Vec<AnyElement>,
         refresh: bool,
         rail: bool,
@@ -108,6 +109,7 @@ impl PergoApp {
                 ),
             );
         }
+        footer = footer.child(self.render_history_sidebar_row(rail, cx));
         footer.child(
             sidebar_row_action("side-settings", IconName::Settings, "Settings", rail).on_click(
                 cx.listener(|this, _, window, cx| {
@@ -122,6 +124,9 @@ impl PergoApp {
     }
 
     pub(super) fn render_sidebar(&self, width: f32, rail: bool, cx: &mut Context<Self>) -> Div {
+        if self.tab == Tab::History {
+            return self.render_history_sidebar(width, rail, cx);
+        }
         if self.tab == Tab::Caches {
             return self.render_cache_sidebar(width, rail, cx);
         }
@@ -329,9 +334,8 @@ impl PergoApp {
             .child(Self::sidebar_header("Sources", rail, cx))
             .child(list)
             .when(self.tab == Tab::Updates, |s| {
-                s.child(self.render_history_sidebar_row(rail, cx))
-                    .child(self.render_hidden_sidebar_row(rail, cx))
+                s.child(self.render_hidden_sidebar_row(rail, cx))
             })
-            .child(Self::render_sidebar_footer(Vec::new(), true, rail, cx))
+            .child(self.render_sidebar_footer(Vec::new(), true, rail, cx))
     }
 }

@@ -352,6 +352,7 @@ impl PergoApp {
             retry_entries,
             retry_prompt_pending,
             history_expanded: HashSet::new(),
+            history_sort: None,
             uninstalled,
             log_scroll: ScrollHandle::new(),
             log_follow: true,

@@ -99,7 +99,6 @@ pub(super) struct DiskReviewItem {
 /// Extra view opened from the Updates sidebar. Only one can be active.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum UpdatesExtra {
-    History,
     Hidden,
 }
 
@@ -388,6 +387,7 @@ enum Tab {
     Autorun,
     Tools,
     Runtimes,
+    History,
 }
 
 /// State of the leftover scan view.
@@ -600,6 +600,7 @@ pub struct PergoApp {
     retry_entries: Vec<pergo_core::system::reboot::RetryEntry>,
     retry_prompt_pending: bool,
     history_expanded: HashSet<u64>,
+    history_sort: Option<(history::HistoryColumn, bool)>,
     /// Programs uninstalled through Pergo, newest first.
     uninstalled: Vec<UninstallRecord>,
     log_scroll: ScrollHandle,

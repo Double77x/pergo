@@ -1,6 +1,7 @@
 //! Operation history view: finished jobs with outcome, items, and log.
 
-use super::{Modal, PergoApp, UpdatesExtra, plural};
+use super::table::compare_text;
+use super::{Modal, PergoApp, Tab, plural};
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{column_label, rail_row, truncated_text};
 use gpui_kit::assets::IconName as AssetIconName;
@@ -12,9 +13,45 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use pergo_core::base::util;
 use pergo_core::system::history::{self, OperationRecord, OperationStatus};
+use std::cmp::Ordering;
+
+/// Sortable History table columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HistoryColumn {
+    Time,
+    Action,
+    Kind,
+    Result,
+    Counts,
+    Duration,
+}
+
+impl HistoryColumn {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Time => "time",
+            Self::Action => "action",
+            Self::Kind => "kind",
+            Self::Result => "result",
+            Self::Counts => "counts",
+            Self::Duration => "duration",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Time => "Time",
+            Self::Action => "Action",
+            Self::Kind => "Kind",
+            Self::Result => "Result",
+            Self::Counts => "Ok / Failed",
+            Self::Duration => "Duration",
+        }
+    }
+}
 
 impl PergoApp {
-    fn reload_history(&mut self) {
+    pub(in crate::gui) fn reload_history(&mut self) {
         self.history_records = history::load();
         self.history_loaded = true;
         self.history_dirty = false;
@@ -22,19 +59,22 @@ impl PergoApp {
 
     /// Reload the History rows when a job finished and the view is open.
     pub(super) fn reload_history_if_open(&mut self) {
-        if self.updates_extra == Some(UpdatesExtra::History) {
+        if self.tab == Tab::History {
             self.reload_history();
         }
     }
 
-    /// Open the History view, loading saved records on first use or when a
-    /// job finished since the last load.
-    pub(super) fn open_history(&mut self) {
-        self.updates_extra = Some(UpdatesExtra::History);
-        self.source_filter = None;
-        if !self.history_loaded || self.history_dirty {
-            self.reload_history();
-        }
+    /// Open the History view from the sidebar footer.
+    pub(super) fn open_history(&mut self, cx: &mut Context<Self>) {
+        self.set_tab(Tab::History, cx);
+    }
+
+    fn toggle_history_sort(&mut self, col: HistoryColumn) {
+        self.history_sort = match self.history_sort {
+            Some((c, true)) if c == col => Some((col, false)),
+            Some((c, false)) if c == col => None,
+            _ => Some((col, true)),
+        };
     }
 
     fn clear_history(&mut self) {
@@ -47,10 +87,18 @@ impl PergoApp {
     }
 
     fn filtered_history(&self) -> Vec<&OperationRecord> {
-        self.history_records
+        let mut entries: Vec<&OperationRecord> = self
+            .history_records
             .iter()
             .filter(|record| record_matches(record, &self.filter_text))
-            .collect()
+            .collect();
+        if let Some((col, asc)) = self.history_sort {
+            entries.sort_by(|a, b| {
+                let ord = compare_history(a, b, col);
+                if asc { ord } else { ord.reverse() }
+            });
+        }
+        entries
     }
 
     fn toggle_history_row(&mut self, id: u64) {
@@ -59,9 +107,13 @@ impl PergoApp {
         }
     }
 
-    /// Sidebar row above Hidden that opens the operation history view.
-    pub(super) fn render_history_sidebar_row(&self, rail: bool, cx: &mut Context<Self>) -> Div {
-        let active = self.updates_extra == Some(UpdatesExtra::History);
+    /// Sidebar footer row above Settings that opens the app-wide History view.
+    pub(in crate::gui) fn render_history_sidebar_row(
+        &self,
+        rail: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let active = self.tab == Tab::History;
         let count = self.history_records.len();
         let title = if self.history_loaded {
             format!("History · {}", util::format_count(count))
@@ -74,59 +126,46 @@ impl PergoApp {
             theme::text_subtle()
         };
         if rail {
-            return div()
-                .flex_none()
-                .px(px(8.))
-                .pt(px(4.))
-                .pb(px(4.))
-                .border_t_1()
-                .border_color(theme::divider())
-                .child(
-                    rail_row(
-                        "src-history",
-                        title,
-                        active,
-                        Icon::new(AssetIconName::ListClock)
-                            .size(px(14.))
-                            .text_color(icon_color)
-                            .into_any_element(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.open_history();
-                        cx.notify();
-                    })),
-                );
+            return rail_row(
+                "side-history",
+                title,
+                active,
+                Icon::new(AssetIconName::ListClock)
+                    .size(px(16.))
+                    .text_color(icon_color)
+                    .into_any_element(),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.open_history(cx)))
+            .into_any_element();
         }
         let mut row = div()
-            .id("src-history")
+            .id("side-history")
             .h(px(30.))
+            .flex_none()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(theme::GAP_SM)
             .px(px(8.))
             .rounded(theme::R_8)
             .cursor_pointer()
             .when(active, |s| s.bg(theme::list_selection()))
-            .hover(|s| {
+            .hover(move |s| {
                 s.bg(if active {
                     theme::list_selection()
                 } else {
                     theme::wash()
                 })
             })
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.open_history();
-                cx.notify();
-            }))
+            .on_click(cx.listener(|this, _, _, cx| this.open_history(cx)))
             .child(
                 Icon::new(AssetIconName::ListClock)
-                    .size(px(14.))
+                    .size(px(16.))
                     .text_color(icon_color),
             )
             .child(
-                truncated_text("src-history-label", "History")
+                truncated_text("side-history-label", "History")
                     .flex_1()
-                    .text_size(rems(0.8125))
+                    .text_size(theme::FS_13)
                     .text_color(if active {
                         theme::text()
                     } else {
@@ -142,13 +181,29 @@ impl PergoApp {
                     .child(util::format_count(count)),
             );
         }
+        row.into_any_element()
+    }
+
+    /// Sidebar card for the History tab: header, spacer, and shared footer.
+    pub(in crate::gui) fn render_history_sidebar(
+        &self,
+        width: f32,
+        rail: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         div()
+            .w(px(width))
             .flex_none()
-            .px(px(8.))
-            .pt(px(4.))
-            .border_t_1()
-            .border_color(theme::divider())
-            .child(row)
+            .flex()
+            .flex_col()
+            .rounded(theme::R_CARD)
+            .bg(theme::card())
+            .border_1()
+            .border_color(theme::card_border())
+            .overflow_hidden()
+            .child(Self::sidebar_header("History", rail, cx))
+            .child(div().flex_1().min_h_0())
+            .child(self.render_sidebar_footer(Vec::new(), true, rail, cx))
     }
 
     /// Main card shown while the History view is active.
@@ -184,13 +239,14 @@ impl PergoApp {
             .border_b_1()
             .border_color(theme::divider())
             .child(theme::type_card_heading(div()).flex_none().child("History"))
+            .child(self.filter_box())
             .child(
                 truncated_text("history-status", status)
                     .flex_1()
+                    .min_w_0()
                     .text_size(rems(0.75))
                     .text_color(theme::text_subtle()),
             )
-            .child(self.filter_box())
             .child(
                 theme::button_with_icon(
                     "history-clear",
@@ -223,12 +279,12 @@ impl PergoApp {
                     .pl(theme::ROW_PAD_L)
                     .pr(theme::ROW_PAD_R)
                     .child(div().w(px(16.)).flex_none())
-                    .child(column_label("Time").w(px(132.)).flex_none())
-                    .child(column_label("Action").flex_1())
-                    .child(column_label("Kind").w(px(112.)).flex_none())
-                    .child(column_label("Result").w(px(72.)).flex_none())
-                    .child(column_label("Ok / Failed").w(px(88.)).flex_none())
-                    .child(column_label("Duration").w(px(76.)).flex_none()),
+                    .child(self.history_header_cell(HistoryColumn::Time, Some(132.0), cx))
+                    .child(self.history_header_cell(HistoryColumn::Action, None, cx))
+                    .child(self.history_header_cell(HistoryColumn::Kind, Some(112.0), cx))
+                    .child(self.history_header_cell(HistoryColumn::Result, Some(72.0), cx))
+                    .child(self.history_header_cell(HistoryColumn::Counts, Some(88.0), cx))
+                    .child(self.history_header_cell(HistoryColumn::Duration, Some(76.0), cx)),
             );
         let banner = self.render_retry_banner(cx);
         let mut list = div()
@@ -399,6 +455,59 @@ impl PergoApp {
     }
 }
 
+impl PergoApp {
+    /// One sortable History table header cell; `None` width takes the flex space.
+    fn history_header_cell(
+        &self,
+        col: HistoryColumn,
+        width: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let arrow = match self.history_sort {
+            Some((c, true)) if c == col => " ↑",
+            Some((c, false)) if c == col => " ↓",
+            _ => "",
+        };
+        let cell = match width {
+            Some(w) => div().w(px(w)).flex_none(),
+            None => div().flex_1().min_w_0(),
+        };
+        cell.h_full().flex().items_center().child(
+            div()
+                .id(SharedString::from(format!("history-sort-{}", col.key())))
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.toggle_history_sort(col);
+                    cx.notify();
+                }))
+                .child(column_label(SharedString::from(format!(
+                    "{}{arrow}",
+                    col.label()
+                )))),
+        )
+    }
+}
+
+/// Sort two History records by one column.
+fn compare_history(a: &OperationRecord, b: &OperationRecord, col: HistoryColumn) -> Ordering {
+    match col {
+        HistoryColumn::Time => a.started_at.cmp(&b.started_at),
+        HistoryColumn::Action => compare_text(&a.label, &b.label),
+        HistoryColumn::Kind => compare_text(a.kind.label(), b.kind.label()),
+        HistoryColumn::Result => compare_text(a.status.label(), b.status.label()),
+        HistoryColumn::Counts => a.ok.cmp(&b.ok).then(a.fail.cmp(&b.fail)),
+        HistoryColumn::Duration => a
+            .finished_at
+            .saturating_sub(a.started_at)
+            .cmp(&b.finished_at.saturating_sub(b.started_at)),
+    }
+}
+
 fn status_color(status: OperationStatus) -> Rgba {
     match status {
         OperationStatus::Ok => theme::synced(),
@@ -510,10 +619,11 @@ fn format_duration(seconds: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_duration, record_matches};
+    use super::{HistoryColumn, compare_history, format_duration, record_matches};
     use pergo_core::system::history::{
         OperationItem, OperationKind, OperationRecord, OperationStatus,
     };
+    use std::cmp::Ordering;
 
     fn record() -> OperationRecord {
         OperationRecord {
@@ -556,6 +666,45 @@ mod tests {
         assert!(record_matches(&r, "OpenJS"));
         assert!(record_matches(&r, "download failed"));
         assert!(!record_matches(&r, "firefox"));
+    }
+
+    #[test]
+    fn history_columns_sort_records() {
+        let mut a = record();
+        let mut b = record();
+        a.id = 1;
+        a.label = "Alpha".to_string();
+        a.started_at = 100;
+        a.finished_at = 110;
+        a.ok = 1;
+        a.fail = 4;
+        b.id = 2;
+        b.label = "Beta".to_string();
+        b.started_at = 200;
+        b.finished_at = 240;
+        b.ok = 5;
+        b.fail = 0;
+        assert_eq!(compare_history(&a, &b, HistoryColumn::Time), Ordering::Less);
+        assert_eq!(
+            compare_history(&a, &b, HistoryColumn::Action),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_history(&a, &b, HistoryColumn::Duration),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_history(&a, &b, HistoryColumn::Counts),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_history(&b, &a, HistoryColumn::Counts),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_history(&b, &b, HistoryColumn::Result),
+            Ordering::Equal
+        );
     }
 
     #[test]

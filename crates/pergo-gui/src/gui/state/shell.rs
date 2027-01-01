@@ -84,6 +84,7 @@ impl PergoApp {
         self.leftovers = LeftoverState::default();
         self.sort = None;
         self.view_sort = None;
+        self.history_sort = None;
         match tab {
             Tab::Installed => self.ensure_installed_scan(),
             Tab::Autorun => {
@@ -102,6 +103,11 @@ impl PergoApp {
             Tab::Tools => self.ensure_tool_page(self.tool_page),
             Tab::DiskUsage => self.ensure_disk_scan(),
             Tab::Runtimes => self.ensure_runtimes_scan(),
+            Tab::History => {
+                if !self.history_loaded || self.history_dirty {
+                    self.reload_history();
+                }
+            }
             Tab::Updates | Tab::Install => {}
         }
         cx.notify();
@@ -143,6 +149,7 @@ impl PergoApp {
                 self.start_disk_scan(cx, true);
             }
             Tab::Runtimes => self.refresh_runtimes(),
+            Tab::History => self.reload_history(),
         }
     }
 

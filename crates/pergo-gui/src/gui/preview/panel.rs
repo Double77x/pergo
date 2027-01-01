@@ -177,7 +177,7 @@ impl PergoApp {
             Tab::Install => self.render_install_preview(cx),
             Tab::Caches => self.render_cache_preview(cx),
             Tab::DiskUsage => self.render_disk_preview(cx),
-            Tab::Autorun | Tab::Tools | Tab::Runtimes => return None,
+            Tab::Autorun | Tab::Tools | Tab::Runtimes | Tab::History => return None,
         };
         let progress = sample.progress.clamp(0.0, 1.0);
         let width = preview_width(self.viewport_width);

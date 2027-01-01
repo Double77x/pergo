@@ -207,7 +207,7 @@ impl PergoApp {
             .overflow_hidden()
             .child(Self::sidebar_header("Sources", rail, cx))
             .child(list)
-            .child(Self::render_sidebar_footer(Vec::new(), false, rail, cx))
+            .child(self.render_sidebar_footer(Vec::new(), false, rail, cx))
     }
 
     pub(in crate::gui) fn render_install_card(&self, cx: &mut Context<Self>) -> Div {

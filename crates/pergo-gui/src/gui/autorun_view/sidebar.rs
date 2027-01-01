@@ -134,6 +134,6 @@ impl PergoApp {
             .overflow_hidden()
             .child(Self::sidebar_header("Autorun", rail, cx))
             .child(list)
-            .child(Self::render_sidebar_footer(Vec::new(), true, rail, cx))
+            .child(self.render_sidebar_footer(Vec::new(), true, rail, cx))
     }
 }

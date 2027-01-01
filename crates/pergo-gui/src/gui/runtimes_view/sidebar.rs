@@ -123,7 +123,7 @@ impl PergoApp {
             .overflow_hidden()
             .child(Self::sidebar_header("Runtimes", rail, cx))
             .child(list)
-            .child(Self::render_sidebar_footer(
+            .child(self.render_sidebar_footer(
                 vec![
                     sidebar_row_action(
                         "rt-install-managers",

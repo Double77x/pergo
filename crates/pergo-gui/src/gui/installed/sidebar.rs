@@ -174,7 +174,7 @@ impl PergoApp {
                 )
             })
             .child(list)
-            .child(Self::render_sidebar_footer(
+            .child(self.render_sidebar_footer(
                 vec![
                     sidebar_row_action(
                         "side-hunter",

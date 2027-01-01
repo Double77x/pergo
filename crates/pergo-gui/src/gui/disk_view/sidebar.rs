@@ -242,7 +242,7 @@ impl PergoApp {
             .overflow_hidden()
             .child(Self::sidebar_header("Disk usage", rail, cx))
             .child(list)
-            .child(Self::render_sidebar_footer(Vec::new(), true, rail, cx))
+            .child(self.render_sidebar_footer(Vec::new(), true, rail, cx))
     }
 
     #[allow(clippy::too_many_arguments)]
