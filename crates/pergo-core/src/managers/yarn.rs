@@ -1,9 +1,10 @@
 use crate::base::model::Package;
 use crate::base::package_options::PackageOptions;
 use crate::managers::{
-    Capabilities, LIST_TIMEOUT, PackageManager, command, map_parallel, npm_registry_latest,
-    output_with_timeout, pin_at, run_checked,
+    Capabilities, LIST_TIMEOUT, PackageManager, command, listing_output, map_parallel,
+    npm_registry_latest, pin_at, run_checked, validate_cli_value,
 };
+use crate::sources::versions::is_newer_version;
 
 pub struct Yarn;
 
@@ -73,7 +74,7 @@ impl PackageManager for Yarn {
         }
         let mut cmd = command("yarn");
         cmd.args(["global", "list"]);
-        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
+        let out = listing_output(&mut cmd, LIST_TIMEOUT, &[])?;
         let text = String::from_utf8_lossy(&out.stdout);
         Ok(parse_global_list(&text))
     }
@@ -83,7 +84,7 @@ impl PackageManager for Yarn {
         let mut outp = Vec::new();
         for (pkg, latest) in installed.into_iter().zip(latests) {
             let Some(latest) = latest else { continue };
-            if latest == pkg.current {
+            if !is_newer_version(&pkg.current, &latest) {
                 continue;
             }
             outp.push(Package {
@@ -111,6 +112,10 @@ impl PackageManager for Yarn {
         out: &mut dyn FnMut(String),
     ) -> Result<(), String> {
         require_classic()?;
+        validate_cli_value("package id", &pkg.id)?;
+        if let Some(version) = opts.version.as_deref() {
+            validate_cli_value("version", version)?;
+        }
         let mut cmd = command("yarn");
         cmd.args(build_install_args(pkg, opts, false));
         run_checked(&mut cmd, out)
@@ -122,6 +127,10 @@ impl PackageManager for Yarn {
         out: &mut dyn FnMut(String),
     ) -> Result<(), String> {
         require_classic()?;
+        validate_cli_value("package id", &pkg.id)?;
+        if let Some(version) = opts.version.as_deref() {
+            validate_cli_value("version", version)?;
+        }
         let mut cmd = command("yarn");
         cmd.args(build_install_args(pkg, opts, true));
         run_checked(&mut cmd, out)
@@ -136,6 +145,7 @@ impl PackageManager for Yarn {
         out: &mut dyn FnMut(String),
     ) -> Result<(), String> {
         require_classic()?;
+        validate_cli_value("package id", &pkg.id)?;
         let mut cmd = command("yarn");
         cmd.args(build_uninstall_args(pkg, opts));
         run_checked(&mut cmd, out)

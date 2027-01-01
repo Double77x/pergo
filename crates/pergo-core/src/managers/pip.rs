@@ -1,9 +1,10 @@
 use crate::base::model::{InstalledItem, Package};
 use crate::base::package_options::PackageOptions;
 use crate::managers::{
-    Capabilities, LIST_TIMEOUT, PackageManager, column_rows, command, json_slice, metadata,
-    output_with_timeout, pin_eq, run_checked,
+    Capabilities, LIST_TIMEOUT, PackageManager, command, json_slice, listing_output, metadata,
+    output_with_timeout, pin_eq, run_checked, run_streaming, validate_cli_value,
 };
+use crate::sources::versions::is_newer_version;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -49,6 +50,22 @@ fn pip_module_command() -> std::process::Command {
         None => command("python"),
     };
     cmd.arg("-m");
+    apply_pip_env(&mut cmd);
+    cmd
+}
+
+/// Non-interactive pip defaults for every pip command. The environment wins
+/// over the user's pip.conf where those settings would break or stall a job.
+fn apply_pip_env(cmd: &mut std::process::Command) {
+    cmd.env("PIP_REQUIRE_VIRTUALENV", "false");
+    cmd.env("PIP_DISABLE_PIP_VERSION_CHECK", "1");
+    cmd.env("PIP_NO_INPUT", "1");
+    cmd.env("PIP_NO_COLOR", "1");
+}
+
+fn pip_command() -> std::process::Command {
+    let mut cmd = command("pip");
+    apply_pip_env(&mut cmd);
     cmd
 }
 
@@ -72,14 +89,72 @@ pub(super) fn build_install_args(
         args.push("--upgrade".to_string());
     }
     args.push(spec);
+    args.extend(["--no-input", "--no-color"].map(str::to_string));
     args.extend(extra.iter().cloned());
     args
 }
 
 pub(super) fn build_uninstall_args(pkg: &Package, opts: &PackageOptions) -> Vec<String> {
-    let mut args = vec!["uninstall".to_string(), "-y".to_string(), pkg.id.clone()];
+    let mut args = vec![
+        "uninstall".to_string(),
+        "-y".to_string(),
+        "--no-input".to_string(),
+        "--no-color".to_string(),
+        pkg.id.clone(),
+    ];
     args.extend(opts.uninstall_args.iter().cloned());
     args
+}
+
+/// Resolve false: an upgrade must not succeed when the requested version was
+/// not reached.
+fn pip_target_reached(pkg: &Package, opts: &PackageOptions, upgrade: bool) -> bool {
+    if !upgrade || opts.version.is_some() {
+        return true;
+    }
+    let target = pkg.available.trim();
+    target.is_empty() || is_newer_version(&pkg.current, target)
+}
+
+fn is_externally_managed(lines: &[String]) -> bool {
+    lines
+        .join("\n")
+        .to_ascii_lowercase()
+        .contains("externally-managed-environment")
+}
+
+fn is_permission_failure(lines: &[String]) -> bool {
+    let text = lines.join("\n").to_ascii_lowercase();
+    (text.contains("permission denied")
+        || text.contains("access is denied")
+        || text.contains("winerror 5")
+        || text.contains("consider using the --user option")
+        || text.contains("defaulting to user installation"))
+        && !text.contains("[winerror 32]")
+}
+
+fn run_pip_capture(
+    cmd: &mut std::process::Command,
+    out: &mut dyn FnMut(String),
+) -> Result<(bool, Option<i32>, Vec<String>), String> {
+    let mut lines = Vec::new();
+    let status = {
+        let mut log = |line: String| {
+            lines.push(line.clone());
+            out(line);
+        };
+        run_streaming(cmd, &mut log)?
+    };
+    Ok((status.success(), status.code(), lines))
+}
+
+fn last_line(lines: &[String]) -> &str {
+    lines
+        .iter()
+        .rev()
+        .map(|line| line.trim())
+        .find(|line| !line.is_empty())
+        .unwrap_or("no error output")
 }
 
 fn pip_install(
@@ -88,15 +163,117 @@ fn pip_install(
     opts: &PackageOptions,
     out: &mut dyn FnMut(String),
 ) -> Result<(), String> {
-    let mut cmd = if pkg.id.eq_ignore_ascii_case("pip") {
-        let mut cmd = pip_module_command();
-        cmd.arg("pip");
-        cmd
+    validate_pip_package(pkg, opts)?;
+    if !pip_target_reached(pkg, opts, upgrade) {
+        return Err(format!(
+            "pip cannot upgrade {}: the requested version is not newer than {}. ",
+            pkg.id, pkg.current
+        ));
+    }
+    let extra = if upgrade {
+        &opts.update_args
     } else {
-        command("pip")
+        &opts.install_args
     };
-    cmd.args(build_install_args(pkg, opts, upgrade));
-    run_checked(&mut cmd, out)
+    let already_has = |flag: &str| extra.iter().any(|arg| arg == flag);
+    let build = |add: &[&str]| {
+        let mut args = build_install_args(pkg, opts, upgrade);
+        args.extend(add.iter().map(|flag| (*flag).to_string()));
+        args
+    };
+    let make_cmd = |args: Vec<String>| {
+        let mut cmd = if pkg.id.eq_ignore_ascii_case("pip") {
+            let mut cmd = pip_module_command();
+            cmd.arg("pip");
+            cmd
+        } else {
+            pip_command()
+        };
+        cmd.args(args);
+        cmd
+    };
+
+    let mut cmd = make_cmd(build(&[]));
+    let (ok, mut code, mut lines) = run_pip_capture(&mut cmd, out)?;
+    if ok {
+        return Ok(());
+    }
+
+    let mut retry_flags: Vec<&str> = Vec::new();
+    if is_externally_managed(&lines) {
+        out(
+            "Python environment is externally managed; retrying with --break-system-packages."
+                .to_string(),
+        );
+        retry_flags.push("--break-system-packages");
+        let mut cmd = make_cmd(build(&retry_flags));
+        let (retry_ok, retry_code, retry_lines) = run_pip_capture(&mut cmd, out)?;
+        if retry_ok {
+            return Ok(());
+        }
+        code = retry_code;
+        lines = retry_lines;
+    }
+
+    if is_permission_failure(&lines) && !already_has("--user") && !retry_flags.contains(&"--user") {
+        out("pip could not write to the system Python; retrying with --user.".to_string());
+        retry_flags.push("--user");
+        let mut cmd = make_cmd(build(&retry_flags));
+        let (retry_ok, retry_code, retry_lines) = run_pip_capture(&mut cmd, out)?;
+        if retry_ok {
+            return Ok(());
+        }
+        code = retry_code;
+        lines = retry_lines;
+    }
+
+    Err(format!("exit code {code:?}: {}", last_line(&lines)))
+}
+
+fn validate_pip_package(pkg: &Package, opts: &PackageOptions) -> Result<(), String> {
+    validate_cli_value("package id", &pkg.id)?;
+    if let Some(version) = opts.version.as_deref() {
+        validate_cli_value("version", version)?;
+    }
+    Ok(())
+}
+
+/// Parse pip's outdated table, skipping headers, warnings, and rows that do
+/// not offer a newer version.
+fn parse_pip_outdated(text: &str) -> Vec<Package> {
+    let mut outp = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with('[')
+            || trimmed.to_ascii_uppercase().starts_with("WARNING")
+            || trimmed.to_ascii_uppercase().starts_with("ERROR")
+        {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split_whitespace().collect();
+        if cols.len() < 3 {
+            continue;
+        }
+        if cols[0].eq_ignore_ascii_case("Package") && cols[1].eq_ignore_ascii_case("Version") {
+            continue;
+        }
+        if cols[0].chars().all(|c| c == '-') {
+            continue;
+        }
+        if !is_newer_version(cols[1], cols[2]) {
+            continue;
+        }
+        outp.push(Package {
+            name: cols[0].to_string(),
+            id: cols[0].to_string(),
+            current: cols[1].to_string(),
+            available: cols[2].to_string(),
+            source: "pip".to_string(),
+            selected: false,
+        });
+    }
+    outp
 }
 
 pub struct Pip;
@@ -106,29 +283,16 @@ impl PackageManager for Pip {
         "pip"
     }
     fn list_upgrades(&self) -> Result<Vec<Package>, String> {
-        let mut cmd = command("pip");
-        cmd.args(["list", "--outdated"]);
-        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
+        let mut cmd = pip_command();
+        cmd.args(["list", "--outdated", "--no-input", "--no-color"]);
+        let out = listing_output(&mut cmd, LIST_TIMEOUT, &[])?;
         let text = String::from_utf8_lossy(&out.stdout).to_string();
-        let mut outp = Vec::new();
-        for cols in column_rows(&text, 2) {
-            if cols.len() >= 3 {
-                outp.push(Package {
-                    name: cols[0].to_string(),
-                    id: cols[0].to_string(),
-                    current: cols[1].to_string(),
-                    available: cols[2].to_string(),
-                    source: "pip".to_string(),
-                    selected: false,
-                });
-            }
-        }
-        Ok(outp)
+        Ok(parse_pip_outdated(&text))
     }
     fn list_installed(&self) -> Result<Vec<Package>, String> {
-        let mut cmd = command("pip");
-        cmd.args(["list", "--format=json"]);
-        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
+        let mut cmd = pip_command();
+        cmd.args(["list", "--format=json", "--no-input", "--no-color"]);
+        let out = listing_output(&mut cmd, LIST_TIMEOUT, &[])?;
         let text = String::from_utf8_lossy(&out.stdout);
         let json = json_slice(&text, '[', ']');
         let pkgs: Vec<PipPkg> = serde_json::from_str(json).map_err(|e| e.to_string())?;
@@ -170,7 +334,7 @@ impl PackageManager for Pip {
             .collect())
     }
     fn clear_cache(&self, out: &mut dyn FnMut(String)) -> Result<bool, String> {
-        let mut cmd = command("pip");
+        let mut cmd = pip_command();
         cmd.args(["cache", "purge"]);
         run_checked(&mut cmd, out).map(|()| true)
     }
@@ -208,21 +372,87 @@ impl PackageManager for Pip {
         opts: &PackageOptions,
         out: &mut dyn FnMut(String),
     ) -> Result<(), String> {
-        let mut cmd = if pkg.id.eq_ignore_ascii_case("pip") {
-            let mut cmd = pip_module_command();
-            cmd.arg("pip");
+        validate_pip_package(pkg, opts)?;
+        let make_cmd = || {
+            let mut cmd = if pkg.id.eq_ignore_ascii_case("pip") {
+                let mut cmd = pip_module_command();
+                cmd.arg("pip");
+                cmd
+            } else {
+                pip_command()
+            };
+            cmd.args(build_uninstall_args(pkg, opts));
             cmd
-        } else {
-            command("pip")
         };
-        cmd.args(build_uninstall_args(pkg, opts));
-        run_checked(&mut cmd, out)
+        let mut cmd = make_cmd();
+        let (ok, mut code, mut lines) = run_pip_capture(&mut cmd, out)?;
+        if ok {
+            return Ok(());
+        }
+        if is_permission_failure(&lines) && !opts.uninstall_args.iter().any(|arg| arg == "--user") {
+            out("pip could not change the system Python; retrying with --user.".to_string());
+            let mut args = build_uninstall_args(pkg, opts);
+            args.push("--user".to_string());
+            let mut cmd = if pkg.id.eq_ignore_ascii_case("pip") {
+                let mut cmd = pip_module_command();
+                cmd.arg("pip");
+                cmd
+            } else {
+                pip_command()
+            };
+            cmd.args(args);
+            let (retry_ok, retry_code, retry_lines) = run_pip_capture(&mut cmd, out)?;
+            if retry_ok {
+                return Ok(());
+            }
+            code = retry_code;
+            lines = retry_lines;
+        }
+        Err(format!("exit code {code:?}: {}", last_line(&lines)))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::pip_package_dir;
+    use super::{build_install_args, parse_pip_outdated, pip_package_dir};
+    use crate::base::model::Package;
+    use crate::base::package_options::PackageOptions;
+
+    #[test]
+    fn parses_pip_outdated_rows_and_skips_warnings() {
+        let text = "WARNING: pip is being invoked by an old script wrapper.\n\
+Package   Version   Latest    Type\n\
+-------   -------   --------  -----\n\
+requests  2.31.0    2.32.3    wheel\n\
+old       2.0       1.9       wheel\n\
+same      1.0       1.0.0     wheel\n";
+        let pkgs = parse_pip_outdated(text);
+        assert_eq!(pkgs.len(), 1);
+        assert_eq!(pkgs[0].id, "requests");
+        assert_eq!(pkgs[0].available, "2.32.3");
+    }
+
+    #[test]
+    fn install_args_are_noninteractive_and_keep_custom_flags_last() {
+        let pkg = Package {
+            name: "requests".to_string(),
+            id: "requests".to_string(),
+            current: "2.31.0".to_string(),
+            available: "2.32.3".to_string(),
+            source: "pip".to_string(),
+            selected: false,
+        };
+        let opts = PackageOptions {
+            install_args: vec!["--user".to_string()],
+            ..PackageOptions::default()
+        };
+        let args = build_install_args(&pkg, &opts, false);
+        assert_eq!(args[0], "install");
+        assert_eq!(args[1], "requests==2.32.3");
+        assert!(args.contains(&"--no-input".to_string()));
+        assert!(args.contains(&"--no-color".to_string()));
+        assert_eq!(args.last().map(String::as_str), Some("--user"));
+    }
 
     #[test]
     fn parses_pip_package_dir_from_version_output() {

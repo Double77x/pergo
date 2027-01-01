@@ -1,9 +1,10 @@
 use crate::base::model::Package;
 use crate::base::package_options::PackageOptions;
 use crate::managers::{
-    Capabilities, LIST_TIMEOUT, PackageManager, command, output_with_timeout, pin_eq, run_checked,
-    run_streaming,
+    Capabilities, LIST_TIMEOUT, PackageManager, command, listing_output, pin_eq, run_checked,
+    run_streaming, validate_cli_value,
 };
+use crate::sources::versions::is_newer_version;
 use std::time::Duration;
 
 pub struct UvTool;
@@ -127,7 +128,7 @@ fn parse_tool_list(text: &str, outdated: bool) -> Vec<Package> {
                 .trim()
                 .trim_start_matches('v')
                 .to_string();
-            if available.is_empty() || available == current {
+            if available.is_empty() || !is_newer_version(&current, &available) {
                 continue;
             }
         }
@@ -150,9 +151,17 @@ fn uv_tool_list(outdated: bool) -> Result<Vec<Package>, String> {
     if outdated {
         cmd.arg("--outdated");
     }
-    let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
+    let out = listing_output(&mut cmd, LIST_TIMEOUT, &[])?;
     let text = String::from_utf8_lossy(&out.stdout);
     Ok(parse_tool_list(&text, outdated))
+}
+
+fn validate_uvtool_package(pkg: &Package, opts: &PackageOptions) -> Result<(), String> {
+    validate_cli_value("package id", &pkg.id)?;
+    if let Some(version) = opts.version.as_deref() {
+        validate_cli_value("version", version)?;
+    }
+    Ok(())
 }
 
 impl PackageManager for UvTool {
@@ -188,6 +197,7 @@ impl PackageManager for UvTool {
         opts: &PackageOptions,
         out: &mut dyn FnMut(String),
     ) -> Result<(), String> {
+        validate_uvtool_package(pkg, opts)?;
         if opts.version.is_some() {
             return force_reinstall(&pkg.id, &build_force_update_args(pkg, opts), out);
         }
@@ -230,6 +240,7 @@ impl PackageManager for UvTool {
         // `--force` (via the helper) also overwrites a same-named
         // entrypoint left by another install source, which plain
         // `uv tool install` refuses to touch.
+        validate_uvtool_package(pkg, opts)?;
         force_reinstall(&pkg.id, &build_install_args(pkg, opts), out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
@@ -241,6 +252,7 @@ impl PackageManager for UvTool {
         opts: &PackageOptions,
         out: &mut dyn FnMut(String),
     ) -> Result<(), String> {
+        validate_uvtool_package(pkg, opts)?;
         let mut cmd = command("uv");
         cmd.args(build_uninstall_args(pkg, opts));
         run_checked(&mut cmd, out)
@@ -271,6 +283,8 @@ mod tests {
         assert_eq!(pkgs.len(), 2);
         assert_eq!(pkgs[1].current, "0.15.19");
         assert_eq!(pkgs[1].available, "0.17.8");
+        let older = "tool v2.0.0 [latest: 1.0.0]\n- tool\nsame v1.0 [latest: 1.0.0]\n- same\n";
+        assert!(parse_tool_list(older, true).is_empty());
     }
 
     #[test]

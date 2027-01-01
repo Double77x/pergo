@@ -2,8 +2,9 @@ use crate::base::model::{InstalledItem, Package};
 use crate::base::package_options::PackageOptions;
 use crate::managers::{
     Capabilities, LIST_TIMEOUT, PackageManager, command, json_slice, metadata, output_with_timeout,
-    pin_at, run_checked,
+    pin_at, run_checked, validate_cli_value,
 };
+use crate::sources::versions::is_newer_version;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -74,6 +75,47 @@ fn self_update(version: &str, out: &mut dyn FnMut(String)) -> Result<(), String>
     run_checked(&mut cmd, out)
 }
 
+fn parse_outdated_table(text: &str) -> Vec<Package> {
+    let mut outp = Vec::new();
+    for line in text.lines() {
+        if !line.contains('│') && !line.contains('|') {
+            continue;
+        }
+        let separator = if line.contains('│') { '│' } else { '|' };
+        let mut cols: Vec<&str> = line.split(separator).map(str::trim).collect();
+        if cols.first() == Some(&"") {
+            cols.remove(0);
+        }
+        if cols.last() == Some(&"") {
+            cols.pop();
+        }
+        if cols.len() < 3 {
+            continue;
+        }
+        let name = cols[0];
+        let current = cols[1];
+        let latest = cols[2];
+        if name.is_empty() || current.is_empty() || latest.is_empty() {
+            continue;
+        }
+        if name.eq_ignore_ascii_case("Package") || name.starts_with(['┌', '├', '└', '─']) {
+            continue;
+        }
+        if !is_newer_version(current, latest) {
+            continue;
+        }
+        outp.push(Package {
+            name: name.to_string(),
+            id: name.to_string(),
+            current: current.to_string(),
+            available: latest.to_string(),
+            source: "pnpm".to_string(),
+            selected: false,
+        });
+    }
+    outp
+}
+
 impl PackageManager for Pnpm {
     fn name(&self) -> &'static str {
         "pnpm"
@@ -83,61 +125,53 @@ impl PackageManager for Pnpm {
         cmd.args(["outdated", "-g"]);
         let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
         let text = String::from_utf8_lossy(&out.stdout).to_string();
-        let mut outp = Vec::new();
-        for l in text.lines() {
-            if !l.contains('│') {
-                continue;
-            }
-            let parts: Vec<&str> = l.split('│').collect();
-            // filter empties
-            let cols: Vec<String> = parts
-                .iter()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
-            if cols.len() < 3 {
-                continue;
-            }
-            if cols[0].eq_ignore_ascii_case("Package") {
-                continue;
-            }
-            if cols[0].starts_with('┌') || cols[0].starts_with('├') || cols[0].starts_with('└')
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if !out.status.success() {
+            let code = out.status.code();
+            let lower = stderr.to_ascii_lowercase();
+            // `pnpm outdated` returns 1 when it found updates. Any other
+            // nonzero result, an empty table, or an error prefix is a failed
+            // listing.
+            if code != Some(1)
+                || text.trim().is_empty()
+                || lower.contains("err_pnpm")
+                || lower.contains("error")
             {
-                continue;
+                let detail = stderr
+                    .lines()
+                    .map(str::trim)
+                    .find(|line| !line.is_empty())
+                    .unwrap_or("no error output");
+                return Err(format!("exit code {code:?}: {detail}"));
             }
-            let name = cols[0].clone();
-            let current = cols[1].clone();
-            let latest = cols[2].clone();
-            if name.is_empty() {
-                continue;
-            }
-            outp.push(Package {
-                name: name.clone(),
-                id: name,
-                current,
-                available: latest,
-                source: "pnpm".to_string(),
-                selected: false,
-            });
         }
-        Ok(outp)
+        Ok(parse_outdated_table(&text))
     }
     fn list_installed(&self) -> Result<Vec<Package>, String> {
         let mut cmd = command("pnpm");
         cmd.args(["list", "-g", "--depth=0", "--json"]);
         let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
         let text = String::from_utf8_lossy(&out.stdout);
-        Ok(installed_pairs(&text)?
-            .into_iter()
-            .map(|(p, _)| p)
-            .collect())
+        match installed_pairs(&text) {
+            Ok(pairs) => Ok(pairs.into_iter().map(|(p, _)| p).collect()),
+            Err(error) if !out.status.success() => {
+                Err(format!("exit code {:?}: {error}", out.status.code()))
+            }
+            Err(error) => Err(error),
+        }
     }
     fn list_installed_details(&self) -> Result<Vec<InstalledItem>, String> {
         let mut cmd = command("pnpm");
         cmd.args(["list", "-g", "--depth=0", "--json"]);
         let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
         let text = String::from_utf8_lossy(&out.stdout);
-        let pairs = installed_pairs(&text)?;
+        let pairs = match installed_pairs(&text) {
+            Ok(pairs) => pairs,
+            Err(error) if !out.status.success() => {
+                return Err(format!("exit code {:?}: {error}", out.status.code()));
+            }
+            Err(error) => return Err(error),
+        };
         let root = pairs
             .iter()
             .any(|(_, path)| path.is_none())
@@ -175,6 +209,10 @@ impl PackageManager for Pnpm {
         opts: &PackageOptions,
         out: &mut dyn FnMut(String),
     ) -> Result<(), String> {
+        validate_cli_value("package id", &pkg.id)?;
+        if let Some(version) = opts.version.as_deref() {
+            validate_cli_value("version", version)?;
+        }
         if is_self(pkg) {
             let version = opts.version.as_deref().unwrap_or(&pkg.available);
             return self_update(version, out);
@@ -189,6 +227,10 @@ impl PackageManager for Pnpm {
         opts: &PackageOptions,
         out: &mut dyn FnMut(String),
     ) -> Result<(), String> {
+        validate_cli_value("package id", &pkg.id)?;
+        if let Some(version) = opts.version.as_deref() {
+            validate_cli_value("version", version)?;
+        }
         if is_self(pkg) {
             let version = opts.version.as_deref().unwrap_or(&pkg.available);
             return self_update(version, out);
@@ -206,6 +248,7 @@ impl PackageManager for Pnpm {
         opts: &PackageOptions,
         out: &mut dyn FnMut(String),
     ) -> Result<(), String> {
+        validate_cli_value("package id", &pkg.id)?;
         if is_self(pkg) {
             return Err("pnpm cannot uninstall itself".to_string());
         }
@@ -246,6 +289,21 @@ mod tests {
     #[test]
     fn clear_cache_deletes_metadata_cache_without_prompts() {
         assert_eq!(CLEAR_CACHE_ARGS, ["cache", "delete", "-y"]);
+    }
+
+    #[test]
+    fn parses_outdated_table_and_skips_old_versions() {
+        let text = "┌─────────┬─────────┬────────┐\n\
+│ Package │ Current │ Latest │\n\
+├─────────┼─────────┼────────┤\n\
+│ tool    │ 1.0.0   │ 2.0.0  │\n\
+│ old     │ 2.0.0   │ 1.9.0  │\n\
+│ same    │ 1.0     │ 1.0.0  │\n\
+└─────────┴─────────┴────────┘\n";
+        let rows = super::parse_outdated_table(text);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "tool");
+        assert_eq!(rows[0].available, "2.0.0");
     }
 
     #[test]

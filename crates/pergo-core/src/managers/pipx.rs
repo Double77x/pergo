@@ -1,9 +1,10 @@
 use crate::base::model::Package;
 use crate::base::package_options::PackageOptions;
 use crate::managers::{
-    Capabilities, LIST_TIMEOUT, PackageManager, command, map_parallel, output_with_timeout, pin_eq,
-    pypi_latest, run_checked,
+    Capabilities, LIST_TIMEOUT, PackageManager, command, listing_output, map_parallel, pin_eq,
+    pypi_latest, run_checked, validate_cli_value,
 };
+use crate::sources::versions::is_newer_version;
 use serde_json::Value;
 
 pub struct Pipx;
@@ -53,6 +54,14 @@ fn parse_pipx_list(text: &str) -> Vec<Package> {
     outp
 }
 
+fn validate_pipx_package(pkg: &Package, opts: &PackageOptions) -> Result<(), String> {
+    validate_cli_value("package id", &pkg.id)?;
+    if let Some(version) = opts.version.as_deref() {
+        validate_cli_value("version", version)?;
+    }
+    Ok(())
+}
+
 impl PackageManager for Pipx {
     fn name(&self) -> &'static str {
         "pipx"
@@ -60,8 +69,11 @@ impl PackageManager for Pipx {
     fn list_installed(&self) -> Result<Vec<Package>, String> {
         let mut cmd = command("pipx");
         cmd.args(["list", "--json"]);
-        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
+        let out = listing_output(&mut cmd, LIST_TIMEOUT, &[])?;
         let text = String::from_utf8_lossy(&out.stdout);
+        if serde_json::from_str::<Value>(&text).is_err() {
+            return Err("pipx list returned invalid JSON".to_string());
+        }
         Ok(parse_pipx_list(&text))
     }
     fn list_upgrades(&self) -> Result<Vec<Package>, String> {
@@ -70,7 +82,7 @@ impl PackageManager for Pipx {
         let mut outp = Vec::new();
         for (pkg, latest) in installed.into_iter().zip(latests) {
             let Some(latest) = latest else { continue };
-            if latest == pkg.current {
+            if !is_newer_version(&pkg.current, &latest) {
                 continue;
             }
             outp.push(Package {
@@ -95,6 +107,7 @@ impl PackageManager for Pipx {
         opts: &PackageOptions,
         out: &mut dyn FnMut(String),
     ) -> Result<(), String> {
+        validate_pipx_package(pkg, opts)?;
         let mut cmd = command("pipx");
         cmd.args(build_install_args(pkg, opts, true));
         run_checked(&mut cmd, out)
@@ -108,6 +121,7 @@ impl PackageManager for Pipx {
         opts: &PackageOptions,
         out: &mut dyn FnMut(String),
     ) -> Result<(), String> {
+        validate_pipx_package(pkg, opts)?;
         let mut cmd = command("pipx");
         cmd.args(build_install_args(pkg, opts, false));
         run_checked(&mut cmd, out)
@@ -121,6 +135,7 @@ impl PackageManager for Pipx {
         opts: &PackageOptions,
         out: &mut dyn FnMut(String),
     ) -> Result<(), String> {
+        validate_pipx_package(pkg, opts)?;
         let mut cmd = command("pipx");
         cmd.args(build_uninstall_args(pkg, opts));
         run_checked(&mut cmd, out)

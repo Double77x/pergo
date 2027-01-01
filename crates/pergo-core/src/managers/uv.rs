@@ -2,9 +2,11 @@ use crate::base::model::{InstalledItem, Package};
 use crate::base::package_options::PackageOptions;
 use crate::managers::{
     Capabilities, LIST_TIMEOUT, PackageManager, command, json_slice, metadata, output_with_timeout,
-    pin_eq, run_checked,
+    pin_eq, run_checked, validate_cli_value,
 };
+use crate::sources::versions::{compare_versions, is_newer_version};
 use serde::Deserialize;
+use std::cmp::Ordering;
 
 #[derive(Deserialize)]
 struct UvPkg {
@@ -52,9 +54,50 @@ fn uv_pip_install(
     opts: &PackageOptions,
     out: &mut dyn FnMut(String),
 ) -> Result<(), String> {
+    validate_cli_value("package id", &pkg.id)?;
+    if let Some(version) = opts.version.as_deref() {
+        validate_cli_value("version", version)?;
+    }
     let mut cmd = command("uv");
     cmd.args(build_install_args(pkg, opts, upgrade));
     run_checked(&mut cmd, out)
+}
+
+fn last_error_line(stderr: &str) -> &str {
+    stderr
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("no error output")
+}
+
+fn parse_uv_packages(text: &str, outdated: bool) -> Result<Vec<Package>, String> {
+    let json = json_slice(text, '[', ']');
+    let pkgs: Vec<UvPkg> = serde_json::from_str(json)
+        .map_err(|e| format!("uv pip list returned invalid JSON: {e}"))?;
+    let mut outp = Vec::new();
+    for p in pkgs {
+        let mut available = String::new();
+        if outdated {
+            available = p.latest_version.unwrap_or_default();
+            if available.is_empty() || !is_newer_version(&p.version, &available) {
+                continue;
+            }
+        }
+        outp.push(Package {
+            name: p.name.clone(),
+            id: p.name,
+            current: p.version,
+            available,
+            source: "uv".to_string(),
+            selected: false,
+        });
+    }
+    if !outdated {
+        outp.sort_by_key(|a| a.name.to_lowercase());
+    }
+    Ok(outp)
 }
 
 /// Read the versions from `uv self update --dry-run` output, for example
@@ -67,7 +110,10 @@ fn parse_self_update(text: &str) -> Option<(String, String)> {
         let (current, available) = rest.split_once(" to ")?;
         let current = current.trim().trim_start_matches('v').to_string();
         let available = available.trim().trim_start_matches('v').to_string();
-        if !current.is_empty() && !available.is_empty() && current != available {
+        if !current.is_empty()
+            && !available.is_empty()
+            && compare_versions(&current, &available) == Ordering::Less
+        {
             return Some((current, available));
         }
     }
@@ -104,30 +150,18 @@ impl PackageManager for Uv {
         let mut cmd = command("uv");
         cmd.args(["pip", "list", "--outdated", "--format", "json"]);
         let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
-        let text = String::from_utf8_lossy(&out.stdout).to_string();
-        // strip leading "Using Python..." line if present
-        let json_part = text
-            .lines()
-            .find(|l| l.trim_start().starts_with('['))
-            .unwrap_or(&text);
-        let pkgs: Vec<UvPkg> = serde_json::from_str(json_part).map_err(|e| e.to_string())?;
-        let mut outp = Vec::new();
-        if let Some(pkg) = self_update() {
-            outp.push(pkg);
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(format!(
+                "exit code {:?}: {}",
+                out.status.code(),
+                last_error_line(&stderr)
+            ));
         }
-        for p in pkgs {
-            let avail = p.latest_version.unwrap_or_default();
-            if avail.is_empty() {
-                continue;
-            }
-            outp.push(Package {
-                name: p.name.clone(),
-                id: p.name,
-                current: p.version,
-                available: avail,
-                source: "uv".to_string(),
-                selected: false,
-            });
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let mut outp = parse_uv_packages(&text, true)?;
+        if let Some(pkg) = self_update() {
+            outp.insert(0, pkg);
         }
         Ok(outp)
     }
@@ -135,22 +169,16 @@ impl PackageManager for Uv {
         let mut cmd = command("uv");
         cmd.args(["pip", "list", "--format", "json"]);
         let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(format!(
+                "exit code {:?}: {}",
+                out.status.code(),
+                last_error_line(&stderr)
+            ));
+        }
         let text = String::from_utf8_lossy(&out.stdout);
-        let json = json_slice(&text, '[', ']');
-        let pkgs: Vec<UvPkg> = serde_json::from_str(json).map_err(|e| e.to_string())?;
-        let mut outp: Vec<Package> = pkgs
-            .into_iter()
-            .map(|p| Package {
-                name: p.name.clone(),
-                id: p.name,
-                current: p.version,
-                available: String::new(),
-                source: "uv".to_string(),
-                selected: false,
-            })
-            .collect();
-        outp.sort_by_key(|a| a.name.to_lowercase());
-        Ok(outp)
+        parse_uv_packages(&text, false)
     }
     fn list_installed_details(&self) -> Result<Vec<InstalledItem>, String> {
         let pkgs = self.list_installed()?;
@@ -210,6 +238,7 @@ impl PackageManager for Uv {
         opts: &PackageOptions,
         out: &mut dyn FnMut(String),
     ) -> Result<(), String> {
+        validate_cli_value("package id", &pkg.id)?;
         if pkg.id == SELF_ID {
             return Err("uv cannot uninstall itself".to_string());
         }
@@ -221,7 +250,17 @@ impl PackageManager for Uv {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_self_update;
+    use super::{parse_self_update, parse_uv_packages};
+
+    #[test]
+    fn filters_uv_packages_to_newer_versions() {
+        let text = "Using Python 3.12\n[{\"name\":\"tool\",\"version\":\"1.0\",\"latest_version\":\"2.0\"},{\"name\":\"old\",\"version\":\"2.0\",\"latest_version\":\"1.0\"},{\"name\":\"same\",\"version\":\"1.0\",\"latest_version\":\"1.0.0\"}]\n";
+        let pkgs = parse_uv_packages(text, true).unwrap_or_default();
+        assert_eq!(pkgs.len(), 1);
+        assert_eq!(pkgs[0].id, "tool");
+        let installed = parse_uv_packages(text, false).unwrap_or_default();
+        assert_eq!(installed.len(), 3);
+    }
 
     #[test]
     fn parses_uv_self_update_output() {
