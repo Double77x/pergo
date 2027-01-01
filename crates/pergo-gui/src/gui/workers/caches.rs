@@ -43,12 +43,12 @@ pub(in crate::gui) fn spawn_clean_gui(
                 capture.line(&line);
                 send_output(&tx, &line);
             };
+            // Cleaned files count as successes and per-file errors as
+            // failures, like the browser cleaner. A clear with a few locked
+            // files is Partial, not Failed.
             let (files, bytes, errors) = junk::clean(&junk_groups, &mut log);
-            if errors == 0 {
-                ok += 1;
-            } else {
-                fail += 1;
-            }
+            ok += files;
+            fail += errors;
             let _ = tx.send(AppMsg::UpdateProgress(format!(
                 "Cleaned {} files ({}), {} errors.",
                 util::format_count(files),
