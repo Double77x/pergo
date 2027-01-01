@@ -1,8 +1,8 @@
 use crate::base::model::{InstalledItem, Package};
 use crate::base::package_options::PackageOptions;
 use crate::managers::{
-    Capabilities, LIST_TIMEOUT, PackageManager, command, metadata, output_with_timeout,
-    run_checked, strip_ansi,
+    Capabilities, LIST_TIMEOUT, PackageManager, command, listing_output, metadata,
+    output_with_timeout, run_checked, run_streaming, strip_ansi, validate_cli_value,
 };
 
 pub struct Scoop;
@@ -24,8 +24,78 @@ pub(super) fn build_args(verb: &str, pkg: &Package, opts: &PackageOptions) -> Ve
         verb.to_string(),
         pkg.id.clone(),
     ];
+    if verb == "update" {
+        // Held apps need `--force`; it is harmless for normal updates.
+        args.push("--force".to_string());
+    }
     args.extend(extra_args(verb, opts).iter().cloned());
     args
+}
+
+/// PowerShell command that prints a Scoop table without console-width
+/// truncation. Scoop formats tables with PowerShell, and long names or
+/// versions are cut off at the default console width.
+fn table_command(verb: &str) -> std::process::Command {
+    let script = format!("scoop {verb} | Out-String -Width 4096; exit $LASTEXITCODE");
+    let mut cmd = command("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+    cmd
+}
+
+/// True when Scoop's output asks for another attempt with `--global`.
+fn needs_global_retry(lines: &[String], already_global: bool) -> bool {
+    if already_global {
+        return false;
+    }
+    let text = lines.join("\n").to_ascii_lowercase();
+    text.contains("try again with the --global flag")
+        || text.contains("requires admin rights")
+        || text.contains("can't shim")
+        || text.contains("you can't shim")
+}
+
+/// True when the target package reported success after the last error line.
+fn target_succeeded(lines: &[String], id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    let mut succeeded = false;
+    for line in lines {
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("error") || lower.contains("warn") {
+            succeeded = false;
+        }
+        if lower.contains(&id)
+            && (lower.contains("successfully") || lower.contains("is now installed"))
+        {
+            succeeded = true;
+        }
+    }
+    succeeded
+}
+
+fn last_line(lines: &[String]) -> &str {
+    lines
+        .iter()
+        .rev()
+        .map(|line| line.trim())
+        .find(|line| !line.is_empty())
+        .unwrap_or("no output")
+}
+
+fn run_scoop_args(
+    args: &[String],
+    out: &mut dyn FnMut(String),
+) -> Result<(Option<i32>, Vec<String>), String> {
+    let mut cmd = command("cmd");
+    cmd.args(args);
+    let mut lines = Vec::new();
+    let status = {
+        let mut log = |line: String| {
+            lines.push(line.clone());
+            out(line);
+        };
+        run_streaming(&mut cmd, &mut log)?
+    };
+    Ok((status.code(), lines))
 }
 
 fn run_verb(
@@ -34,9 +104,28 @@ fn run_verb(
     opts: &PackageOptions,
     out: &mut dyn FnMut(String),
 ) -> Result<(), String> {
-    let mut cmd = command("cmd");
-    cmd.args(build_args(verb, pkg, opts));
-    run_checked(&mut cmd, out)
+    validate_cli_value("package id", &pkg.id)?;
+    let mut args = build_args(verb, pkg, opts);
+    let (mut code, mut lines) = run_scoop_args(&args, out)?;
+    if code != Some(0) && needs_global_retry(&lines, args.iter().any(|arg| arg == "--global")) {
+        out(format!(
+            "Scoop asked for a global operation; retrying {} with --global.",
+            pkg.id
+        ));
+        args.push("--global".to_string());
+        let (retry_code, retry_lines) = run_scoop_args(&args, out)?;
+        code = retry_code;
+        lines = retry_lines;
+    }
+    if code.is_some_and(|code| code == 3010 || code == 1641) {
+        return Err(format!(
+            "A restart is required to finish this Scoop operation (exit code {code:?})."
+        ));
+    }
+    if code != Some(0) && !target_succeeded(&lines, &pkg.id) {
+        return Err(format!("exit code {code:?}: {}", last_line(&lines)));
+    }
+    Ok(())
 }
 
 impl PackageManager for Scoop {
@@ -50,19 +139,32 @@ impl PackageManager for Scoop {
             .is_ok_and(|o| o.status.success())
     }
     fn list_upgrades(&self) -> Result<Vec<Package>, String> {
-        let mut cmd = command("cmd");
-        cmd.args(["/c", "scoop", "status"]);
-        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
+        let mut cmd = table_command("status");
+        let out = listing_output(&mut cmd, LIST_TIMEOUT, &[])?;
         let raw = String::from_utf8_lossy(&out.stdout).to_string();
         let text = strip_ansi(&raw);
         Ok(parse(&text))
     }
     fn list_installed(&self) -> Result<Vec<Package>, String> {
-        let mut cmd = command("cmd");
-        cmd.args(["/c", "scoop", "list"]);
+        let mut cmd = table_command("list");
         let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
         let raw = String::from_utf8_lossy(&out.stdout).to_string();
         let text = strip_ansi(&raw);
+        if !out.status.success() {
+            let lower = text.to_ascii_lowercase();
+            if out.status.code() == Some(1)
+                && (lower.contains("aren't any apps installed")
+                    || lower.contains("no apps installed"))
+            {
+                return Ok(Vec::new());
+            }
+            let detail = text
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or("no error output");
+            return Err(format!("exit code {:?}: {detail}", out.status.code()));
+        }
         Ok(parse_installed(&text))
     }
     fn list_installed_details(&self) -> Result<Vec<InstalledItem>, String> {
@@ -173,7 +275,7 @@ fn parse(text: &str) -> Vec<Package> {
             .next()
             .unwrap_or("")
             .to_string();
-        if name.is_empty() || name == "Name" {
+        if name.is_empty() || name == "Name" || available.is_empty() || available == current {
             continue;
         }
         if name.chars().all(|c| c == '-') {

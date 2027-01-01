@@ -1,19 +1,27 @@
 use crate::base::model::{InstalledItem, Package};
 use crate::base::package_options::PackageOptions;
 use crate::managers::{
-    Capabilities, LIST_TIMEOUT, PackageManager, command, metadata, output_with_timeout, run_checked,
+    Capabilities, LIST_TIMEOUT, PackageManager, command, listing_output, metadata, run_checked,
+    run_streaming, validate_cli_value,
 };
+use crate::sources::versions::compare_versions;
+use std::cmp::Ordering;
 
 pub struct Choco;
 
-/// `choco <verb> <id> -y` for the install, upgrade, and uninstall paths.
+/// `choco <verb> <id> -y --no-progress` for the install, upgrade, and
+/// uninstall paths. An explicit version on an upgrade also allows going to an
+/// older release, because the user chose that version.
 pub(super) fn build_args(verb: &str, pkg: &Package, opts: &PackageOptions) -> Vec<String> {
     let mut args = vec![verb.to_string(), pkg.id.clone()];
     if let Some(version) = opts.version.as_deref() {
-        args.push("--version".to_string());
-        args.push(version.to_string());
+        args.push(format!("--version={version}"));
+        if verb == "upgrade" {
+            args.push("--allow-downgrade".to_string());
+        }
     }
     args.push("-y".to_string());
+    args.push("--no-progress".to_string());
     let extra = match verb {
         "upgrade" => &opts.update_args,
         "uninstall" => &opts.uninstall_args,
@@ -23,15 +31,86 @@ pub(super) fn build_args(verb: &str, pkg: &Package, opts: &PackageOptions) -> Ve
     args
 }
 
+/// Chocolatey exit codes that mean a restart is required to finish.
+fn is_restart_code(code: Option<i32>) -> bool {
+    matches!(code, Some(3010 | 1641))
+}
+
+/// Chocolatey exit codes that still mean the operation completed. `1614` is
+/// "already installed" and `1605` is "product not installed" on uninstall.
+fn is_success_code(code: Option<i32>) -> bool {
+    matches!(code, Some(1614 | 1605))
+}
+
+/// Detect a Chocolatey upgrade that exited 0 without changing the package.
+/// Success is valid only when the installed version is already at or above the
+/// requested target.
+fn no_op_upgrade_message(pkg: &Package, opts: &PackageOptions, lines: &[String]) -> Option<String> {
+    let text = lines.join("\n").to_ascii_lowercase();
+    let no_upgrade = text.contains("upgraded 0/")
+        || text.contains("upgraded 0 ")
+        || text.contains("no packages were upgraded")
+        || text.contains("is the latest version available");
+    if !no_upgrade {
+        return None;
+    }
+    let target = opts.version.as_deref().unwrap_or(&pkg.available).trim();
+    let current = pkg.current.trim();
+    if target.is_empty() || current.is_empty() {
+        return None;
+    }
+    if compare_versions(current, target) != Ordering::Less {
+        return None;
+    }
+    Some(format!(
+        "Chocolatey did not upgrade {}: the installed version is {current}, and the requested version is {target}.",
+        pkg.id
+    ))
+}
+
 fn run_verb(
     verb: &str,
     pkg: &Package,
     opts: &PackageOptions,
     out: &mut dyn FnMut(String),
 ) -> Result<(), String> {
+    validate_cli_value("package id", &pkg.id)?;
+    if let Some(version) = opts.version.as_deref() {
+        validate_cli_value("version", version)?;
+    }
     let mut cmd = command("choco");
     cmd.args(build_args(verb, pkg, opts));
-    run_checked(&mut cmd, out)
+    let mut lines = Vec::new();
+    let status = {
+        let mut log = |line: String| {
+            lines.push(line.clone());
+            out(line);
+        };
+        run_streaming(&mut cmd, &mut log)?
+    };
+    let code = status.code();
+    if is_restart_code(code) {
+        return Err(format!(
+            "A restart is required to finish this Chocolatey operation (exit code {code:?})."
+        ));
+    }
+    if !status.success() && !is_success_code(code) {
+        let detail = lines
+            .iter()
+            .rev()
+            .map(|line| line.trim())
+            .find(|line| !line.is_empty());
+        return Err(match detail {
+            Some(detail) => format!("exit code {code:?}: {detail}"),
+            None => format!("exit code {code:?}"),
+        });
+    }
+    if verb == "upgrade"
+        && let Some(message) = no_op_upgrade_message(pkg, opts, &lines)
+    {
+        return Err(message);
+    }
+    Ok(())
 }
 
 impl PackageManager for Choco {
@@ -40,15 +119,15 @@ impl PackageManager for Choco {
     }
     fn list_upgrades(&self) -> Result<Vec<Package>, String> {
         let mut cmd = command("choco");
-        cmd.args(["outdated", "--limit-output"]);
-        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
+        cmd.args(["outdated", "--limit-output", "--no-progress"]);
+        let out = listing_output(&mut cmd, LIST_TIMEOUT, &[2])?;
         let text = String::from_utf8_lossy(&out.stdout).to_string();
         Ok(parse(&text))
     }
     fn list_installed(&self) -> Result<Vec<Package>, String> {
         let mut cmd = command("choco");
-        cmd.args(["list", "--limit-output"]);
-        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
+        cmd.args(["list", "--limit-output", "--no-progress"]);
+        let out = listing_output(&mut cmd, LIST_TIMEOUT, &[2])?;
         let text = String::from_utf8_lossy(&out.stdout).to_string();
         Ok(parse_installed(&text))
     }
@@ -134,6 +213,17 @@ fn parse(text: &str) -> Vec<Package> {
                 if is_outdated_header(current, available) {
                     continue;
                 }
+                // The fourth column is `Pinned`. Pinned packages cannot be
+                // upgraded by Chocolatey, so they are not offered as updates.
+                if parts
+                    .get(3)
+                    .is_some_and(|pinned| pinned.trim().eq_ignore_ascii_case("true"))
+                {
+                    continue;
+                }
+                if compare_versions(current, available) != Ordering::Less {
+                    continue;
+                }
                 out.push(Package {
                     name: name.to_string(),
                     id: name.to_string(),
@@ -189,7 +279,43 @@ fn parse_installed(text: &str) -> Vec<Package> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::{no_op_upgrade_message, parse};
+    use crate::base::model::Package;
+    use crate::base::package_options::PackageOptions;
+
+    #[test]
+    fn skips_pinned_and_non_newer_outdated_rows() {
+        let text = "Output is Id | Version | Available Version | Pinned\r\n\
+7zip|23.01|24.09|false\r\n\
+vlc|3.0.20|3.0.21|true\r\n\
+old|2.0|1.0|false\r\n\
+pin-older|1.0|1.0|true\r\n\
+Chocolatey has determined 4 package(s) are outdated.\r\n";
+        let pkgs = parse(text);
+        assert_eq!(pkgs.len(), 1);
+        assert_eq!(pkgs[0].id, "7zip");
+    }
+
+    #[test]
+    fn detects_noop_upgrade_only_when_target_was_not_reached() {
+        let pkg = Package {
+            name: "vlc".to_string(),
+            id: "vlc".to_string(),
+            current: "3.0.20".to_string(),
+            available: "3.0.21".to_string(),
+            source: "choco".to_string(),
+            selected: false,
+        };
+        let lines = vec!["Chocolatey upgraded 0/1 packages.".to_string()];
+        assert!(no_op_upgrade_message(&pkg, &PackageOptions::default(), &lines).is_some());
+        let already = Package {
+            current: "3.0.21".to_string(),
+            ..pkg.clone()
+        };
+        assert!(no_op_upgrade_message(&already, &PackageOptions::default(), &lines).is_none());
+        let real = vec!["Chocolatey upgraded 1/1 packages.".to_string()];
+        assert!(no_op_upgrade_message(&pkg, &PackageOptions::default(), &real).is_none());
+    }
 
     #[test]
     fn parses_outdated_rows_and_skips_choco_2_header() {
