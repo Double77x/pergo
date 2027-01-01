@@ -25,6 +25,7 @@ mod scan;
 #[cfg(test)]
 mod tests;
 mod tokens;
+mod version;
 
 #[cfg(test)]
 pub use tokens::Tokens;
@@ -124,6 +125,7 @@ fn run_scan(scan: &mut Scan, target: &CleanupTarget) -> Vec<LeftoverItem> {
     if !scan.tokens.is_empty() {
         scan.scan_registry_locations();
         scan.scan_filesystem();
+        scan.finish();
     }
     let mut items = std::mem::take(&mut scan.items);
     items.sort_by(|a, b| {

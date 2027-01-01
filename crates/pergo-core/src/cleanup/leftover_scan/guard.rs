@@ -242,6 +242,14 @@ impl Guard {
         false
     }
 
+    /// True when another installed program belongs to the same name family,
+    /// for example another Python version, so shared items stay protected.
+    pub(super) fn has_other_family(&self, scope: &super::version::VersionScope) -> bool {
+        self.names
+            .iter()
+            .any(|name| scope.other_installed(&name.to_lowercase()))
+    }
+
     pub(super) fn mentions_installed(&self, text: &str) -> bool {
         self.mentions_installed_lower(&lower_for_match(text))
     }

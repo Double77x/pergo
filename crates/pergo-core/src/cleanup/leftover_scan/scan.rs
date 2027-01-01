@@ -2,6 +2,7 @@
 
 use super::guard::{Guard, is_protected_location};
 use super::tokens::{Tokens, compact_alnum, lower_for_match};
+use super::version::{Class, VersionScope, parse_standalone_version};
 use super::{FsRoots, RegHandle, RegistryAccess, preview};
 use crate::base::model::{CleanupTarget, LeftoverItem, LeftoverKind};
 use crate::base::util;
@@ -16,6 +17,23 @@ use crate::system::registry_paths::UNINSTALL_ROOTS;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MatchKind {
+    None,
+    /// Shared item that matches the family with no version marker.
+    Neutral,
+    /// Target-specific match.
+    Specific,
+}
+
+fn merge_kind(a: MatchKind, b: MatchKind) -> MatchKind {
+    match (a, b) {
+        (MatchKind::Specific, _) | (_, MatchKind::Specific) => MatchKind::Specific,
+        (MatchKind::Neutral, _) | (_, MatchKind::Neutral) => MatchKind::Neutral,
+        _ => MatchKind::None,
+    }
+}
+
 pub(super) struct Scan {
     pub(super) tokens: Tokens,
     guard: Guard,
@@ -23,6 +41,9 @@ pub(super) struct Scan {
     pub(super) items: Vec<LeftoverItem>,
     seen: HashSet<String>,
     compact_phrases: Vec<String>,
+    version: Option<VersionScope>,
+    neutral: Vec<usize>,
+    other_version_seen: bool,
 }
 
 impl Scan {
@@ -33,6 +54,7 @@ impl Scan {
     ) -> Self {
         let tokens = Tokens::for_target(target);
         let compact_phrases = tokens.compact_phrases();
+        let version = VersionScope::for_target(target);
         Self {
             tokens,
             guard,
@@ -40,14 +62,18 @@ impl Scan {
             items: Vec::new(),
             seen: HashSet::new(),
             compact_phrases,
+            version,
+            neutral: Vec::new(),
+            other_version_seen: false,
         }
     }
 
-    fn push_reg_key(&mut self, root: Root, key_path: &str, label: &str) {
+    fn push_reg_key(&mut self, root: Root, key_path: &str, label: &str, neutral: bool) {
         let display = format!("{}\\{}", root.short(), key_path);
         if !self.seen.insert(display.to_lowercase()) {
             return;
         }
+        let index = self.items.len();
         self.items.push(LeftoverItem {
             kind: LeftoverKind::RegistryKey,
             path: display,
@@ -59,9 +85,19 @@ impl Scan {
             selected: false,
             size: 0,
         });
+        if neutral {
+            self.neutral.push(index);
+        }
     }
 
-    fn push_reg_value(&mut self, root: Root, key_path: &str, value_name: &str, data: &str) {
+    fn push_reg_value(
+        &mut self,
+        root: Root,
+        key_path: &str,
+        value_name: &str,
+        data: &str,
+        neutral: bool,
+    ) {
         let display_key = format!("{}\\{}", root.short(), key_path);
         let shown_value = if value_name.is_empty() {
             "(Default)"
@@ -76,6 +112,7 @@ impl Scan {
         if !self.seen.insert(id) {
             return;
         }
+        let index = self.items.len();
         self.items.push(LeftoverItem {
             kind: LeftoverKind::RegistryValue,
             path: format!("{display_key} -> {shown_value}"),
@@ -87,9 +124,12 @@ impl Scan {
             selected: false,
             size: 0,
         });
+        if neutral {
+            self.neutral.push(index);
+        }
     }
 
-    fn push_path(&mut self, kind: LeftoverKind, path: &Path, label: &str) {
+    fn push_path(&mut self, kind: LeftoverKind, path: &Path, label: &str, neutral: bool) {
         let display = path.to_string_lossy().into_owned();
         if is_protected_location(path) || !self.seen.insert(display.to_lowercase()) {
             return;
@@ -104,6 +144,7 @@ impl Scan {
         } else {
             label.to_string()
         };
+        let index = self.items.len();
         self.items.push(LeftoverItem {
             kind,
             path: display,
@@ -115,15 +156,108 @@ impl Scan {
             selected: false,
             size,
         });
+        if neutral {
+            self.neutral.push(index);
+        }
     }
 
-    fn matches_value(&self, text: &str) -> bool {
+    /// Classify a token match using the version scope when the target name
+    /// has an explicit version. `other_version_seen` records evidence that
+    /// another version of the family exists.
+    fn classify_token(&mut self, lower: &str, matched: bool) -> MatchKind {
+        if !matched {
+            return MatchKind::None;
+        }
+        let class = match &self.version {
+            None => return MatchKind::Specific,
+            Some(scope) => scope.classify_lower(lower),
+        };
+        match class {
+            Class::Other => {
+                self.other_version_seen = true;
+                MatchKind::None
+            }
+            Class::Neutral => MatchKind::Neutral,
+            Class::Same | Class::NoMatch => MatchKind::Specific,
+        }
+    }
+
+    fn match_text(&mut self, text: &str) -> MatchKind {
+        let lower = lower_for_match(text);
+        let matched = self.tokens.any_word_lower(&lower, true);
+        self.classify_token(&lower, matched)
+    }
+
+    fn match_value(&mut self, text: &str) -> MatchKind {
         if text.is_empty() {
-            return false;
+            return MatchKind::None;
         }
         // One normalized copy serves the token match and the mention check.
         let lower = lower_for_match(text);
-        self.tokens.any_word_lower(&lower, true) && !self.guard.mentions_installed_lower(&lower)
+        let matched = self.tokens.any_word_lower(&lower, true)
+            && !self.guard.mentions_installed_lower(&lower);
+        self.classify_token(&lower, matched)
+    }
+
+    /// True when `dir` holds versioned children of the target family, for
+    /// example `Python\Python314` or `uv\python\cpython-3.14.11`. Such a
+    /// folder is a shared container and must never be selected as a whole.
+    fn version_container(&mut self, dir: &Path) -> bool {
+        let Some(scope) = self.version.clone() else {
+            return false;
+        };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return false;
+        };
+        let mut container = false;
+        let mut other = false;
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(class) = scope.classify_loose(&name) {
+                container = true;
+                if class == Class::Other {
+                    other = true;
+                }
+            }
+        }
+        if other {
+            self.other_version_seen = true;
+        }
+        container
+    }
+
+    fn shared_blocked(&self) -> bool {
+        if self.other_version_seen {
+            return true;
+        }
+        let Some(scope) = self.version.as_ref() else {
+            return false;
+        };
+        self.guard.has_other_family(scope)
+    }
+
+    /// Drop shared (neutral) matches when another version of the family is
+    /// present. Call after the registry and filesystem scans finish.
+    pub(super) fn finish(&mut self) {
+        if self.neutral.is_empty() {
+            return;
+        }
+        if !self.shared_blocked() {
+            self.neutral.clear();
+            return;
+        }
+        let mut drop = vec![false; self.items.len()];
+        for index in self.neutral.drain(..) {
+            if let Some(flag) = drop.get_mut(index) {
+                *flag = true;
+            }
+        }
+        let mut index = 0usize;
+        self.items.retain(|_| {
+            let keep = !drop.get(index).copied().unwrap_or(false);
+            index += 1;
+            keep
+        });
     }
 
     fn scan_values(&mut self, root: Root, key_path: &str, key: &RegHandle) {
@@ -134,16 +268,21 @@ impl Scan {
             if value_name.is_empty() && data.is_empty() {
                 continue;
             }
-            let name_match = if value_name.is_empty() {
-                false
+            let name_kind = if value_name.is_empty() {
+                MatchKind::None
             } else {
-                let lower = lower_for_match(&value_name);
-                self.tokens.any_word_lower(&lower, true)
-                    && !self.guard.mentions_installed_lower(&lower)
+                self.match_value(&value_name)
             };
-            let data_match = self.matches_value(&data);
-            if name_match || data_match {
-                self.push_reg_value(root, key_path, &value_name, &data);
+            let data_kind = self.match_value(&data);
+            let kind = merge_kind(name_kind, data_kind);
+            if kind != MatchKind::None {
+                self.push_reg_value(
+                    root,
+                    key_path,
+                    &value_name,
+                    &data,
+                    kind == MatchKind::Neutral,
+                );
             }
         }
     }
@@ -198,19 +337,24 @@ impl Scan {
             let Some(child) = self.reg.open(root, &path, View::Bit64) else {
                 continue;
             };
-            let mut matched = self.tokens.any_word(&name, true);
-            if !matched && values_too {
+            let mut kind = self.match_text(&name);
+            if kind == MatchKind::None && values_too {
                 for (value_name, data) in self.reg.values(&child) {
-                    if (!value_name.is_empty() && self.matches_value(&value_name))
-                        || self.matches_value(&data)
-                    {
-                        matched = true;
+                    let value_kind = if value_name.is_empty() {
+                        MatchKind::None
+                    } else {
+                        self.match_value(&value_name)
+                    };
+                    let data_kind = self.match_value(&data);
+                    let merged = merge_kind(value_kind, data_kind);
+                    if merged != MatchKind::None {
+                        kind = merged;
                         break;
                     }
                 }
             }
-            if matched {
-                self.push_reg_key(root, &path, &name);
+            if kind != MatchKind::None {
+                self.push_reg_key(root, &path, &name, kind == MatchKind::Neutral);
             } else if values_too {
                 self.scan_values(root, &path, &child);
             }
@@ -238,15 +382,16 @@ impl Scan {
                     .reg
                     .get_string(&child, "DisplayName")
                     .unwrap_or_default();
-                let matched =
-                    self.tokens.any_word(&name, true) || self.matches_value(&display_name);
-                if matched {
+                let name_kind = self.match_text(&name);
+                let display_kind = self.match_value(&display_name);
+                let kind = merge_kind(name_kind, display_kind);
+                if kind != MatchKind::None {
                     let label = if display_name.trim().is_empty() {
                         name.clone()
                     } else {
                         display_name.trim().to_string()
                     };
-                    self.push_reg_key(root, &path, &label);
+                    self.push_reg_key(root, &path, &label, kind == MatchKind::Neutral);
                 }
             }
         }
@@ -295,9 +440,16 @@ impl Scan {
                 if self.guard.is_blocked_key(root, &path) || self.guard.is_installed_name(&name) {
                     continue;
                 }
-                if self.tokens.any_word(&name, true) {
-                    self.push_reg_key(root, &path, &name);
-                    continue;
+                match self.match_text(&name) {
+                    MatchKind::Specific => {
+                        self.push_reg_key(root, &path, &name, false);
+                        continue;
+                    }
+                    MatchKind::Neutral => {
+                        self.push_reg_key(root, &path, &name, true);
+                        continue;
+                    }
+                    MatchKind::None => {}
                 }
                 if name.eq_ignore_ascii_case("Applications") {
                     self.scan_subkey_names(root, &path, false);
@@ -306,7 +458,13 @@ impl Scan {
         }
     }
 
-    fn scan_software_key(&mut self, root: Root, key_path: &str, depth: usize) {
+    fn scan_software_key(
+        &mut self,
+        root: Root,
+        key_path: &str,
+        depth: usize,
+        in_family_container: bool,
+    ) {
         if self.guard.is_blocked_key(root, key_path) {
             return;
         }
@@ -322,11 +480,32 @@ impl Scan {
         let sub = self.reg.subkeys(&key);
         let has_installed_child = sub.iter().any(|c| self.guard.is_installed_name(c));
 
-        let mut matched = if depth == 0 {
+        if in_family_container
+            && let Some(class) = self.version.as_ref().and_then(|scope| {
+                parse_standalone_version(name).map(|parts| scope.classify_parts(&parts))
+            })
+        {
+            match class {
+                Class::Same => {
+                    if !has_installed_child {
+                        self.push_reg_key(root, key_path, name, false);
+                    }
+                }
+                Class::Other => self.other_version_seen = true,
+                _ => {}
+            }
+            return;
+        }
+
+        let token_matched = if depth == 0 {
             self.tokens.phrase_matches(name, true)
         } else {
             self.tokens.any_word(name, true)
         };
+        let lower_name = lower_for_match(name);
+        let kind = self.classify_token(&lower_name, token_matched);
+        let mut neutral = kind == MatchKind::Neutral;
+        let mut matched = kind != MatchKind::None;
         if !matched
             && depth > 0
             && let Some(parent) = key_path
@@ -336,10 +515,41 @@ impl Scan {
             let combined = format!("{}{}", compact_alnum(parent), compact_alnum(name));
             if self.compact_phrases.contains(&combined) {
                 matched = true;
+                neutral = false;
+            }
+        }
+        if matched && neutral && self.version.is_some() {
+            // Shared family container: never select the whole key. Descend
+            // into its family/version children so only target-version keys
+            // are flagged.
+            let is_container = sub.iter().any(|child| {
+                parse_standalone_version(child).is_some()
+                    || self
+                        .version
+                        .as_ref()
+                        .is_some_and(|scope| scope.mentions_family_loose(child))
+            });
+            if is_container {
+                for child in &sub {
+                    if self.guard.is_installed_name(child) {
+                        continue;
+                    }
+                    let child_version = parse_standalone_version(child).is_some();
+                    let child_family = self
+                        .version
+                        .as_ref()
+                        .is_some_and(|scope| scope.mentions_family_loose(child));
+                    if !child_version && !child_family {
+                        continue;
+                    }
+                    let path = format!("{key_path}\\{child}");
+                    self.scan_software_key(root, &path, depth + 1, true);
+                }
+                return;
             }
         }
         if matched && !has_installed_child {
-            self.push_reg_key(root, key_path, name);
+            self.push_reg_key(root, key_path, name, neutral);
             return;
         }
 
@@ -347,12 +557,12 @@ impl Scan {
             self.scan_values(root, key_path, &key);
             return;
         }
-        for child in sub {
-            if self.guard.is_installed_name(&child) {
+        for child in &sub {
+            if self.guard.is_installed_name(child) {
                 continue;
             }
             let path = format!("{key_path}\\{child}");
-            self.scan_software_key(root, &path, depth + 1);
+            self.scan_software_key(root, &path, depth + 1, in_family_container);
         }
     }
 
@@ -369,7 +579,7 @@ impl Scan {
                     continue;
                 }
                 let path = format!("{base}\\{name}");
-                self.scan_software_key(root, &path, 0);
+                self.scan_software_key(root, &path, 0, false);
             }
         }
     }
@@ -380,7 +590,7 @@ impl Scan {
         depth: usize,
         files: bool,
         skip_names: &[&str],
-        items: &mut Vec<(LeftoverKind, PathBuf, &'static str)>,
+        items: &mut Vec<(LeftoverKind, PathBuf, &'static str, bool)>,
     ) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
@@ -401,12 +611,22 @@ impl Scan {
                 if is_protected_location(&path) {
                     continue;
                 }
+                let kind = self.match_text(&name);
+                let neutral = kind == MatchKind::Neutral;
+                let matched = kind != MatchKind::None;
                 let installed = self.guard.is_installed_name(&name)
                     || self.guard.path_overlaps_location(&path)
                     || self.guard.contains_installed_child(&path);
-                let matched = self.tokens.any_word(&name, true);
+                if matched && neutral && self.version.is_some() && self.version_container(&path) {
+                    // Shared family container: keep the folder and evaluate
+                    // its children so only target-version folders are flagged.
+                    if depth > 0 {
+                        self.scan_dir(&path, depth - 1, files, skip_names, items);
+                    }
+                    continue;
+                }
                 if matched && !installed {
-                    items.push((LeftoverKind::Folder, path, "Leftover folder"));
+                    items.push((LeftoverKind::Folder, path, "Leftover folder", neutral));
                     continue;
                 }
                 // Recurse unless this is an installed program folder. A
@@ -417,12 +637,18 @@ impl Scan {
                 }
             } else if ft.is_file() && files {
                 let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(&name);
-                if self.tokens.any_word(stem, true)
+                let kind = self.match_text(stem);
+                if kind != MatchKind::None
                     && !self.guard.path_overlaps_location(&path)
                     && !self.guard.mentions_installed(&name)
                     && !is_protected_location(&path)
                 {
-                    items.push((LeftoverKind::File, path, "Leftover file"));
+                    items.push((
+                        LeftoverKind::File,
+                        path,
+                        "Leftover file",
+                        kind == MatchKind::Neutral,
+                    ));
                 }
             }
         }
@@ -434,7 +660,7 @@ impl Scan {
     }
 
     pub(super) fn scan_filesystem_roots(&mut self, roots: &FsRoots) {
-        let mut found: Vec<(LeftoverKind, PathBuf, &'static str)> = Vec::new();
+        let mut found: Vec<(LeftoverKind, PathBuf, &'static str, bool)> = Vec::new();
 
         if let Some(roaming) = roots.roaming.as_ref() {
             let start_menu = roaming.join("Microsoft").join("Windows").join("Start Menu");
@@ -456,12 +682,18 @@ impl Scan {
                     if name.eq_ignore_ascii_case("Microsoft") || !path.is_dir() {
                         continue;
                     }
-                    if self.tokens.any_word(&name, true)
-                        && !is_protected_location(&path)
-                        && !self.guard.is_installed_name(&name)
-                        && !self.guard.path_overlaps_location(&path)
-                    {
-                        found.push((LeftoverKind::Folder, path, "App data folder"));
+                    let kind = self.match_text(&name);
+                    let neutral = kind == MatchKind::Neutral;
+                    let matched = kind != MatchKind::None;
+                    let blocked = is_protected_location(&path)
+                        || self.guard.is_installed_name(&name)
+                        || self.guard.path_overlaps_location(&path);
+                    if matched && !blocked {
+                        if neutral && self.version.is_some() && self.version_container(&path) {
+                            self.scan_dir(&path, 1, false, FS_SKIP_START_MENU, &mut found);
+                        } else {
+                            found.push((LeftoverKind::Folder, path, "App data folder", neutral));
+                        }
                     } else {
                         self.scan_dir(&path, 1, false, FS_SKIP_START_MENU, &mut found);
                     }
@@ -516,8 +748,8 @@ impl Scan {
             self.scan_dir(root, 2, false, FS_SKIP_PROGRAM_FILES, &mut found);
         }
 
-        for (kind, path, label) in found {
-            self.push_path(kind, &path, label);
+        for (kind, path, label, neutral) in found {
+            self.push_path(kind, &path, label, neutral);
         }
     }
 
@@ -530,7 +762,7 @@ impl Scan {
             {
                 let label = key_ref.key_path.rsplit('\\').next().unwrap_or("key");
                 let key_path = key_ref.key_path.clone();
-                self.push_reg_key(key_ref.root, &key_path, label);
+                self.push_reg_key(key_ref.root, &key_path, label, false);
             }
         }
         for root in &target.source_roots {
@@ -538,9 +770,9 @@ impl Scan {
                 continue;
             }
             if root.is_dir() {
-                self.push_path(LeftoverKind::Folder, root, "Package folder");
+                self.push_path(LeftoverKind::Folder, root, "Package folder", false);
             } else if root.is_file() {
-                self.push_path(LeftoverKind::File, root, "Package file");
+                self.push_path(LeftoverKind::File, root, "Package file", false);
             }
         }
         for location in &target.install_locations {
@@ -551,9 +783,9 @@ impl Scan {
                 if self.guard.path_overlaps_location(location) {
                     continue;
                 }
-                self.push_path(LeftoverKind::Folder, location, "Install folder");
+                self.push_path(LeftoverKind::Folder, location, "Install folder", false);
             } else if location.is_file() {
-                self.push_path(LeftoverKind::File, location, "Install file");
+                self.push_path(LeftoverKind::File, location, "Install file", false);
             }
         }
     }
@@ -568,7 +800,7 @@ impl Scan {
         if let Some(local) = util::env_path("LOCALAPPDATA") {
             let data = local.join("Packages").join(family);
             if data.is_dir() {
-                self.push_path(LeftoverKind::Folder, &data, "Store app data");
+                self.push_path(LeftoverKind::Folder, &data, "Store app data", false);
             }
             let container = local
                 .join("Microsoft")
@@ -577,7 +809,12 @@ impl Scan {
                 .join("Storage")
                 .join(family);
             if container.is_dir() {
-                self.push_path(LeftoverKind::Folder, &container, "Store app container");
+                self.push_path(
+                    LeftoverKind::Folder,
+                    &container,
+                    "Store app container",
+                    false,
+                );
             }
         }
         let Some(full) = target.store_full_name.as_deref().map(str::trim) else {
@@ -589,13 +826,13 @@ impl Scan {
         for base in STORE_PACKAGE_KEY_ROOTS {
             let path = format!("{base}\\{full}");
             if self.reg.open(Root::Hkcu, &path, View::Bit64).is_some() {
-                self.push_reg_key(Root::Hkcu, &path, full);
+                self.push_reg_key(Root::Hkcu, &path, full, false);
             }
         }
         for name in [full, family] {
             let path = format!("{STORE_SYSTEM_APP_DATA_BASE}\\{name}");
             if self.reg.open(Root::Hkcu, &path, View::Bit64).is_some() {
-                self.push_reg_key(Root::Hkcu, &path, name);
+                self.push_reg_key(Root::Hkcu, &path, name, false);
             }
         }
     }

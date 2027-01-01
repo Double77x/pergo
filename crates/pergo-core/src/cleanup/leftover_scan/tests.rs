@@ -1,6 +1,7 @@
 use super::guard::{Guard, guard_key};
 use super::scan::Scan;
 use super::tokens::{Tokens, token_matches};
+use super::version::{Class, VersionScope};
 use super::*;
 use crate::base::model::InstalledProgram;
 use crate::cleanup::leftover::norm_path;
@@ -100,6 +101,65 @@ fn artcraft_target() -> CleanupTarget {
         publisher: "Learning Machines LLC".to_string(),
         ..CleanupTarget::default()
     }
+}
+
+fn python_target() -> CleanupTarget {
+    CleanupTarget {
+        source: "programs".to_string(),
+        name: "Python 3.12.10 (64-bit)".to_string(),
+        publisher: "Python Software Foundation".to_string(),
+        version: "3.12.10".to_string(),
+        ..CleanupTarget::default()
+    }
+}
+
+fn create_under(root: &Path, dirs: &[&str]) {
+    for dir in dirs {
+        assert!(
+            std::fs::create_dir_all(root.join(dir)).is_ok(),
+            "create fixture dir {dir}"
+        );
+    }
+}
+
+fn run_python_scan(
+    target: &CleanupTarget,
+    reg: FakeRegistry,
+    guard: Guard,
+    roots: &FsRoots,
+) -> Vec<LeftoverItem> {
+    let mut scan = Scan::with_parts(target, guard, Box::new(reg));
+    scan.scan_registry_locations();
+    scan.scan_filesystem_roots(roots);
+    scan.finish();
+    scan.items
+}
+
+fn fs_paths(items: &[LeftoverItem]) -> Vec<String> {
+    items
+        .iter()
+        .filter(|item| {
+            matches!(
+                item.kind,
+                crate::base::model::LeftoverKind::Folder | crate::base::model::LeftoverKind::File
+            )
+        })
+        .map(|item| item.path.to_ascii_lowercase())
+        .collect()
+}
+
+fn reg_paths(items: &[LeftoverItem]) -> Vec<String> {
+    items
+        .iter()
+        .filter(|item| {
+            matches!(
+                item.kind,
+                crate::base::model::LeftoverKind::RegistryKey
+                    | crate::base::model::LeftoverKind::RegistryValue
+            )
+        })
+        .map(|item| item.path.to_ascii_lowercase())
+        .collect()
 }
 
 fn test_root(tag: &str) -> PathBuf {
@@ -348,4 +408,268 @@ fn tokens_do_not_include_install_folder_guesses() {
     };
     let tokens = Tokens::for_program(&p);
     assert!(!tokens.flattened().contains(&"launcher".to_string()));
+}
+
+#[test]
+fn version_scope_classifies_names_and_versions() {
+    let target = python_target();
+    let Some(scope) = VersionScope::for_target(&target) else {
+        panic!("versioned target should have a scope");
+    };
+    assert!(scope.mentions_family_loose("PythonCore"));
+    assert_eq!(scope.classify_lower("python"), Class::Neutral);
+    assert_eq!(scope.classify_lower("python.exe"), Class::Neutral);
+    assert_eq!(scope.classify_lower("python.file"), Class::Neutral);
+    assert_eq!(scope.classify_lower("python312"), Class::Same);
+    assert_eq!(scope.classify_lower("python 3.12"), Class::Same);
+    assert_eq!(scope.classify_lower("python 3.12.10 (64-bit)"), Class::Same);
+    assert_eq!(scope.classify_lower("python313"), Class::Other);
+    assert_eq!(scope.classify_lower("python 3.13"), Class::Other);
+    assert_eq!(scope.classify_lower("pythoncore-3.15-64"), Class::Other);
+    assert_eq!(
+        scope.classify_loose("cpython-3.14.11-windows-x86_64-none"),
+        Some(Class::Other)
+    );
+    assert_eq!(
+        scope.classify_loose("pythoncore-3.12.10"),
+        Some(Class::Same)
+    );
+    assert!(scope.other_installed("python 3.15.3 (64-bit)"));
+    assert!(scope.other_installed("python launcher"));
+    assert!(!scope.other_installed("python 3.12.10 (64-bit)"));
+    assert!(!scope.other_installed("photocraft"));
+
+    let unversioned = CleanupTarget {
+        name: "ArtCraft Launcher".to_string(),
+        version: "2.1.0".to_string(),
+        ..CleanupTarget::default()
+    };
+    assert!(VersionScope::for_target(&unversioned).is_none());
+}
+
+#[test]
+fn versioned_target_skips_other_versions_and_shared_containers() {
+    let root = test_root("python-versions");
+    create_under(
+        &root,
+        &[
+            "AppData/Roaming/Python/Python314",
+            "AppData/Roaming/Python/Python312",
+            "AppData/Roaming/uv/python/cpython-3.14.11-windows-x86_64-none",
+            "AppData/Roaming/uv/python/cpython-3.15.3-windows-x86_64-none",
+            "AppData/Local/Programs/Python/Python312",
+            "AppData/Local/Programs/Python/Python314",
+            "AppData/Local/Python/pythoncore-3.15-64",
+            "ProgramFiles/Python313",
+            "ProgramFiles/Python312",
+            "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Python 3.13",
+            "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Python 3.12",
+            "User/Desktop",
+        ],
+    );
+    let roaming = root.join("AppData").join("Roaming");
+    let local = root.join("AppData").join("Local");
+    let profile = root.join("User");
+    let program_files = root.join("ProgramFiles");
+
+    let mut reg = FakeRegistry::new();
+    let uninstall = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
+    reg.add_key(
+        Root::Hkcu,
+        &format!("{uninstall}\\Python313"),
+        &[("DisplayName", "Python 3.13.1 (64-bit)")],
+    );
+    reg.add_key(
+        Root::Hkcu,
+        &format!("{uninstall}\\Python312"),
+        &[("DisplayName", "Python 3.12.10 (64-bit)")],
+    );
+    reg.add_key(Root::Hkcu, "SOFTWARE\\Python\\PythonCore\\3.12", &[]);
+    reg.add_key(Root::Hkcu, "SOFTWARE\\Python\\PythonCore\\3.13", &[]);
+    reg.add_key(Root::Hkcu, "SOFTWARE\\Python\\Astral", &[]);
+    reg.add_key(Root::Hkcu, "SOFTWARE\\Classes\\Python.File", &[]);
+    reg.add_key(
+        Root::Hkcu,
+        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\python.exe",
+        &[("", "C:\\Python312\\python.exe")],
+    );
+    reg.add_key(
+        Root::Hkcu,
+        "SOFTWARE\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\MuiCache",
+        &[
+            (
+                "C:\\Program Files\\Python313\\python.exe.FriendlyAppName",
+                "Python 3.13",
+            ),
+            (
+                "C:\\Program Files\\Python312\\python.exe.FriendlyAppName",
+                "Python 3.12.10",
+            ),
+        ],
+    );
+
+    let guard = Guard::new(HashSet::new(), HashSet::new(), Arc::new(HashSet::new()));
+    let roots = FsRoots {
+        roaming: Some(roaming.clone()),
+        local: Some(local.clone()),
+        user_profile: Some(profile.clone()),
+        program_files: vec![program_files.clone()],
+        ..FsRoots::default()
+    };
+    let items = run_python_scan(&python_target(), reg, guard, &roots);
+    let fs = fs_paths(&items);
+    let regs = reg_paths(&items);
+    let fs_has = |needle: &str| fs.iter().any(|path| path.contains(needle));
+    let fs_ends = |needle: &str| fs.iter().any(|path| path.ends_with(needle));
+    let reg_has = |needle: &str| regs.iter().any(|path| path.contains(needle));
+    let reg_is = |value: &str| regs.iter().any(|path| path == value);
+
+    assert!(fs_has("\\programfiles\\python312"));
+    assert!(!fs_has("\\programfiles\\python313"));
+    assert!(fs_has("\\appdata\\local\\programs\\python\\python312"));
+    assert!(!fs_has("\\appdata\\local\\programs\\python\\python314"));
+    assert!(!fs_ends("\\appdata\\local\\programs\\python"));
+    assert!(!fs_ends("\\appdata\\local\\python"));
+    assert!(!fs_has("pythoncore-3.15"));
+    assert!(fs_has("\\appdata\\roaming\\python\\python312"));
+    assert!(!fs_has("\\appdata\\roaming\\python\\python314"));
+    assert!(!fs_ends("\\appdata\\roaming\\python"));
+    assert!(!fs_has("uv\\python"));
+    assert!(!fs_has("cpython-3.14"));
+    assert!(!fs_has("cpython-3.15"));
+    assert!(fs_has("start menu\\programs\\python 3.12"));
+    assert!(!fs_has("start menu\\programs\\python 3.13"));
+
+    assert!(reg_has("uninstall\\python312"));
+    assert!(!reg_has("uninstall\\python313"));
+    assert!(reg_is("hkcu\\software\\python\\pythoncore\\3.12"));
+    assert!(!reg_has("pythoncore\\3.13"));
+    assert!(!reg_is("hkcu\\software\\python"));
+    assert!(!reg_is("hkcu\\software\\python\\pythoncore"));
+    assert!(!reg_has("python.file"));
+    assert!(!reg_has("app paths\\python.exe"));
+    assert!(reg_has("python312\\python.exe.friendlyappname"));
+    assert!(!reg_has("python313\\python.exe.friendlyappname"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn single_version_install_still_cleans_its_junk() {
+    let root = test_root("python-single");
+    create_under(
+        &root,
+        &[
+            "ProgramFiles/Python312",
+            "AppData/Roaming/Python/Python312",
+            "AppData/Local/Programs/Python/Python312",
+            "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Python 3.12",
+            "User/Desktop",
+        ],
+    );
+    let roaming = root.join("AppData").join("Roaming");
+    let local = root.join("AppData").join("Local");
+    let profile = root.join("User");
+    let program_files = root.join("ProgramFiles");
+
+    let mut reg = FakeRegistry::new();
+    let uninstall = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
+    reg.add_key(
+        Root::Hkcu,
+        &format!("{uninstall}\\Python312"),
+        &[("DisplayName", "Python 3.12.10 (64-bit)")],
+    );
+    reg.add_key(Root::Hkcu, "SOFTWARE\\Python\\PythonCore\\3.12", &[]);
+    reg.add_key(Root::Hkcu, "SOFTWARE\\Classes\\Python.File", &[]);
+    reg.add_key(
+        Root::Hkcu,
+        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\python.exe",
+        &[("", "C:\\Python312\\python.exe")],
+    );
+
+    let guard = Guard::new(HashSet::new(), HashSet::new(), Arc::new(HashSet::new()));
+    let roots = FsRoots {
+        roaming: Some(roaming.clone()),
+        local: Some(local.clone()),
+        user_profile: Some(profile.clone()),
+        program_files: vec![program_files.clone()],
+        ..FsRoots::default()
+    };
+    let items = run_python_scan(&python_target(), reg, guard, &roots);
+    let fs = fs_paths(&items);
+    let regs = reg_paths(&items);
+    let fs_has = |needle: &str| fs.iter().any(|path| path.contains(needle));
+    let fs_ends = |needle: &str| fs.iter().any(|path| path.ends_with(needle));
+    let reg_has = |needle: &str| regs.iter().any(|path| path.contains(needle));
+    let reg_is = |value: &str| regs.iter().any(|path| path == value);
+
+    assert!(fs_has("\\programfiles\\python312"));
+    assert!(fs_has("\\appdata\\roaming\\python\\python312"));
+    assert!(fs_has("\\appdata\\local\\programs\\python\\python312"));
+    assert!(fs_has("start menu\\programs\\python 3.12"));
+    assert!(!fs_ends("\\appdata\\roaming\\python"));
+    assert!(!fs_ends("\\appdata\\local\\programs\\python"));
+
+    assert!(reg_has("uninstall\\python312"));
+    assert!(reg_is("hkcu\\software\\python\\pythoncore\\3.12"));
+    assert!(!reg_is("hkcu\\software\\python"));
+    assert!(!reg_is("hkcu\\software\\python\\pythoncore"));
+    assert!(reg_is("hkcu\\software\\classes\\python.file"));
+    assert!(reg_has("app paths\\python.exe"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn installed_other_version_blocks_shared_items() {
+    let root = test_root("python-guard");
+    create_under(
+        &root,
+        &[
+            "ProgramFiles/Python312",
+            "AppData/Roaming/Python",
+            "AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+            "User/Desktop",
+        ],
+    );
+    let roaming = root.join("AppData").join("Roaming");
+    let local = root.join("AppData").join("Local");
+    let profile = root.join("User");
+    let program_files = root.join("ProgramFiles");
+
+    let mut reg = FakeRegistry::new();
+    reg.add_key(Root::Hkcu, "SOFTWARE\\Classes\\Python.File", &[]);
+    reg.add_key(
+        Root::Hkcu,
+        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\python.exe",
+        &[("", "C:\\Python312\\python.exe")],
+    );
+    let guard = Guard::new(
+        HashSet::new(),
+        HashSet::from(["python 3.15.3 (64-bit)".to_string()]),
+        Arc::new(HashSet::new()),
+    );
+    let roots = FsRoots {
+        roaming: Some(roaming.clone()),
+        local: Some(local),
+        user_profile: Some(profile.clone()),
+        program_files: vec![program_files.clone()],
+        ..FsRoots::default()
+    };
+    let items = run_python_scan(&python_target(), reg, guard, &roots);
+    let fs = fs_paths(&items);
+    let regs = reg_paths(&items);
+    assert!(
+        fs.iter()
+            .any(|path| path.contains("\\programfiles\\python312"))
+    );
+    assert!(
+        !fs.iter()
+            .any(|path| path.ends_with("\\appdata\\roaming\\python"))
+    );
+    assert!(!regs.iter().any(|path| path.contains("python.file")));
+    assert!(
+        !regs
+            .iter()
+            .any(|path| path.contains("app paths\\python.exe"))
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }

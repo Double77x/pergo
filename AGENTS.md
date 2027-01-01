@@ -41,7 +41,7 @@
 - `crates/pergo-tui/`: `app.rs` (state/messages), `ui.rs` (ratatui rendering).
 - `crates/xtask/`: quality-gate engine (`cargo run -p xtask -- ...`); config in `config/xtask.json`.
 - `.agents/skills/`: executable task knowledge; `.agents/SKILLS.md` is generated (run `bash scripts/generate-skills-md.sh`).
-- `scripts/`: development, quality, release automation. `docs/adr/`: decisions; `docs/architecture.md`: detailed code map.
+- `scripts/`: development, quality, release automation. `docs/adr/`: decisions; `docs/architecture.md`: detailed code map; `docs/plans/` (gitignored): local plans and todos.
 
 ## Agent Skills (`.agents/skills/`)
 
@@ -151,12 +151,13 @@ All agents read `.agents/skills/` directly. The repository has no tool-specific 
 - **Docs:** all public items should have `///` doc comments. Rustdoc builds with `-D warnings`.
 - **Build cache:** keep `target/` between runs so rebuilds stay fast. `./scripts/quality-gates.sh`, `make ci`, and `./scripts/code-quality.sh check` do not clean. Run `./scripts/sweep-target.sh` (or `make sweep`) to trim `target/` to 6 GiB with `cargo-sweep` and drop incremental caches (extra build data Cargo saves for faster rebuilds) not used in 14 days; it keeps fresh data. Use `cargo clean` / `make clean` only for a full reset (toolchain change, odd build errors, cold-build test). `./scripts/doctor.sh` warns when `target/` passes 5 GB.
 - **Context:** run `bash scripts/generate-llms-txt.sh` after significant structure changes.
-- **Commits:** conventional commits, lowercase subject (`fix(scope): add ...`, not `fix(scope): Add ...`).
+- **Plans and todos:** keep all plans, todos, and scratch notes in `docs/plans/` (gitignored). Never commit plan or todo documents or put them elsewhere in the repository.
+- **Commits:** conventional commits, lowercase subject (`fix(scope): add ...`, not `fix(scope): Add ...`). Do not commit plan or todo files.
 
 ## Change Workflow
 
 1. **Discover:** read the relevant files under `crates/pergo-core/src/`, `crates/pergo-gui/src/`, and `crates/pergo-tui/src/`, `docs/architecture.md`, and `.agents/SKILLS.md`.
-2. **Plan:** identify affected files and required test coverage.
+2. **Plan:** identify affected files and required test coverage. Keep plan and todo notes in `docs/plans/` (gitignored); never commit them.
 3. **Test-first:** add or update tests before logic changes.
 4. **Implement:** follow the conventions above.
 5. **Quality check:** run `./scripts/quality-gates.sh`. If a tool is not installed, run the checks listed in Quick Reference. Run `./scripts/sweep-target.sh` when `target/` gets large; skip `cargo clean` unless a full reset is needed.

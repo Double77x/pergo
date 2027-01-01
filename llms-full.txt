@@ -454,7 +454,7 @@ Pergo is a verb from classical Latin. *Pergo* (infinitive *pergere*) means "to g
 - `crates/pergo-tui/`: `app.rs` (state/messages), `ui.rs` (ratatui rendering).
 - `crates/xtask/`: quality-gate engine (`cargo run -p xtask -- ...`); config in `config/xtask.json`.
 - `.agents/skills/`: executable task knowledge; `.agents/SKILLS.md` is generated (run `bash scripts/generate-skills-md.sh`).
-- `scripts/`: development, quality, release automation. `docs/adr/`: decisions; `docs/architecture.md`: detailed code map.
+- `scripts/`: development, quality, release automation. `docs/adr/`: decisions; `docs/architecture.md`: detailed code map; `docs/plans/` (gitignored): local plans and todos.
 
 ## Agent Skills (`.agents/skills/`)
 
@@ -564,12 +564,13 @@ All agents read `.agents/skills/` directly. The repository has no tool-specific 
 - **Docs:** all public items should have `///` doc comments. Rustdoc builds with `-D warnings`.
 - **Build cache:** keep `target/` between runs so rebuilds stay fast. `./scripts/quality-gates.sh`, `make ci`, and `./scripts/code-quality.sh check` do not clean. Run `./scripts/sweep-target.sh` (or `make sweep`) to trim `target/` to 6 GiB with `cargo-sweep` and drop incremental caches (extra build data Cargo saves for faster rebuilds) not used in 14 days; it keeps fresh data. Use `cargo clean` / `make clean` only for a full reset (toolchain change, odd build errors, cold-build test). `./scripts/doctor.sh` warns when `target/` passes 5 GB.
 - **Context:** run `bash scripts/generate-llms-txt.sh` after significant structure changes.
-- **Commits:** conventional commits, lowercase subject (`fix(scope): add ...`, not `fix(scope): Add ...`).
+- **Plans and todos:** keep all plans, todos, and scratch notes in `docs/plans/` (gitignored). Never commit plan or todo documents or put them elsewhere in the repository.
+- **Commits:** conventional commits, lowercase subject (`fix(scope): add ...`, not `fix(scope): Add ...`). Do not commit plan or todo files.
 
 ## Change Workflow
 
 1. **Discover:** read the relevant files under `crates/pergo-core/src/`, `crates/pergo-gui/src/`, and `crates/pergo-tui/src/`, `docs/architecture.md`, and `.agents/SKILLS.md`.
-2. **Plan:** identify affected files and required test coverage.
+2. **Plan:** identify affected files and required test coverage. Keep plan and todo notes in `docs/plans/` (gitignored); never commit them.
 3. **Test-first:** add or update tests before logic changes.
 4. **Implement:** follow the conventions above.
 5. **Quality check:** run `./scripts/quality-gates.sh`. If a tool is not installed, run the checks listed in Quick Reference. Run `./scripts/sweep-target.sh` when `target/` gets large; skip `cargo clean` unless a full reset is needed.
@@ -708,6 +709,7 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
       tokens.rs       token builder and word-boundary matcher
       guard.rs        installed-program guard and protected-path check
       scan.rs         registry, filesystem, and Store scan rules
+      version.rs      version-scoped matching for multi-version programs
       tests.rs        fake-registry and filesystem scan tests
     leftover_data.rs  fixed rule tables: stop words, unsafe folders, skip lists,
                       registry locations
@@ -1218,6 +1220,14 @@ WindowsApps, Package Cache, WinSxS, and others) are skipped.
 under another program's uninstall key, names, overlapping install folders, and
 shortcut or value text that mentions another installed program. This keeps
 shared vendor folders and other apps' data out of the results.
+- `VersionScope` activates when the display name carries an explicit dotted
+version, for example `Python 3.12.10`. Matches that carry a different version
+(`Python313`, `Python 3.13`, `PythonCore\3.13`, `cpython-3.14.11`) are
+rejected. Shared containers such as `Programs\Python`, `PythonCore`, and
+`uv\python` are never selected as a whole; only target-version children are
+flagged. Shared unversioned items (`Python.File`, `App Paths\python.exe`,
+`python3.exe`) are held back and dropped when another version is installed or
+found. Unversioned display names keep the plain token rules.
 - Tests use `Scan::with_parts` with a `RegistryAccess` fake and a temporary
 filesystem root, so the full scan runs without touching the real registry or
 disk.
@@ -1273,7 +1283,7 @@ disk.
   covered cache/temp roots are skipped, reparse points are never followed, and
   the walk stops at `MAX_DEPTH = 3` folder levels so the scan stays fast. The
   drive-wide search and drive-root `file*.chk` scan are intentionally not
-  used. Rule research notes live in `docs/todo.md`.
+  used. Rule research notes live in `docs/plans/todo.md`.
 - Autorun runs `autorun::scan` and filters Runs, RunOnce, Startup folder
   items, and services. The table switches to the services column set and
   `services.*` keys when the Services filter is active.
@@ -1512,7 +1522,7 @@ auto-save write it as `== label ==`.
   uninstalls, or deletes during development unless the user asks.
 - **Keep docs current:** update this file and `docs/style.md` when structure or
   standards change, then run `bash scripts/generate-llms-txt.sh` to refresh
-  `llms.txt` and `llms-full.txt`. `docs/todo.md` records the current work log
+  `llms.txt` and `llms-full.txt`. `docs/plans/todo.md` records the current work log
   and research findings; it is not the long-term architecture reference.
 
 ## Quality tooling

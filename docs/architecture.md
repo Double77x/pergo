@@ -49,6 +49,7 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
       tokens.rs       token builder and word-boundary matcher
       guard.rs        installed-program guard and protected-path check
       scan.rs         registry, filesystem, and Store scan rules
+      version.rs      version-scoped matching for multi-version programs
       tests.rs        fake-registry and filesystem scan tests
     leftover_data.rs  fixed rule tables: stop words, unsafe folders, skip lists,
                       registry locations
@@ -559,6 +560,14 @@ WindowsApps, Package Cache, WinSxS, and others) are skipped.
 under another program's uninstall key, names, overlapping install folders, and
 shortcut or value text that mentions another installed program. This keeps
 shared vendor folders and other apps' data out of the results.
+- `VersionScope` activates when the display name carries an explicit dotted
+version, for example `Python 3.12.10`. Matches that carry a different version
+(`Python313`, `Python 3.13`, `PythonCore\3.13`, `cpython-3.14.11`) are
+rejected. Shared containers such as `Programs\Python`, `PythonCore`, and
+`uv\python` are never selected as a whole; only target-version children are
+flagged. Shared unversioned items (`Python.File`, `App Paths\python.exe`,
+`python3.exe`) are held back and dropped when another version is installed or
+found. Unversioned display names keep the plain token rules.
 - Tests use `Scan::with_parts` with a `RegistryAccess` fake and a temporary
 filesystem root, so the full scan runs without touching the real registry or
 disk.
@@ -614,7 +623,7 @@ disk.
   covered cache/temp roots are skipped, reparse points are never followed, and
   the walk stops at `MAX_DEPTH = 3` folder levels so the scan stays fast. The
   drive-wide search and drive-root `file*.chk` scan are intentionally not
-  used. Rule research notes live in `docs/todo.md`.
+  used. Rule research notes live in `docs/plans/todo.md`.
 - Autorun runs `autorun::scan` and filters Runs, RunOnce, Startup folder
   items, and services. The table switches to the services column set and
   `services.*` keys when the Services filter is active.
@@ -853,7 +862,7 @@ auto-save write it as `== label ==`.
   uninstalls, or deletes during development unless the user asks.
 - **Keep docs current:** update this file and `docs/style.md` when structure or
   standards change, then run `bash scripts/generate-llms-txt.sh` to refresh
-  `llms.txt` and `llms-full.txt`. `docs/todo.md` records the current work log
+  `llms.txt` and `llms-full.txt`. `docs/plans/todo.md` records the current work log
   and research findings; it is not the long-term architecture reference.
 
 ## Quality tooling

@@ -11,8 +11,8 @@ target/
 # Generated documentation
 /doc/
 
-# Local development notes
-docs/todo.md
+# Local development notes (plans and todos stay untracked)
+docs/plans/
 
 # IDE and editor files
 .idea/
