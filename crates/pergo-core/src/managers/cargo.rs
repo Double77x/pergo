@@ -1,9 +1,10 @@
 use crate::base::model::Package;
 use crate::base::package_options::PackageOptions;
 use crate::managers::{
-    Capabilities, LIST_TIMEOUT, PackageManager, command, curl_json, map_parallel,
-    output_with_timeout, pin_at, run_checked,
+    Capabilities, LIST_TIMEOUT, PackageManager, command, curl_json, listing_output, map_parallel,
+    pin_at, run_checked, validate_cli_value,
 };
+use crate::sources::versions::is_newer_version;
 
 pub struct Cargo;
 
@@ -52,7 +53,9 @@ pub(super) fn build_uninstall_args(pkg: &Package, opts: &PackageOptions) -> Vec<
 }
 
 /// Parse `cargo install --list` output. Each installed crate has a header
-/// line `name vVERSION:` followed by indented binary names.
+/// line `name vVERSION:` followed by indented binary names. Git and path
+/// installs add a `(source)` suffix; they cannot be updated from crates.io,
+/// so only registry installs (no suffix) are returned.
 fn parse_install_list(text: &str) -> Vec<Package> {
     let mut out = Vec::new();
     for line in text.lines() {
@@ -62,11 +65,16 @@ fn parse_install_list(text: &str) -> Vec<Package> {
         let Some(header) = line.trim_end().strip_suffix(':') else {
             continue;
         };
-        let Some((name, version)) = header.rsplit_once(' ') else {
+        let mut cols = header.split_whitespace();
+        let (Some(name), Some(version)) = (cols.next(), cols.next()) else {
             continue;
         };
+        // A third token is a git/path source; crates.io installs have none.
+        if cols.next().is_some() {
+            continue;
+        }
         let version = version.trim_start_matches('v');
-        if name.is_empty() || version.is_empty() || name.contains(' ') {
+        if name.is_empty() || version.is_empty() {
             continue;
         }
         out.push(Package {
@@ -84,7 +92,10 @@ fn parse_install_list(text: &str) -> Vec<Package> {
 
 /// Latest stable version of a crate from the crates.io API.
 fn crates_io_latest(name: &str) -> Option<String> {
-    let url = format!("https://crates.io/api/v1/crates/{name}");
+    let url = format!(
+        "https://crates.io/api/v1/crates/{}",
+        name.to_ascii_lowercase()
+    );
     let crate_obj = curl_json(&url)?.get("crate")?.clone();
     crate_obj
         .get("max_stable_version")
@@ -97,6 +108,17 @@ fn crates_io_latest(name: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+fn validate_cargo_package(pkg: &Package, opts: &PackageOptions) -> Result<(), String> {
+    validate_cli_value("package id", &pkg.id)?;
+    if let Some(version) = opts.version.as_deref() {
+        validate_cli_value("version", version)?;
+    }
+    if let Some(location) = opts.location.as_deref() {
+        validate_cli_value("location", location)?;
+    }
+    Ok(())
+}
+
 impl PackageManager for Cargo {
     fn name(&self) -> &'static str {
         "cargo"
@@ -104,7 +126,7 @@ impl PackageManager for Cargo {
     fn list_installed(&self) -> Result<Vec<Package>, String> {
         let mut cmd = command("cargo");
         cmd.args(["install", "--list"]);
-        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
+        let out = listing_output(&mut cmd, LIST_TIMEOUT, &[])?;
         let text = String::from_utf8_lossy(&out.stdout);
         Ok(parse_install_list(&text))
     }
@@ -114,7 +136,7 @@ impl PackageManager for Cargo {
         let mut outp = Vec::new();
         for (pkg, latest) in installed.into_iter().zip(latests) {
             let Some(latest) = latest else { continue };
-            if latest == pkg.current {
+            if !is_newer_version(&pkg.current, &latest) {
                 continue;
             }
             outp.push(Package {
@@ -149,6 +171,7 @@ impl PackageManager for Cargo {
     ) -> Result<(), String> {
         // `--force` overwrites a manually installed copy of the binary,
         // matching what picking it in Install search asks for.
+        validate_cargo_package(pkg, opts)?;
         let mut cmd = command("cargo");
         cmd.args(build_install_args(pkg, opts, false));
         run_checked(&mut cmd, out)
@@ -159,6 +182,7 @@ impl PackageManager for Cargo {
         opts: &PackageOptions,
         out: &mut dyn FnMut(String),
     ) -> Result<(), String> {
+        validate_cargo_package(pkg, opts)?;
         let mut cmd = command("cargo");
         cmd.args(build_install_args(pkg, opts, true));
         run_checked(&mut cmd, out)
@@ -172,6 +196,7 @@ impl PackageManager for Cargo {
         opts: &PackageOptions,
         out: &mut dyn FnMut(String),
     ) -> Result<(), String> {
+        validate_cargo_package(pkg, opts)?;
         let mut cmd = command("cargo");
         cmd.args(build_uninstall_args(pkg, opts));
         run_checked(&mut cmd, out)
@@ -193,6 +218,14 @@ mod tests {
         assert_eq!(pkgs[1].id, "ripgrep");
         assert_eq!(pkgs[1].current, "14.1.0");
         assert_eq!(pkgs[1].source, "cargo");
+    }
+
+    #[test]
+    fn skips_git_and_path_installs() {
+        let text = "ripgrep v14.1.0:\n    rg.exe\nlocal-tool v0.1.0 (C:\\src\\local-tool):\n    local-tool.exe\ngit-tool v0.2.0 (https://github.com/example/git-tool#abc123):\n    git-tool.exe\n";
+        let pkgs = parse_install_list(text);
+        assert_eq!(pkgs.len(), 1);
+        assert_eq!(pkgs[0].id, "ripgrep");
     }
 
     #[test]

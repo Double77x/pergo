@@ -1,9 +1,10 @@
 use crate::base::model::Package;
 use crate::base::package_options::PackageOptions;
 use crate::managers::{
-    Capabilities, LIST_TIMEOUT, PackageManager, command, curl_json, map_parallel,
-    output_with_timeout, run_checked,
+    Capabilities, LIST_TIMEOUT, PackageManager, command, curl_json, listing_output, map_parallel,
+    run_checked, validate_cli_value,
 };
+use crate::sources::versions::{compare_versions, is_newer_version};
 
 pub struct Dotnet;
 
@@ -29,6 +30,12 @@ pub(super) fn build_install_args(
         args.push("--version".to_string());
         args.push(version.trim().to_string());
     }
+    if let Some(arch) = opts.architecture.as_deref().map(str::trim)
+        && !arch.is_empty()
+    {
+        args.push("--arch".to_string());
+        args.push(arch.to_string());
+    }
     args.extend(extra.iter().cloned());
     args
 }
@@ -52,9 +59,21 @@ fn tool_install_like(
     opts: &PackageOptions,
     out: &mut dyn FnMut(String),
 ) -> Result<(), String> {
+    validate_dotnet_package(pkg, opts)?;
     let mut cmd = command("dotnet");
     cmd.args(build_install_args(pkg, opts, upgrade));
     run_checked(&mut cmd, out)
+}
+
+fn validate_dotnet_package(pkg: &Package, opts: &PackageOptions) -> Result<(), String> {
+    validate_cli_value("package id", &pkg.id)?;
+    if let Some(version) = opts.version.as_deref() {
+        validate_cli_value("version", version)?;
+    }
+    if let Some(arch) = opts.architecture.as_deref() {
+        validate_cli_value("architecture", arch)?;
+    }
+    Ok(())
 }
 
 /// Parse `dotnet tool list -g` output. Everything before the dashed
@@ -101,8 +120,8 @@ fn nuget_latest(id: &str, current: &str) -> Option<String> {
     versions
         .iter()
         .filter_map(serde_json::Value::as_str)
-        .rev()
-        .find(|v| keep_prerelease || !v.contains('-'))
+        .filter(|v| keep_prerelease || !v.contains('-'))
+        .max_by(|a, b| compare_versions(a, b))
         .map(str::to_string)
 }
 
@@ -113,7 +132,7 @@ impl PackageManager for Dotnet {
     fn list_installed(&self) -> Result<Vec<Package>, String> {
         let mut cmd = command("dotnet");
         cmd.args(["tool", "list", "-g"]);
-        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
+        let out = listing_output(&mut cmd, LIST_TIMEOUT, &[])?;
         let text = String::from_utf8_lossy(&out.stdout);
         Ok(parse_tool_list(&text))
     }
@@ -123,7 +142,7 @@ impl PackageManager for Dotnet {
         let mut outp = Vec::new();
         for (pkg, latest) in installed.into_iter().zip(latests) {
             let Some(latest) = latest else { continue };
-            if latest == pkg.current {
+            if !is_newer_version(&pkg.current, &latest) {
                 continue;
             }
             outp.push(Package {
@@ -139,7 +158,9 @@ impl PackageManager for Dotnet {
         run_checked(&mut cmd, out).map(|()| true)
     }
     fn capabilities(&self) -> Capabilities {
-        super::js_capabilities()
+        let mut caps = super::js_capabilities();
+        caps.architectures = true;
+        caps
     }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
         tool_install_like(pkg, true, &PackageOptions::default(), out)
@@ -172,6 +193,7 @@ impl PackageManager for Dotnet {
         opts: &PackageOptions,
         out: &mut dyn FnMut(String),
     ) -> Result<(), String> {
+        validate_dotnet_package(pkg, opts)?;
         let mut cmd = command("dotnet");
         cmd.args(build_uninstall_args(pkg, opts));
         run_checked(&mut cmd, out)
@@ -180,7 +202,9 @@ impl PackageManager for Dotnet {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_tool_list;
+    use super::{build_install_args, parse_tool_list};
+    use crate::base::model::Package;
+    use crate::base::package_options::PackageOptions;
 
     #[test]
     fn parses_dotnet_tool_list_table() {
@@ -191,5 +215,31 @@ mod tests {
         assert_eq!(pkgs[0].current, "8.0.0");
         assert_eq!(pkgs[0].source, "dotnet");
         assert!(parse_tool_list("Package Id   Version\n------\n").is_empty());
+    }
+
+    #[test]
+    fn includes_architecture_when_set() {
+        let pkg = Package {
+            name: "dotnet-ef".to_string(),
+            id: "dotnet-ef".to_string(),
+            current: "8.0.0".to_string(),
+            available: "9.0.0".to_string(),
+            source: "dotnet".to_string(),
+            selected: false,
+        };
+        let opts = PackageOptions {
+            architecture: Some("arm64".to_string()),
+            ..PackageOptions::default()
+        };
+        let args = build_install_args(&pkg, &opts, true);
+        let arch = args.iter().position(|arg| arg == "--arch");
+        assert_eq!(
+            arch.and_then(|i| args.get(i + 1)).map(String::as_str),
+            Some("arm64")
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "--version" && w[1] == "9.0.0")
+        );
     }
 }
