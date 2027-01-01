@@ -4,6 +4,35 @@ All notable changes to Pergo are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.3.5] - 2027-01-01
+
+### Added
+
+- Update hold rules: Hide, Skip version, and Skip major from Updates row menus and preview panes. The Hidden view is now a sortable table with Rule and Source columns and a fixed Restore action, and the hold rules also filter `pergo agent updates`.
+- Operation history in its own top-level History tab: the last 1,000 operations with captured logs, filter, column sorting, expandable entries, clear confirmation, and a retry-after-restart banner.
+- Tools > Managers: per-manager health rows with status, last success or failure, version check and Check all, plus confirmed maintenance actions for winget source update and reset, Scoop cleanup, and cache clearing.
+- Per-package options: save a version, architecture, scope, install location, or extra arguments for one package from the Install confirmation, Updates menu, preview pane, or Installed preview. Each manager shows only the fields it supports, and saved options pass to install, upgrade, uninstall, and `pergo agent apply`.
+- Retry after restart: when a job fails because Windows needs a restart, Pergo saves it in `retry-after-restart.json`. After boot, the History tab and a startup prompt offer to queue it again, up to three tries.
+- Parallel operations: Settings > General > Parallel operations sets how many queued actions run at once (1 by default, up to 8). Actions that share a manager, package, disk operation, or registry lock wait for each other. The queue popover lists running jobs with per-job progress, and Stop cancels all running work.
+
+### Changed
+
+- Winget uses shared version ordering, argument validation, and listing helpers. It remembers completed upgrades to hide stale and refused targets, and handles restart, file-lock, and elevation exit codes.
+- Chocolatey and Scoop filter pinned rows, accept known listing exit codes, use non-interactive flags, and handle no-op, restart, global, and held-package cases.
+- npm, pnpm, Yarn, Bun, pip, uv, pipx, and uv tool check listing failures, compare versions before offering updates, parse JSON and wide output, handle blocked scripts and pip environment retries, and validate package values before passing them to commands.
+- Cargo and .NET tools skip git and path Cargo installs, choose the highest NuGet version, report listing failures, and pass the .NET architecture option as `--arch`.
+- Manager listing commands now have bounded timeouts (180 seconds, 300 seconds for winget), and scan errors record their source.
+- Unreadable config files are kept as `pergo.config.json.invalid` instead of being overwritten, and manager availability checks refresh after a manager install.
+- Disk usage explore jumps inside the loaded tree when the folder is present and uses the fallback program location.
+- Updated the Linux-only GPUI dependencies `zbus` and `zgvariant` to clear security advisories.
+
+### Fixed
+
+- Leftover scans for versioned programs, such as Python 3.12.10, no longer flag other installed versions or select shared family folders and registry keys. Unversioned shared items are dropped only when another version is installed or found.
+- Jobs no longer stay at 99% when a detached child process keeps stdout or stderr open. The runner drains output with a bound, and timeout or cancel kills the process tree.
+- Cache clears with a few locked files now report a partial result instead of a complete failure.
+- Package options modal sizing and alignment, and theme modal widths and fields, now fit their content.
+
 ## [0.3.4] - 2026-12-31
 
 ### Added
