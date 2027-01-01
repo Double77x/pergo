@@ -3,8 +3,12 @@
 pub mod autorun;
 pub mod backup;
 pub mod dead_registry;
+pub mod history;
 pub mod hunter;
 pub mod logs;
+pub mod maintenance;
+pub mod manager_health;
+pub mod reboot;
 pub mod registry;
 pub mod registry_paths;
 mod retention;

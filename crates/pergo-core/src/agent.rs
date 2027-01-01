@@ -219,6 +219,8 @@ pub(super) fn collect_updates(config: &Config) -> Vec<Package> {
             _ => {}
         }
     }
+    // Saved Hide, Skip version, and Skip major rules apply here too.
+    packages.retain(|p| crate::sources::update_rules::held_in_config(config, p).is_none());
     packages
 }
 

@@ -1,6 +1,8 @@
 use crate::base::model::Package;
+use crate::base::package_options::PackageOptions;
 use crate::managers::{
-    PackageManager, command, map_parallel, npm_registry_latest, pin_at, run_checked,
+    Capabilities, LIST_TIMEOUT, PackageManager, command, map_parallel, npm_registry_latest,
+    output_with_timeout, pin_at, run_checked,
 };
 
 pub struct Yarn;
@@ -18,6 +20,7 @@ fn is_classic() -> bool {
 }
 
 /// Exact install spec: `name@version` when a version is known.
+#[cfg(test)]
 fn yarn_spec(pkg: &Package) -> String {
     pin_at(&pkg.id, &pkg.available)
 }
@@ -68,10 +71,9 @@ impl PackageManager for Yarn {
         if !is_classic() {
             return Ok(Vec::new());
         }
-        let out = command("yarn")
-            .args(["global", "list"])
-            .output()
-            .map_err(|e| e.to_string())?;
+        let mut cmd = command("yarn");
+        cmd.args(["global", "list"]);
+        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
         let text = String::from_utf8_lossy(&out.stdout);
         Ok(parse_global_list(&text))
     }
@@ -96,19 +98,71 @@ impl PackageManager for Yarn {
         cmd.args(["cache", "clean"]);
         run_checked(&mut cmd, out).map(|()| true)
     }
+    fn capabilities(&self) -> Capabilities {
+        super::js_capabilities()
+    }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        self.install_with(pkg, &PackageOptions::default(), out)
+    }
+    fn install_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
         require_classic()?;
-        let spec = yarn_spec(pkg);
         let mut cmd = command("yarn");
-        cmd.args(["global", "add", &spec]);
+        cmd.args(build_install_args(pkg, opts, false));
+        run_checked(&mut cmd, out)
+    }
+    fn upgrade_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        require_classic()?;
+        let mut cmd = command("yarn");
+        cmd.args(build_install_args(pkg, opts, true));
         run_checked(&mut cmd, out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        self.uninstall_with(pkg, &PackageOptions::default(), out)
+    }
+    fn uninstall_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
         require_classic()?;
         let mut cmd = command("yarn");
-        cmd.args(["global", "remove", &pkg.id]);
+        cmd.args(build_uninstall_args(pkg, opts));
         run_checked(&mut cmd, out)
     }
+}
+
+pub(super) fn build_install_args(
+    pkg: &Package,
+    opts: &PackageOptions,
+    upgrade: bool,
+) -> Vec<String> {
+    let version = opts.version.as_deref().unwrap_or(&pkg.available);
+    let spec = pin_at(&pkg.id, version);
+    let extra = if upgrade {
+        &opts.update_args
+    } else {
+        &opts.install_args
+    };
+    let mut args = vec!["global".to_string(), "add".to_string(), spec];
+    args.extend(extra.iter().cloned());
+    args
+}
+
+pub(super) fn build_uninstall_args(pkg: &Package, opts: &PackageOptions) -> Vec<String> {
+    let mut args = vec!["global".to_string(), "remove".to_string(), pkg.id.clone()];
+    args.extend(opts.uninstall_args.iter().cloned());
+    args
 }
 
 #[cfg(test)]

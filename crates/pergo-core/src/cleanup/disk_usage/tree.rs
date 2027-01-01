@@ -453,9 +453,25 @@ impl DiskTree {
     /// at each level (case-insensitive, as Windows compares). Used to
     /// restore view and selection after a rescan replaced the tree.
     pub fn resolve_path(&self, path: &std::path::Path) -> Option<u32> {
-        let relative = path.strip_prefix(&self.root_path).ok()?;
+        let root_components: Vec<_> = self.root_path.components().collect();
+        let path_components: Vec<_> = path.components().collect();
+        // Compare the scan root case-insensitively too: Windows paths from
+        // the registry or manager commands may spell the same folder in a
+        // different case than the scan root.
+        if path_components.len() < root_components.len()
+            || !root_components
+                .iter()
+                .zip(&path_components)
+                .all(|(root, path)| {
+                    root.as_os_str()
+                        .to_string_lossy()
+                        .eq_ignore_ascii_case(&path.as_os_str().to_string_lossy())
+                })
+        {
+            return None;
+        }
         let mut current = 0u32;
-        for component in relative.components() {
+        for component in &path_components[root_components.len()..] {
             let name = component.as_os_str().to_string_lossy();
             current = self
                 .children(current)

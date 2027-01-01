@@ -1,5 +1,9 @@
 use crate::base::model::{InstalledItem, Package};
-use crate::managers::{PackageManager, command, json_slice, metadata, pin_eq, run_checked};
+use crate::base::package_options::PackageOptions;
+use crate::managers::{
+    Capabilities, LIST_TIMEOUT, PackageManager, command, json_slice, metadata, output_with_timeout,
+    pin_eq, run_checked,
+};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -14,15 +18,42 @@ pub struct Uv;
 /// Id used for uv itself in the updates list.
 const SELF_ID: &str = "uv-self";
 
-/// `uv pip install` the pinned spec; `--upgrade` only on the upgrade path.
-fn uv_pip_install(pkg: &Package, upgrade: bool, out: &mut dyn FnMut(String)) -> Result<(), String> {
-    let spec = pin_eq(&pkg.id, &pkg.available);
-    let mut cmd = command("uv");
-    cmd.args(["pip", "install"]);
+pub(super) fn build_install_args(
+    pkg: &Package,
+    opts: &PackageOptions,
+    upgrade: bool,
+) -> Vec<String> {
+    let version = opts.version.as_deref().unwrap_or(&pkg.available);
+    let spec = pin_eq(&pkg.id, version);
+    let extra = if upgrade {
+        &opts.update_args
+    } else {
+        &opts.install_args
+    };
+    let mut args = vec!["pip".to_string(), "install".to_string()];
     if upgrade {
-        cmd.arg("--upgrade");
+        args.push("--upgrade".to_string());
     }
-    cmd.arg(&spec);
+    args.push(spec);
+    args.extend(extra.iter().cloned());
+    args
+}
+
+pub(super) fn build_uninstall_args(pkg: &Package, opts: &PackageOptions) -> Vec<String> {
+    let mut args = vec!["pip".to_string(), "uninstall".to_string(), pkg.id.clone()];
+    args.extend(opts.uninstall_args.iter().cloned());
+    args
+}
+
+/// `uv pip install` the pinned spec; `--upgrade` only on the upgrade path.
+fn uv_pip_install(
+    pkg: &Package,
+    upgrade: bool,
+    opts: &PackageOptions,
+    out: &mut dyn FnMut(String),
+) -> Result<(), String> {
+    let mut cmd = command("uv");
+    cmd.args(build_install_args(pkg, opts, upgrade));
     run_checked(&mut cmd, out)
 }
 
@@ -45,10 +76,9 @@ fn parse_self_update(text: &str) -> Option<(String, String)> {
 
 /// The uv executable itself, when `uv self update` finds a newer version.
 fn self_update() -> Option<Package> {
-    let out = command("uv")
-        .args(["self", "update", "--dry-run"])
-        .output()
-        .ok()?;
+    let mut cmd = command("uv");
+    cmd.args(["self", "update", "--dry-run"]);
+    let out = output_with_timeout(&mut cmd, LIST_TIMEOUT).ok()?;
     if !out.status.success() {
         return None;
     }
@@ -71,10 +101,9 @@ impl PackageManager for Uv {
         "uv"
     }
     fn list_upgrades(&self) -> Result<Vec<Package>, String> {
-        let out = command("uv")
-            .args(["pip", "list", "--outdated", "--format", "json"])
-            .output()
-            .map_err(|e| e.to_string())?;
+        let mut cmd = command("uv");
+        cmd.args(["pip", "list", "--outdated", "--format", "json"]);
+        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
         let text = String::from_utf8_lossy(&out.stdout).to_string();
         // strip leading "Using Python..." line if present
         let json_part = text
@@ -103,10 +132,9 @@ impl PackageManager for Uv {
         Ok(outp)
     }
     fn list_installed(&self) -> Result<Vec<Package>, String> {
-        let out = command("uv")
-            .args(["pip", "list", "--format", "json"])
-            .output()
-            .map_err(|e| e.to_string())?;
+        let mut cmd = command("uv");
+        cmd.args(["pip", "list", "--format", "json"]);
+        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
         let text = String::from_utf8_lossy(&out.stdout);
         let json = json_slice(&text, '[', ']');
         let pkgs: Vec<UvPkg> = serde_json::from_str(json).map_err(|e| e.to_string())?;
@@ -142,24 +170,51 @@ impl PackageManager for Uv {
         cmd.args(["cache", "clean"]);
         run_checked(&mut cmd, out).map(|()| true)
     }
+    fn capabilities(&self) -> Capabilities {
+        super::js_capabilities()
+    }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        self.upgrade_with(pkg, &PackageOptions::default(), out)
+    }
+    fn upgrade_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
         if pkg.id == SELF_ID {
             let mut cmd = command("uv");
             cmd.args(["self", "update"]);
             run_checked(&mut cmd, out)
         } else {
-            uv_pip_install(pkg, true, out)
+            uv_pip_install(pkg, true, opts, out)
         }
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        uv_pip_install(pkg, false, out)
+        self.install_with(pkg, &PackageOptions::default(), out)
+    }
+    fn install_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        uv_pip_install(pkg, false, opts, out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        self.uninstall_with(pkg, &PackageOptions::default(), out)
+    }
+    fn uninstall_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
         if pkg.id == SELF_ID {
             return Err("uv cannot uninstall itself".to_string());
         }
         let mut cmd = command("uv");
-        cmd.args(["pip", "uninstall", &pkg.id]);
+        cmd.args(build_uninstall_args(pkg, opts));
         run_checked(&mut cmd, out)
     }
 }

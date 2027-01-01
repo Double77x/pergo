@@ -5,5 +5,6 @@ pub mod config;
 pub mod console;
 pub mod elevate;
 pub mod model;
+pub mod package_options;
 pub mod storage;
 pub mod util;

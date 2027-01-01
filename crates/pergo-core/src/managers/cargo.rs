@@ -1,12 +1,54 @@
 use crate::base::model::Package;
-use crate::managers::{PackageManager, command, curl_json, map_parallel, pin_at, run_checked};
+use crate::base::package_options::PackageOptions;
+use crate::managers::{
+    Capabilities, LIST_TIMEOUT, PackageManager, command, curl_json, map_parallel,
+    output_with_timeout, pin_at, run_checked,
+};
 
 pub struct Cargo;
 
 /// Exact install spec: `name@version` when a version is known, else the
 /// bare name. Cargo writes no ranges into anything here.
+#[cfg(test)]
 fn cargo_spec(pkg: &Package) -> String {
-    pin_at(&pkg.id, &pkg.available)
+    cargo_spec_with(pkg, &PackageOptions::default())
+}
+
+fn cargo_spec_with(pkg: &Package, opts: &PackageOptions) -> String {
+    let version = opts.version.as_deref().unwrap_or(&pkg.available);
+    pin_at(&pkg.id, version)
+}
+
+pub(super) fn build_install_args(
+    pkg: &Package,
+    opts: &PackageOptions,
+    upgrade: bool,
+) -> Vec<String> {
+    let spec = cargo_spec_with(pkg, opts);
+    let extra = if upgrade {
+        &opts.update_args
+    } else {
+        &opts.install_args
+    };
+    let mut args = vec!["install".to_string(), "--force".to_string()];
+    if let Some(location) = opts.location.as_deref() {
+        args.push("--root".to_string());
+        args.push(location.to_string());
+    }
+    args.push(spec);
+    args.extend(extra.iter().cloned());
+    args
+}
+
+pub(super) fn build_uninstall_args(pkg: &Package, opts: &PackageOptions) -> Vec<String> {
+    let mut args = vec!["uninstall".to_string()];
+    if let Some(location) = opts.location.as_deref() {
+        args.push("--root".to_string());
+        args.push(location.to_string());
+    }
+    args.push(pkg.id.clone());
+    args.extend(opts.uninstall_args.iter().cloned());
+    args
 }
 
 /// Parse `cargo install --list` output. Each installed crate has a header
@@ -60,10 +102,9 @@ impl PackageManager for Cargo {
         "cargo"
     }
     fn list_installed(&self) -> Result<Vec<Package>, String> {
-        let out = command("cargo")
-            .args(["install", "--list"])
-            .output()
-            .map_err(|e| e.to_string())?;
+        let mut cmd = command("cargo");
+        cmd.args(["install", "--list"]);
+        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
         let text = String::from_utf8_lossy(&out.stdout);
         Ok(parse_install_list(&text))
     }
@@ -86,17 +127,53 @@ impl PackageManager for Cargo {
     fn clear_cache(&self, out: &mut dyn FnMut(String)) -> Result<bool, String> {
         super::cargo_cache::clear(out)
     }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            location: true,
+            version_on_install: true,
+            version_on_update: true,
+            custom_install_args: true,
+            custom_update_args: true,
+            custom_uninstall_args: true,
+            ..Capabilities::default()
+        }
+    }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        self.install_with(pkg, &PackageOptions::default(), out)
+    }
+    fn install_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
         // `--force` overwrites a manually installed copy of the binary,
         // matching what picking it in Install search asks for.
-        let spec = cargo_spec(pkg);
         let mut cmd = command("cargo");
-        cmd.args(["install", "--force", &spec]);
+        cmd.args(build_install_args(pkg, opts, false));
+        run_checked(&mut cmd, out)
+    }
+    fn upgrade_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        let mut cmd = command("cargo");
+        cmd.args(build_install_args(pkg, opts, true));
         run_checked(&mut cmd, out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        self.uninstall_with(pkg, &PackageOptions::default(), out)
+    }
+    fn uninstall_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
         let mut cmd = command("cargo");
-        cmd.args(["uninstall", &pkg.id]);
+        cmd.args(build_uninstall_args(pkg, opts));
         run_checked(&mut cmd, out)
     }
 }

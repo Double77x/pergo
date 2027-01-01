@@ -1,6 +1,7 @@
 //! Settings stored in `pergo.config.json` in the Pergo data folder.
 
 use crate::base::model::Package;
+use crate::base::package_options::{self, PackageOptions};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -99,6 +100,9 @@ pub struct Config {
     pub auto_select: AutoSelect,
     pub confirm_before_update: bool,
     pub stop_on_error: bool,
+    /// How many queued actions can run at the same time (1..=8).
+    #[serde(default = "default_max_parallel_operations")]
+    pub max_parallel_operations: u32,
     /// Ask Windows for administrator rights when the GUI starts.
     #[serde(default = "default_run_as_admin")]
     pub run_as_admin: bool,
@@ -131,9 +135,12 @@ pub struct Config {
     /// at 100) grow and shrink together. Clamped to 80..=130 on load.
     #[serde(default = "default_font_scale_percent")]
     pub font_scale_percent: u32,
-    /// Packages hidden from the Upgrades list, kept out of updates.
+    /// Packages hidden or held back from the Upgrades list by a rule.
     #[serde(default)]
     pub hidden_packages: Vec<HiddenPackage>,
+    /// Per-package install options saved by `(source, id)`.
+    #[serde(default)]
+    pub package_options: Vec<PackageOptions>,
     /// Optional extra table columns that are shown, namespaced per view.
     #[serde(default)]
     pub extra_columns: Vec<String>,
@@ -231,12 +238,31 @@ fn default_check_updates() -> bool {
     true
 }
 
-/// A package the user hid from the Upgrades list.
+/// What a saved rule does to a package's updates.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HoldRule {
+    /// Hide every update for the package.
+    #[default]
+    Hide,
+    /// Hide the update while the available version equals `version`.
+    SkipVersion,
+    /// Hide updates whose major version is newer than the installed one.
+    SkipMajor,
+}
+
+/// A package the user hid or held back from the Upgrades list.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HiddenPackage {
     pub name: String,
     pub id: String,
     pub source: String,
+    /// What the rule does to updates. Old entries without a rule are Hide.
+    #[serde(default)]
+    pub rule: HoldRule,
+    /// Exact skipped version, for `HoldRule::SkipVersion`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 fn default_run_as_admin() -> bool {
@@ -279,6 +305,7 @@ impl Default for Config {
             auto_select: AutoSelect::None,
             confirm_before_update: true,
             stop_on_error: false,
+            max_parallel_operations: 1,
             run_as_admin: true,
             theme: None,
             theme_light: None,
@@ -289,6 +316,7 @@ impl Default for Config {
             font_family: None,
             font_scale_percent: 100,
             hidden_packages: Vec::new(),
+            package_options: Vec::new(),
             extra_columns: Vec::new(),
             column_widths: BTreeMap::new(),
             column_order: BTreeMap::new(),
@@ -343,12 +371,49 @@ impl Config {
 
     /// Read settings from `pergo.config.json`, or use defaults.
     pub fn load() -> Self {
-        let mut config = fs::read_to_string(Self::path())
-            .ok()
-            .and_then(|text| serde_json::from_str::<Config>(&text).ok())
-            .unwrap_or_default();
-        config.normalize();
-        config
+        Self::load_with_notice().0
+    }
+
+    /// Read settings and report a config file that could not be read or
+    /// parsed. An unreadable file is moved to `pergo.config.json.invalid`
+    /// first, so the next save cannot erase the user's settings.
+    pub fn load_with_notice() -> (Self, Option<String>) {
+        Self::load_from(&Self::path())
+    }
+
+    fn load_from(path: &Path) -> (Self, Option<String>) {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return (Self::default(), None);
+            }
+            Err(error) => {
+                let notice = format!(
+                    "Could not read pergo.config.json ({error}). Using default settings; the file was left in place."
+                );
+                return (Self::default(), Some(notice));
+            }
+        };
+        match serde_json::from_str::<Config>(&text) {
+            Ok(mut config) => {
+                config.normalize();
+                (config, None)
+            }
+            Err(error) => {
+                let invalid = path.with_extension("json.invalid");
+                let _ = fs::remove_file(&invalid);
+                let moved = fs::rename(path, &invalid).is_ok();
+                let notice = if moved {
+                    format!(
+                        "Could not read pergo.config.json ({error}). Using default settings; the old file is kept as {}.",
+                        invalid.display()
+                    )
+                } else {
+                    format!("Could not read pergo.config.json ({error}). Using default settings.")
+                };
+                (Self::default(), Some(notice))
+            }
+        }
     }
 
     /// Saved main-window size in logical pixels, clamped to usable bounds.
@@ -363,10 +428,24 @@ impl Config {
             height.clamp(MIN_WINDOW_SIZE[1], MAX_WINDOW_SIZE),
         ])
     }
+}
 
+fn default_max_parallel_operations() -> u32 {
+    1
+}
+
+/// Largest allowed value of `max_parallel_operations`.
+pub const MAX_PARALLEL_OPERATIONS: u32 = 8;
+
+impl Config {
     /// Clamp values and normalize manager names.
     pub fn normalize(&mut self) {
         self.min_release_age_days = self.min_release_age_days.min(MAX_RELEASE_AGE_DAYS);
+        self.max_parallel_operations = if self.max_parallel_operations == 0 {
+            1
+        } else {
+            self.max_parallel_operations.min(MAX_PARALLEL_OPERATIONS)
+        };
         self.font_scale_percent = match self.font_scale_percent {
             0 => 100,
             value => value.clamp(80, 130),
@@ -377,6 +456,8 @@ impl Config {
         self.backup_retention_days = self.backup_retention_days.min(MAX_BACKUP_RETENTION_DAYS);
         self.log_retention_days = self.log_retention_days.min(MAX_LOG_RETENTION_DAYS);
         self.window_size = self.saved_window_size();
+        self.package_options =
+            package_options::sanitize_saved(std::mem::take(&mut self.package_options));
         self.enabled_managers = self
             .enabled_managers
             .iter()
@@ -403,6 +484,31 @@ impl Config {
 
     pub fn is_manager_enabled(&self, name: &str) -> bool {
         self.enabled_managers.iter().any(|m| m == name)
+    }
+
+    /// Saved install options for one package, when any are set.
+    pub fn package_options_for(&self, source: &str, id: &str) -> Option<&PackageOptions> {
+        self.package_options
+            .iter()
+            .find(|options| options.source == source && options.id == id)
+    }
+
+    /// Validate and save options for one package. An options set with no
+    /// fields removes the saved entry.
+    pub fn set_package_options(&mut self, options: PackageOptions) -> Result<(), String> {
+        let options = package_options::normalize_and_validate(options)?;
+        self.package_options
+            .retain(|existing| !(existing.source == options.source && existing.id == options.id));
+        if !options.is_empty() {
+            self.package_options.push(options);
+        }
+        Ok(())
+    }
+
+    /// Remove saved options for one package.
+    pub fn remove_package_options(&mut self, source: &str, id: &str) {
+        self.package_options
+            .retain(|existing| !(existing.source == source && existing.id == id));
     }
 
     /// True when the optional column is enabled, with the view scope first
@@ -568,19 +674,54 @@ impl Config {
     }
 
     pub fn is_hidden(&self, source: &str, id: &str) -> bool {
-        self.hidden_packages
-            .iter()
-            .any(|p| p.source == source && p.id == id)
+        self.update_rule(source, id).is_some()
     }
 
-    pub fn hide_package(&mut self, pkg: &Package) {
-        if !self.is_hidden(&pkg.source, &pkg.id) {
+    /// Saved hold rule for a package, if any.
+    pub fn update_rule(&self, source: &str, id: &str) -> Option<&HiddenPackage> {
+        self.hidden_packages
+            .iter()
+            .find(|p| p.source == source && p.id == id)
+    }
+
+    fn set_update_rule(&mut self, pkg: &Package, rule: HoldRule, version: Option<String>) {
+        if let Some(existing) = self
+            .hidden_packages
+            .iter_mut()
+            .find(|p| p.source == pkg.source && p.id == pkg.id)
+        {
+            existing.name.clone_from(&pkg.name);
+            existing.rule = rule;
+            existing.version = version;
+        } else {
             self.hidden_packages.push(HiddenPackage {
                 name: pkg.name.clone(),
                 id: pkg.id.clone(),
                 source: pkg.source.clone(),
+                rule,
+                version,
             });
         }
+    }
+
+    /// Hide every update for a package. Replaces an existing rule.
+    pub fn hide_package(&mut self, pkg: &Package) {
+        self.set_update_rule(pkg, HoldRule::Hide, None);
+    }
+
+    /// Hide the update to `version` only. A newer version shows again.
+    /// Does nothing when `version` is empty.
+    pub fn skip_version(&mut self, pkg: &Package, version: &str) {
+        let version = version.trim();
+        if version.is_empty() {
+            return;
+        }
+        self.set_update_rule(pkg, HoldRule::SkipVersion, Some(version.to_string()));
+    }
+
+    /// Hide updates that change the major version. Same-major updates stay.
+    pub fn skip_major(&mut self, pkg: &Package) {
+        self.set_update_rule(pkg, HoldRule::SkipMajor, None);
     }
 
     pub fn restore_package(&mut self, source: &str, id: &str) {
@@ -704,6 +845,81 @@ mod tests {
         let old = r#"{"enabled_managers":["winget"],"auto_select":"none","confirm_before_update":true,"stop_on_error":false}"#;
         let parsed: Config = serde_json::from_str(old).unwrap_or_default();
         assert_eq!(parsed.font_scale_percent, 100);
+    }
+
+    #[test]
+    fn old_hidden_packages_load_as_hide() {
+        use super::HoldRule;
+        let old = r#"{"enabled_managers":["winget"],"auto_select":"none","confirm_before_update":true,"stop_on_error":false,"hidden_packages":[{"name":"PowerShell","id":"Microsoft.PowerShell","source":"winget"}]}"#;
+        let parsed: Config = serde_json::from_str(old).unwrap_or_default();
+        let rule = parsed.update_rule("winget", "Microsoft.PowerShell");
+        assert!(rule.is_some_and(|r| r.rule == HoldRule::Hide && r.version.is_none()));
+        assert!(parsed.is_hidden("winget", "Microsoft.PowerShell"));
+    }
+
+    #[test]
+    fn update_rules_replace_per_package() {
+        use super::HoldRule;
+        use crate::base::model::Package;
+        let pkg = Package {
+            name: "PowerShell".to_string(),
+            id: "Microsoft.PowerShell".to_string(),
+            current: "1.4.0".to_string(),
+            available: "2.0.0".to_string(),
+            source: "winget".to_string(),
+            selected: false,
+        };
+        let mut config = Config::default();
+        config.skip_version(&pkg, " 2.0.0 ");
+        assert_eq!(config.hidden_packages.len(), 1);
+        assert_eq!(config.hidden_packages[0].rule, HoldRule::SkipVersion);
+        assert_eq!(config.hidden_packages[0].version.as_deref(), Some("2.0.0"));
+        config.skip_major(&pkg);
+        assert_eq!(config.hidden_packages.len(), 1);
+        assert_eq!(config.hidden_packages[0].rule, HoldRule::SkipMajor);
+        assert_eq!(config.hidden_packages[0].version, None);
+        config.hide_package(&pkg);
+        assert_eq!(config.hidden_packages.len(), 1);
+        assert_eq!(config.hidden_packages[0].rule, HoldRule::Hide);
+        // An empty version never replaces a rule.
+        config.skip_version(&pkg, "   ");
+        assert_eq!(config.hidden_packages[0].rule, HoldRule::Hide);
+        config.restore_package(&pkg.source, &pkg.id);
+        assert!(!config.is_hidden(&pkg.source, &pkg.id));
+    }
+
+    #[test]
+    fn load_from_keeps_unreadable_config_as_invalid() {
+        use super::Config;
+        let dir = std::env::temp_dir().join(format!("pergo-config-load-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("pergo.config.json");
+        let invalid = dir.join("pergo.config.json.invalid");
+        let good = r#"{"enabled_managers":["winget"],"auto_select":"none","confirm_before_update":true,"stop_on_error":false,"run_as_admin":false}"#;
+        std::fs::write(&path, good).unwrap_or_default();
+        let (loaded, notice) = Config::load_from(&path);
+        assert!(!loaded.run_as_admin);
+        assert!(notice.is_none());
+        assert!(!invalid.exists());
+        std::fs::write(&path, "{ not json").unwrap_or_default();
+        let (loaded, notice) = Config::load_from(&path);
+        assert!(loaded.run_as_admin);
+        assert!(notice.is_some());
+        assert!(!path.exists());
+        assert_eq!(
+            std::fs::read_to_string(&invalid).unwrap_or_default(),
+            "{ not json"
+        );
+        // A second bad file replaces the kept copy.
+        std::fs::write(&path, "[1,2]").unwrap_or_default();
+        let (_loaded, notice) = Config::load_from(&path);
+        assert!(notice.is_some());
+        assert_eq!(
+            std::fs::read_to_string(&invalid).unwrap_or_default(),
+            "[1,2]"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -961,5 +1177,122 @@ mod tests {
         assert_eq!(loaded.backdrop, BackdropMaterial::Mica);
         assert_eq!(loaded.glass_opacity, Some(0.7));
         assert_eq!(loaded.theme_light.as_deref(), Some("light.json"));
+    }
+}
+
+#[cfg(test)]
+mod package_option_tests {
+    use super::Config;
+    use crate::base::package_options::PackageOptions;
+
+    fn opts(source: &str, id: &str) -> PackageOptions {
+        PackageOptions {
+            source: source.to_string(),
+            id: id.to_string(),
+            ..PackageOptions::default()
+        }
+    }
+
+    #[test]
+    fn old_configs_load_with_no_package_options() {
+        let old: Config = serde_json::from_str(
+            r#"{"enabled_managers":["winget"],"auto_select":"none","confirm_before_update":true,"stop_on_error":false}"#,
+        )
+        .unwrap_or_default();
+        assert_eq!(old.package_options.len(), 0);
+    }
+
+    #[test]
+    fn options_roundtrip_and_empty_entry_removal() {
+        let mut config = Config::default();
+        let mut options = opts("winget", "Git.Git");
+        options.version = Some("2.41.0".to_string());
+        assert!(config.set_package_options(options).is_ok());
+        assert_eq!(
+            config
+                .package_options_for("winget", "Git.Git")
+                .and_then(|options| options.version.as_deref()),
+            Some("2.41.0")
+        );
+        let saved = serde_json::to_string(&config).unwrap_or_default();
+        let loaded: Config = serde_json::from_str(&saved).unwrap_or_default();
+        assert_eq!(
+            loaded
+                .package_options_for("winget", "Git.Git")
+                .and_then(|options| options.version.as_deref()),
+            Some("2.41.0")
+        );
+        assert!(
+            config
+                .set_package_options(opts("winget", "Git.Git"))
+                .is_ok()
+        );
+        assert!(config.package_options_for("winget", "Git.Git").is_none());
+        assert!(
+            config
+                .set_package_options(opts("winget", "Git.Git"))
+                .is_ok()
+        );
+        config.remove_package_options("winget", "Git.Git");
+        assert_eq!(config.package_options.len(), 0);
+        let mut bad = opts("winget", "Bad");
+        bad.scope = Some("nowhere".to_string());
+        assert!(config.set_package_options(bad).is_err());
+    }
+
+    #[test]
+    fn parallel_operations_default_clamp_and_roundtrip() {
+        let config = Config::default();
+        assert_eq!(config.max_parallel_operations, 1);
+        let old = r#"{"enabled_managers":["winget"],"auto_select":"none","confirm_before_update":true,"stop_on_error":false}"#;
+        let parsed: Config = serde_json::from_str(old).unwrap_or_default();
+        assert_eq!(parsed.max_parallel_operations, 1);
+
+        let mut zero = Config {
+            max_parallel_operations: 0,
+            ..Config::default()
+        };
+        zero.normalize();
+        assert_eq!(zero.max_parallel_operations, 1);
+
+        let mut high = Config {
+            max_parallel_operations: 999,
+            ..Config::default()
+        };
+        high.normalize();
+        assert_eq!(high.max_parallel_operations, super::MAX_PARALLEL_OPERATIONS);
+
+        let round = Config {
+            max_parallel_operations: 3,
+            ..Config::default()
+        };
+        let loaded: Config =
+            serde_json::from_str(&serde_json::to_string(&round).unwrap_or_default())
+                .unwrap_or_default();
+        assert_eq!(loaded.max_parallel_operations, 3);
+    }
+
+    #[test]
+    fn invalid_saved_options_are_ignored_on_load() {
+        let dir = std::env::temp_dir().join(format!("pergo-config-options-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("pergo.config.json");
+        let body = serde_json::json!({
+            "enabled_managers": ["winget"],
+            "auto_select": "none",
+            "confirm_before_update": true,
+            "stop_on_error": false,
+            "package_options": [
+                {"source": "winget", "id": "Good", "version": "1.0"},
+                {"source": "winget", "id": "Bad", "scope": "nowhere"},
+                {"source": "pip", "id": "empty"}
+            ]
+        });
+        let _ = std::fs::write(&path, body.to_string());
+        let (config, notice) = Config::load_from(&path);
+        assert!(notice.is_none());
+        assert_eq!(config.package_options.len(), 1);
+        assert_eq!(config.package_options[0].id, "Good");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

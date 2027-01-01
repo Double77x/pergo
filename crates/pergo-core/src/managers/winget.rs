@@ -7,9 +7,10 @@
 //! and rows under `WinGet\Packages` stay as winget rows.
 
 use crate::base::model::{InstalledItem, Package, RegistryRef};
+use crate::base::package_options::PackageOptions;
 use crate::managers::{
-    PackageManager, command, metadata, run_checked, run_streaming, run_streaming_unelevated,
-    strip_ansi,
+    Capabilities, PackageManager, WINGET_LIST_TIMEOUT, command, metadata, output_with_timeout,
+    run_checked, run_streaming, run_streaming_unelevated, strip_ansi,
 };
 use crate::system::registry::{Root, View};
 use std::collections::HashSet;
@@ -38,14 +39,13 @@ impl PackageManager for Winget {
         "winget"
     }
     fn list_upgrades(&self) -> Result<Vec<Package>, String> {
-        let out = command("winget")
-            .args([
-                "upgrade",
-                "--disable-interactivity",
-                "--accept-source-agreements",
-            ])
-            .output()
-            .map_err(|e| e.to_string())?;
+        let mut cmd = command("winget");
+        cmd.args([
+            "upgrade",
+            "--disable-interactivity",
+            "--accept-source-agreements",
+        ]);
+        let out = output_with_timeout(&mut cmd, WINGET_LIST_TIMEOUT)?;
         let text = String::from_utf8_lossy(&out.stdout).to_string();
         Ok(parse_table(&text, "winget"))
     }
@@ -103,22 +103,50 @@ impl PackageManager for Winget {
         // Winget has no cache command.
         Ok(false)
     }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            architectures: true,
+            scopes: true,
+            location: true,
+            version_on_install: true,
+            version_on_update: true,
+            custom_install_args: true,
+            custom_update_args: true,
+            custom_uninstall_args: true,
+        }
+    }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        self.upgrade_with(pkg, &PackageOptions::default(), out)
+    }
+    fn upgrade_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
         if is_rustup_package(pkg) {
             return install_rustup(pkg, out);
         }
         run_winget_with_retries(
-            &mut || upgrade_command(pkg, false),
-            &mut || upgrade_command(pkg, true),
+            &mut || upgrade_command(pkg, false, opts),
+            &mut || upgrade_command(pkg, true, opts),
             pkg,
             out,
         )
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        self.install_with(pkg, &PackageOptions::default(), out)
+    }
+    fn install_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
         if is_rustup_package(pkg) {
             return install_rustup(pkg, out);
         }
-        let (status, mut first) = run_attempt(&mut || install_command(pkg), false, out)?;
+        let (status, mut first) = run_attempt(&mut || install_command(pkg, opts), false, out)?;
         if status.success() {
             return Ok(());
         }
@@ -126,7 +154,7 @@ impl PackageManager for Winget {
             // User-scope package refused from an administrator context:
             // retry once without administrator rights.
             let (retry_status, mut retry) =
-                match run_attempt(&mut || install_command(pkg), true, out) {
+                match run_attempt(&mut || install_command(pkg, opts), true, out) {
                     Ok(pair) => pair,
                     Err(e) => {
                         let message = first.error(status.code(), out);
@@ -142,9 +170,17 @@ impl PackageManager for Winget {
         Err(first.error(status.code(), out))
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        self.uninstall_with(pkg, &PackageOptions::default(), out)
+    }
+    fn uninstall_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
         run_winget_with_retries(
-            &mut || uninstall_command(pkg, false),
-            &mut || uninstall_command(pkg, true),
+            &mut || uninstall_command(pkg, false, opts),
+            &mut || uninstall_command(pkg, true, opts),
             pkg,
             out,
         )
@@ -329,8 +365,27 @@ fn run_winget_with_retries(
     Err(current.error(code, out))
 }
 
+/// Add the winget architecture, scope, and location flags when set.
+fn push_target_options(cmd: &mut std::process::Command, opts: &PackageOptions) {
+    if let Some(architecture) = opts.architecture.as_deref() {
+        cmd.args(["--architecture", architecture]);
+    }
+    if let Some(scope) = opts.scope.as_deref() {
+        cmd.args(["--scope", scope]);
+    }
+    if let Some(location) = opts.location.as_deref() {
+        cmd.args(["--location", location]);
+    }
+}
+
+fn push_extra_args(cmd: &mut std::process::Command, args: &[String]) {
+    for arg in args {
+        cmd.arg(arg);
+    }
+}
+
 /// Build the winget install command for one package.
-fn install_command(pkg: &Package) -> std::process::Command {
+pub(super) fn install_command(pkg: &Package, opts: &PackageOptions) -> std::process::Command {
     let mut cmd = command("winget");
     cmd.args([
         "install",
@@ -342,14 +397,21 @@ fn install_command(pkg: &Package) -> std::process::Command {
         "--accept-source-agreements",
         "--disable-interactivity",
     ]);
-    if !pkg.available.trim().is_empty() {
-        cmd.args(["--version", pkg.available.trim()]);
+    let version = opts.version.as_deref().unwrap_or(pkg.available.trim());
+    if !version.is_empty() {
+        cmd.args(["--version", version]);
     }
+    push_target_options(&mut cmd, opts);
+    push_extra_args(&mut cmd, &opts.install_args);
     cmd
 }
 
 /// Build the winget upgrade command, filtered by id or by exact listed name.
-fn upgrade_command(pkg: &Package, by_name: bool) -> std::process::Command {
+pub(super) fn upgrade_command(
+    pkg: &Package,
+    by_name: bool,
+    opts: &PackageOptions,
+) -> std::process::Command {
     let mut cmd = command("winget");
     cmd.args(["upgrade"]);
     if by_name {
@@ -363,11 +425,20 @@ fn upgrade_command(pkg: &Package, by_name: bool) -> std::process::Command {
         "--accept-source-agreements",
         "--disable-interactivity",
     ]);
+    if let Some(version) = opts.version.as_deref() {
+        cmd.args(["--version", version]);
+    }
+    push_target_options(&mut cmd, opts);
+    push_extra_args(&mut cmd, &opts.update_args);
     cmd
 }
 
 /// Build the winget uninstall command, filtered by id or by exact listed name.
-fn uninstall_command(pkg: &Package, by_name: bool) -> std::process::Command {
+pub(super) fn uninstall_command(
+    pkg: &Package,
+    by_name: bool,
+    opts: &PackageOptions,
+) -> std::process::Command {
     let mut cmd = command("winget");
     cmd.args(["uninstall"]);
     if by_name {
@@ -380,6 +451,7 @@ fn uninstall_command(pkg: &Package, by_name: bool) -> std::process::Command {
         "--accept-source-agreements",
         "--disable-interactivity",
     ]);
+    push_extra_args(&mut cmd, &opts.uninstall_args);
     cmd
 }
 
@@ -505,15 +577,14 @@ fn is_winget_owned(row: &WingetInstalled) -> bool {
 }
 
 fn list_tracked() -> Result<Vec<WingetInstalled>, String> {
-    let out = command("winget")
-        .args([
-            "list",
-            "--details",
-            "--disable-interactivity",
-            "--accept-source-agreements",
-        ])
-        .output()
-        .map_err(|e| e.to_string())?;
+    let mut cmd = command("winget");
+    cmd.args([
+        "list",
+        "--details",
+        "--disable-interactivity",
+        "--accept-source-agreements",
+    ]);
+    let out = output_with_timeout(&mut cmd, WINGET_LIST_TIMEOUT)?;
     let raw = String::from_utf8_lossy(&out.stdout);
     let text = strip_ansi(&raw);
     let rows = parse_details(&text);
@@ -521,14 +592,13 @@ fn list_tracked() -> Result<Vec<WingetInstalled>, String> {
         return Ok(rows.into_iter().filter(is_winget_owned).collect());
     }
     // Older winget builds without --details: fall back to the table output.
-    let out = command("winget")
-        .args([
-            "list",
-            "--disable-interactivity",
-            "--accept-source-agreements",
-        ])
-        .output()
-        .map_err(|e| e.to_string())?;
+    let mut cmd = command("winget");
+    cmd.args([
+        "list",
+        "--disable-interactivity",
+        "--accept-source-agreements",
+    ]);
+    let out = output_with_timeout(&mut cmd, WINGET_LIST_TIMEOUT)?;
     let raw = String::from_utf8_lossy(&out.stdout);
     let text = strip_ansi(&raw);
     Ok(parse_rows(&text, None, true)
@@ -792,13 +862,21 @@ mod tests {
             source: "winget".to_string(),
             selected: false,
         };
-        let by_id = args(&upgrade_command(&pkg, false));
+        let by_id = args(&upgrade_command(
+            &pkg,
+            false,
+            &crate::base::package_options::PackageOptions::default(),
+        ));
         assert!(
             by_id
                 .windows(2)
                 .any(|w| w == ["--id", "Microsoft.PowerShell"])
         );
-        let by_name = args(&upgrade_command(&pkg, true));
+        let by_name = args(&upgrade_command(
+            &pkg,
+            true,
+            &crate::base::package_options::PackageOptions::default(),
+        ));
         assert!(
             by_name
                 .windows(3)
@@ -820,13 +898,21 @@ mod tests {
             source: "winget".to_string(),
             selected: false,
         };
-        let by_id = args(&uninstall_command(&pkg, false));
+        let by_id = args(&uninstall_command(
+            &pkg,
+            false,
+            &crate::base::package_options::PackageOptions::default(),
+        ));
         assert!(
             by_id
                 .windows(2)
                 .any(|w| w == ["--id", "Microsoft.PowerShell"])
         );
-        let by_name = args(&uninstall_command(&pkg, true));
+        let by_name = args(&uninstall_command(
+            &pkg,
+            true,
+            &crate::base::package_options::PackageOptions::default(),
+        ));
         assert!(
             by_name
                 .windows(3)
@@ -946,7 +1032,10 @@ mod tests {
             source: "winget".to_string(),
             selected: false,
         };
-        let args = args(&install_command(&pkg));
+        let args = args(&install_command(
+            &pkg,
+            &crate::base::package_options::PackageOptions::default(),
+        ));
         assert_eq!(
             args,
             [
@@ -962,6 +1051,43 @@ mod tests {
                 "1.39.0",
             ]
         );
+    }
+
+    #[test]
+    fn options_add_target_flags_and_custom_arguments() {
+        use crate::base::package_options::PackageOptions;
+        let pkg = Package {
+            name: "Tool".to_string(),
+            id: "Vendor.Tool".to_string(),
+            current: "1.0".to_string(),
+            available: "2.0".to_string(),
+            source: "winget".to_string(),
+            selected: false,
+        };
+        let opts = PackageOptions {
+            source: "winget".to_string(),
+            id: "Vendor.Tool".to_string(),
+            version: Some("1.5".to_string()),
+            architecture: Some("x64".to_string()),
+            scope: Some("machine".to_string()),
+            location: Some("C:\\Tools".to_string()),
+            install_args: vec!["--verbose".to_string()],
+            update_args: vec!["--force".to_string()],
+            uninstall_args: vec!["--purge".to_string()],
+        };
+        let install = args(&install_command(&pkg, &opts));
+        assert!(install.windows(2).any(|w| w == ["--version", "1.5"]));
+        assert!(install.windows(2).any(|w| w == ["--architecture", "x64"]));
+        assert!(install.windows(2).any(|w| w == ["--scope", "machine"]));
+        assert!(install.windows(2).any(|w| w == ["--location", "C:\\Tools"]));
+        assert_eq!(install.last().map(String::as_str), Some("--verbose"));
+        let upgrade = args(&upgrade_command(&pkg, false, &opts));
+        assert!(upgrade.windows(2).any(|w| w == ["--version", "1.5"]));
+        assert_eq!(upgrade.last().map(String::as_str), Some("--force"));
+        let plain_upgrade = args(&upgrade_command(&pkg, false, &PackageOptions::default()));
+        assert!(!plain_upgrade.iter().any(|arg| arg == "--version"));
+        let uninstall = args(&uninstall_command(&pkg, false, &opts));
+        assert_eq!(uninstall.last().map(String::as_str), Some("--purge"));
     }
 
     #[test]

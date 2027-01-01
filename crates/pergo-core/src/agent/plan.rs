@@ -20,6 +20,7 @@ use crate::base::cancel;
 use crate::base::config::Config;
 use crate::base::elevate;
 use crate::base::model::{InstalledItem, Package};
+use crate::base::package_options::PackageOptions;
 use crate::base::util;
 use crate::cleanup::cleaner::{self, CleanKind};
 use crate::cleanup::disk_usage::guard;
@@ -574,6 +575,14 @@ fn needs_elevation(record: &PlanRecord) -> bool {
         && record.targets.iter().any(|t| t.starts_with("choco:"))
 }
 
+/// Saved options for a package, or the defaults when none are set.
+fn options_for(config: &Config, source: &str, id: &str) -> PackageOptions {
+    config
+        .package_options_for(source, id)
+        .cloned()
+        .unwrap_or_default()
+}
+
 /// Apply a stored plan by token: revalidate, then execute.
 pub fn apply_plan(config: &Config, token: &str) -> Result<ApplyResult, AgentError> {
     apply_plan_at(config, &plans_path(), token)
@@ -713,9 +722,10 @@ fn execute(config: &Config, record: &PlanRecord, lines: &mut Vec<String>) -> boo
                     continue;
                 };
                 if let Some(manager) = find_manager(&all, &source) {
+                    let opts = options_for(config, &pkg.source, &pkg.id);
                     let result = {
                         let mut log = |line: String| lines.push(line);
-                        manager.upgrade(pkg, &mut log)
+                        manager.upgrade_with(pkg, &opts, &mut log)
                     };
                     match result {
                         Ok(()) => lines.push(format!("Updated {} ({id}).", pkg.name)),
@@ -757,7 +767,8 @@ fn execute(config: &Config, record: &PlanRecord, lines: &mut Vec<String>) -> boo
                         src => match find_manager(&all, src) {
                             Some(manager) => {
                                 let pkg = installed_package(&item);
-                                match manager.uninstall(&pkg, &mut log) {
+                                let opts = options_for(config, &pkg.source, &pkg.id);
+                                match manager.uninstall_with(&pkg, &opts, &mut log) {
                                     Err(error)
                                         if error.starts_with(
                                             managers::winget::WINGET_UNINSTALL_FAILED_MESSAGE,
@@ -894,6 +905,21 @@ mod tests {
             agent_allow_mutations: true,
             ..Config::default()
         }
+    }
+
+    #[test]
+    fn plan_apply_uses_saved_options_for_the_package() {
+        let mut config = Config::default();
+        let options = PackageOptions {
+            source: "winget".to_string(),
+            id: "Git.Git".to_string(),
+            version: Some("2.50.0".to_string()),
+            ..PackageOptions::default()
+        };
+        assert!(config.set_package_options(options).is_ok());
+        let found = options_for(&config, "winget", "Git.Git");
+        assert_eq!(found.version.as_deref(), Some("2.50.0"));
+        assert!(options_for(&config, "winget", "Other.Tool").is_empty());
     }
 
     #[test]

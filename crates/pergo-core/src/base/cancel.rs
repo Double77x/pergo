@@ -101,7 +101,7 @@ pub fn clear_child(pid: u32) {
 }
 
 #[cfg(windows)]
-fn kill_tree(pid: u32) {
+pub(crate) fn kill_tree(pid: u32) {
     let pid = pid.to_string();
     let _ = util::hidden_command("taskkill")
         .args(["/T", "/F", "/PID", pid.as_str()])
@@ -109,7 +109,7 @@ fn kill_tree(pid: u32) {
 }
 
 #[cfg(not(windows))]
-fn kill_tree(_pid: u32) {}
+pub(crate) fn kill_tree(_pid: u32) {}
 
 #[cfg(test)]
 mod tests {

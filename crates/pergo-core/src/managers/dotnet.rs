@@ -1,17 +1,59 @@
 use crate::base::model::Package;
-use crate::managers::{PackageManager, command, curl_json, map_parallel, run_checked};
+use crate::base::package_options::PackageOptions;
+use crate::managers::{
+    Capabilities, LIST_TIMEOUT, PackageManager, command, curl_json, map_parallel,
+    output_with_timeout, run_checked,
+};
 
 pub struct Dotnet;
 
+pub(super) fn build_install_args(
+    pkg: &Package,
+    opts: &PackageOptions,
+    upgrade: bool,
+) -> Vec<String> {
+    let verb = if upgrade { "update" } else { "install" };
+    let version = opts.version.as_deref().unwrap_or(pkg.available.trim());
+    let extra = if upgrade {
+        &opts.update_args
+    } else {
+        &opts.install_args
+    };
+    let mut args = vec![
+        "tool".to_string(),
+        verb.to_string(),
+        "-g".to_string(),
+        pkg.id.clone(),
+    ];
+    if !version.trim().is_empty() {
+        args.push("--version".to_string());
+        args.push(version.trim().to_string());
+    }
+    args.extend(extra.iter().cloned());
+    args
+}
+
+pub(super) fn build_uninstall_args(pkg: &Package, opts: &PackageOptions) -> Vec<String> {
+    let mut args = vec![
+        "tool".to_string(),
+        "uninstall".to_string(),
+        "-g".to_string(),
+        pkg.id.clone(),
+    ];
+    args.extend(opts.uninstall_args.iter().cloned());
+    args
+}
+
 /// `dotnet tool <verb> -g <id>`, pinned to the available version when known.
 /// Shared by the update and install paths; uninstall takes no version.
-fn tool_install_like(pkg: &Package, verb: &str, out: &mut dyn FnMut(String)) -> Result<(), String> {
+fn tool_install_like(
+    pkg: &Package,
+    upgrade: bool,
+    opts: &PackageOptions,
+    out: &mut dyn FnMut(String),
+) -> Result<(), String> {
     let mut cmd = command("dotnet");
-    cmd.args(["tool", verb, "-g", &pkg.id]);
-    let version = pkg.available.trim();
-    if !version.is_empty() {
-        cmd.args(["--version", version]);
-    }
+    cmd.args(build_install_args(pkg, opts, upgrade));
     run_checked(&mut cmd, out)
 }
 
@@ -69,10 +111,9 @@ impl PackageManager for Dotnet {
         "dotnet"
     }
     fn list_installed(&self) -> Result<Vec<Package>, String> {
-        let out = command("dotnet")
-            .args(["tool", "list", "-g"])
-            .output()
-            .map_err(|e| e.to_string())?;
+        let mut cmd = command("dotnet");
+        cmd.args(["tool", "list", "-g"]);
+        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
         let text = String::from_utf8_lossy(&out.stdout);
         Ok(parse_tool_list(&text))
     }
@@ -97,15 +138,42 @@ impl PackageManager for Dotnet {
         cmd.args(["nuget", "locals", "http-cache", "--clear"]);
         run_checked(&mut cmd, out).map(|()| true)
     }
+    fn capabilities(&self) -> Capabilities {
+        super::js_capabilities()
+    }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        tool_install_like(pkg, "update", out)
+        tool_install_like(pkg, true, &PackageOptions::default(), out)
+    }
+    fn upgrade_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        tool_install_like(pkg, true, opts, out)
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        tool_install_like(pkg, "install", out)
+        tool_install_like(pkg, false, &PackageOptions::default(), out)
+    }
+    fn install_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        tool_install_like(pkg, false, opts, out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        self.uninstall_with(pkg, &PackageOptions::default(), out)
+    }
+    fn uninstall_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
         let mut cmd = command("dotnet");
-        cmd.args(["tool", "uninstall", "-g", &pkg.id]);
+        cmd.args(build_uninstall_args(pkg, opts));
         run_checked(&mut cmd, out)
     }
 }

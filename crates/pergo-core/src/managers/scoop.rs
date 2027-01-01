@@ -1,13 +1,41 @@
 use crate::base::model::{InstalledItem, Package};
-use crate::managers::{PackageManager, command, metadata, run_checked, strip_ansi};
+use crate::base::package_options::PackageOptions;
+use crate::managers::{
+    Capabilities, LIST_TIMEOUT, PackageManager, command, metadata, output_with_timeout,
+    run_checked, strip_ansi,
+};
 
 pub struct Scoop;
 
 /// `scoop <verb> <id>` through `cmd /c` (scoop is a PowerShell shim) for the
 /// install, update, and uninstall paths.
-fn run_verb(verb: &str, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+fn extra_args<'a>(verb: &str, opts: &'a PackageOptions) -> &'a [String] {
+    match verb {
+        "update" => &opts.update_args,
+        "uninstall" => &opts.uninstall_args,
+        _ => &opts.install_args,
+    }
+}
+
+pub(super) fn build_args(verb: &str, pkg: &Package, opts: &PackageOptions) -> Vec<String> {
+    let mut args = vec![
+        "/c".to_string(),
+        "scoop".to_string(),
+        verb.to_string(),
+        pkg.id.clone(),
+    ];
+    args.extend(extra_args(verb, opts).iter().cloned());
+    args
+}
+
+fn run_verb(
+    verb: &str,
+    pkg: &Package,
+    opts: &PackageOptions,
+    out: &mut dyn FnMut(String),
+) -> Result<(), String> {
     let mut cmd = command("cmd");
-    cmd.args(["/c", "scoop", verb, &pkg.id]);
+    cmd.args(build_args(verb, pkg, opts));
     run_checked(&mut cmd, out)
 }
 
@@ -22,19 +50,17 @@ impl PackageManager for Scoop {
             .is_ok_and(|o| o.status.success())
     }
     fn list_upgrades(&self) -> Result<Vec<Package>, String> {
-        let out = command("cmd")
-            .args(["/c", "scoop", "status"])
-            .output()
-            .map_err(|e| e.to_string())?;
+        let mut cmd = command("cmd");
+        cmd.args(["/c", "scoop", "status"]);
+        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
         let raw = String::from_utf8_lossy(&out.stdout).to_string();
         let text = strip_ansi(&raw);
         Ok(parse(&text))
     }
     fn list_installed(&self) -> Result<Vec<Package>, String> {
-        let out = command("cmd")
-            .args(["/c", "scoop", "list"])
-            .output()
-            .map_err(|e| e.to_string())?;
+        let mut cmd = command("cmd");
+        cmd.args(["/c", "scoop", "list"]);
+        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
         let raw = String::from_utf8_lossy(&out.stdout).to_string();
         let text = strip_ansi(&raw);
         Ok(parse_installed(&text))
@@ -57,14 +83,46 @@ impl PackageManager for Scoop {
         cmd.args(["/c", "scoop", "cache", "rm", "*"]);
         run_checked(&mut cmd, out).map(|()| true)
     }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            custom_install_args: true,
+            custom_update_args: true,
+            custom_uninstall_args: true,
+            ..Capabilities::default()
+        }
+    }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        run_verb("update", pkg, out)
+        run_verb("update", pkg, &PackageOptions::default(), out)
+    }
+    fn upgrade_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        run_verb("update", pkg, opts, out)
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        run_verb("install", pkg, out)
+        run_verb("install", pkg, &PackageOptions::default(), out)
+    }
+    fn install_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        run_verb("install", pkg, opts, out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        run_verb("uninstall", pkg, out)
+        run_verb("uninstall", pkg, &PackageOptions::default(), out)
+    }
+    fn uninstall_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        run_verb("uninstall", pkg, opts, out)
     }
 }
 

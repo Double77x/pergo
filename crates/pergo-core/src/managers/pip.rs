@@ -1,6 +1,8 @@
 use crate::base::model::{InstalledItem, Package};
+use crate::base::package_options::PackageOptions;
 use crate::managers::{
-    PackageManager, column_rows, command, json_slice, metadata, pin_eq, run_checked,
+    Capabilities, LIST_TIMEOUT, PackageManager, column_rows, command, json_slice, metadata,
+    output_with_timeout, pin_eq, run_checked,
 };
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -53,21 +55,47 @@ fn pip_module_command() -> std::process::Command {
 /// `pip install` the pinned spec, through `python -m pip` when the target is
 /// pip itself (the launcher refuses to change pip). `--upgrade` is added only
 /// on the upgrade path.
-fn pip_install(pkg: &Package, upgrade: bool, out: &mut dyn FnMut(String)) -> Result<(), String> {
-    let spec = pin_eq(&pkg.id, &pkg.available);
+pub(super) fn build_install_args(
+    pkg: &Package,
+    opts: &PackageOptions,
+    upgrade: bool,
+) -> Vec<String> {
+    let version = opts.version.as_deref().unwrap_or(&pkg.available);
+    let spec = pin_eq(&pkg.id, version);
+    let extra = if upgrade {
+        &opts.update_args
+    } else {
+        &opts.install_args
+    };
+    let mut args = vec!["install".to_string()];
+    if upgrade {
+        args.push("--upgrade".to_string());
+    }
+    args.push(spec);
+    args.extend(extra.iter().cloned());
+    args
+}
+
+pub(super) fn build_uninstall_args(pkg: &Package, opts: &PackageOptions) -> Vec<String> {
+    let mut args = vec!["uninstall".to_string(), "-y".to_string(), pkg.id.clone()];
+    args.extend(opts.uninstall_args.iter().cloned());
+    args
+}
+
+fn pip_install(
+    pkg: &Package,
+    upgrade: bool,
+    opts: &PackageOptions,
+    out: &mut dyn FnMut(String),
+) -> Result<(), String> {
     let mut cmd = if pkg.id.eq_ignore_ascii_case("pip") {
         let mut cmd = pip_module_command();
-        cmd.args(["pip", "install"]);
+        cmd.arg("pip");
         cmd
     } else {
-        let mut cmd = command("pip");
-        cmd.arg("install");
-        cmd
+        command("pip")
     };
-    if upgrade {
-        cmd.arg("--upgrade");
-    }
-    cmd.arg(&spec);
+    cmd.args(build_install_args(pkg, opts, upgrade));
     run_checked(&mut cmd, out)
 }
 
@@ -78,10 +106,9 @@ impl PackageManager for Pip {
         "pip"
     }
     fn list_upgrades(&self) -> Result<Vec<Package>, String> {
-        let out = command("pip")
-            .args(["list", "--outdated"])
-            .output()
-            .map_err(|e| e.to_string())?;
+        let mut cmd = command("pip");
+        cmd.args(["list", "--outdated"]);
+        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
         let text = String::from_utf8_lossy(&out.stdout).to_string();
         let mut outp = Vec::new();
         for cols in column_rows(&text, 2) {
@@ -99,10 +126,9 @@ impl PackageManager for Pip {
         Ok(outp)
     }
     fn list_installed(&self) -> Result<Vec<Package>, String> {
-        let out = command("pip")
-            .args(["list", "--format=json"])
-            .output()
-            .map_err(|e| e.to_string())?;
+        let mut cmd = command("pip");
+        cmd.args(["list", "--format=json"]);
+        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
         let text = String::from_utf8_lossy(&out.stdout);
         let json = json_slice(&text, '[', ']');
         let pkgs: Vec<PipPkg> = serde_json::from_str(json).map_err(|e| e.to_string())?;
@@ -122,9 +148,9 @@ impl PackageManager for Pip {
     }
     fn list_installed_details(&self) -> Result<Vec<InstalledItem>, String> {
         let pkgs = self.list_installed()?;
-        let site = command("pip")
-            .arg("--version")
-            .output()
+        let mut version_cmd = command("pip");
+        version_cmd.arg("--version");
+        let site = output_with_timeout(&mut version_cmd, LIST_TIMEOUT)
             .ok()
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -148,22 +174,48 @@ impl PackageManager for Pip {
         cmd.args(["cache", "purge"]);
         run_checked(&mut cmd, out).map(|()| true)
     }
+    fn capabilities(&self) -> Capabilities {
+        super::js_capabilities()
+    }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        pip_install(pkg, true, out)
+        pip_install(pkg, true, &PackageOptions::default(), out)
+    }
+    fn upgrade_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        pip_install(pkg, true, opts, out)
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        pip_install(pkg, false, out)
+        pip_install(pkg, false, &PackageOptions::default(), out)
+    }
+    fn install_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        pip_install(pkg, false, opts, out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        self.uninstall_with(pkg, &PackageOptions::default(), out)
+    }
+    fn uninstall_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
         let mut cmd = if pkg.id.eq_ignore_ascii_case("pip") {
             let mut cmd = pip_module_command();
-            cmd.args(["pip", "uninstall", "-y", &pkg.id]);
+            cmd.arg("pip");
             cmd
         } else {
-            let mut cmd = command("pip");
-            cmd.args(["uninstall", "-y", &pkg.id]);
-            cmd
+            command("pip")
         };
+        cmd.args(build_uninstall_args(pkg, opts));
         run_checked(&mut cmd, out)
     }
 }

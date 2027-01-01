@@ -342,6 +342,7 @@ fn execute(plan: &JobPlan, dir: &Path) -> JobDone {
         }
     };
     let managers = managers::all_managers();
+    let saved_options = crate::base::config::Config::load().package_options;
     let mut results = Vec::new();
     let verb = match plan.kind.as_str() {
         "uninstall" => "Uninstalling",
@@ -363,11 +364,16 @@ fn execute(plan: &JobPlan, dir: &Path) -> JobDone {
         let mgr = managers.iter().find(|m| m.name() == item.pkg.source);
         let res = match mgr {
             Some(m) => {
+                let opts = saved_options
+                    .iter()
+                    .find(|options| options.source == item.pkg.source && options.id == item.pkg.id)
+                    .cloned()
+                    .unwrap_or_default();
                 let mut sink = |line: String| write_line(&mut log, &format!("    {line}"));
                 match plan.kind.as_str() {
-                    "uninstall" => m.uninstall(&item.pkg, &mut sink),
-                    "install" => m.install(&item.pkg, &mut sink),
-                    _ => m.upgrade(&item.pkg, &mut sink),
+                    "uninstall" => m.uninstall_with(&item.pkg, &opts, &mut sink),
+                    "install" => m.install_with(&item.pkg, &opts, &mut sink),
+                    _ => m.upgrade_with(&item.pkg, &opts, &mut sink),
                 }
             }
             None => Err(format!("no manager for source {}", item.pkg.source)),
@@ -405,4 +411,36 @@ fn execute(plan: &JobPlan, dir: &Path) -> JobDone {
 fn write_line(file: &mut File, line: &str) {
     let _ = writeln!(file, "{line}");
     let _ = file.flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::JobPlan;
+
+    #[test]
+    fn old_plan_json_still_deserializes() {
+        let old = r#"{
+            "kind": "upgrade",
+            "stop_on_error": false,
+            "total": 1,
+            "items": [{
+                "position": 0,
+                "pkg": {
+                    "name": "Git",
+                    "id": "Git.Git",
+                    "current": "2.49.0",
+                    "available": "2.50.0",
+                    "source": "winget",
+                    "selected": false
+                }
+            }]
+        }"#;
+        let plan: Result<JobPlan, _> = serde_json::from_str(old);
+        let Ok(plan) = plan else {
+            panic!("old plan must deserialize");
+        };
+        assert_eq!(plan.kind, "upgrade");
+        assert_eq!(plan.items.len(), 1);
+        assert_eq!(plan.items[0].pkg.id, "Git.Git");
+    }
 }

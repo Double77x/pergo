@@ -1,12 +1,36 @@
 use crate::base::model::{InstalledItem, Package};
-use crate::managers::{PackageManager, command, metadata, run_checked};
+use crate::base::package_options::PackageOptions;
+use crate::managers::{
+    Capabilities, LIST_TIMEOUT, PackageManager, command, metadata, output_with_timeout, run_checked,
+};
 
 pub struct Choco;
 
 /// `choco <verb> <id> -y` for the install, upgrade, and uninstall paths.
-fn run_verb(verb: &str, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+pub(super) fn build_args(verb: &str, pkg: &Package, opts: &PackageOptions) -> Vec<String> {
+    let mut args = vec![verb.to_string(), pkg.id.clone()];
+    if let Some(version) = opts.version.as_deref() {
+        args.push("--version".to_string());
+        args.push(version.to_string());
+    }
+    args.push("-y".to_string());
+    let extra = match verb {
+        "upgrade" => &opts.update_args,
+        "uninstall" => &opts.uninstall_args,
+        _ => &opts.install_args,
+    };
+    args.extend(extra.iter().cloned());
+    args
+}
+
+fn run_verb(
+    verb: &str,
+    pkg: &Package,
+    opts: &PackageOptions,
+    out: &mut dyn FnMut(String),
+) -> Result<(), String> {
     let mut cmd = command("choco");
-    cmd.args([verb, &pkg.id, "-y"]);
+    cmd.args(build_args(verb, pkg, opts));
     run_checked(&mut cmd, out)
 }
 
@@ -15,18 +39,16 @@ impl PackageManager for Choco {
         "choco"
     }
     fn list_upgrades(&self) -> Result<Vec<Package>, String> {
-        let out = command("choco")
-            .args(["outdated", "--limit-output"])
-            .output()
-            .map_err(|e| e.to_string())?;
+        let mut cmd = command("choco");
+        cmd.args(["outdated", "--limit-output"]);
+        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
         let text = String::from_utf8_lossy(&out.stdout).to_string();
         Ok(parse(&text))
     }
     fn list_installed(&self) -> Result<Vec<Package>, String> {
-        let out = command("choco")
-            .args(["list", "--limit-output"])
-            .output()
-            .map_err(|e| e.to_string())?;
+        let mut cmd = command("choco");
+        cmd.args(["list", "--limit-output"]);
+        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
         let text = String::from_utf8_lossy(&out.stdout).to_string();
         Ok(parse_installed(&text))
     }
@@ -48,14 +70,48 @@ impl PackageManager for Choco {
         cmd.args(["cache", "remove", "-y"]);
         run_checked(&mut cmd, out).map(|()| true)
     }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            version_on_install: true,
+            version_on_update: true,
+            custom_install_args: true,
+            custom_update_args: true,
+            custom_uninstall_args: true,
+            ..Capabilities::default()
+        }
+    }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        run_verb("upgrade", pkg, out)
+        run_verb("upgrade", pkg, &PackageOptions::default(), out)
+    }
+    fn upgrade_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        run_verb("upgrade", pkg, opts, out)
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        run_verb("install", pkg, out)
+        run_verb("install", pkg, &PackageOptions::default(), out)
+    }
+    fn install_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        run_verb("install", pkg, opts, out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        run_verb("uninstall", pkg, out)
+        run_verb("uninstall", pkg, &PackageOptions::default(), out)
+    }
+    fn uninstall_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        run_verb("uninstall", pkg, opts, out)
     }
 }
 

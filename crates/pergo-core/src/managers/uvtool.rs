@@ -1,5 +1,9 @@
 use crate::base::model::Package;
-use crate::managers::{PackageManager, command, pin_eq, run_checked, run_streaming};
+use crate::base::package_options::PackageOptions;
+use crate::managers::{
+    Capabilities, LIST_TIMEOUT, PackageManager, command, output_with_timeout, pin_eq, run_checked,
+    run_streaming,
+};
 use std::time::Duration;
 
 pub struct UvTool;
@@ -12,11 +16,12 @@ fn is_pin_notice(line: &str) -> bool {
 
 /// Spec for the pinned-tool reinstall: the exact new version when known,
 /// else `@latest`.
-fn upgrade_spec(pkg: &Package) -> String {
-    if pkg.available.trim().is_empty() {
+fn upgrade_spec_with(pkg: &Package, opts: &PackageOptions) -> String {
+    let version = opts.version.as_deref().unwrap_or(&pkg.available);
+    if version.trim().is_empty() {
         format!("{}@latest", pkg.id)
     } else {
-        tool_spec(pkg)
+        tool_spec_with(pkg, opts)
     }
 }
 
@@ -25,10 +30,10 @@ fn upgrade_spec(pkg: &Package) -> String {
 /// editor/LSP process, or antivirus scanning the fresh binary). The
 /// first attempt may already have removed the old install, so the retry
 /// is also the recovery path.
-fn force_reinstall(pkg: &Package, spec: &str, out: &mut dyn FnMut(String)) -> Result<(), String> {
+fn force_reinstall(id: &str, args: &[String], out: &mut dyn FnMut(String)) -> Result<(), String> {
     for attempt in 0..2 {
         let mut cmd = command("uv");
-        cmd.args(["tool", "install", "--force", spec]);
+        cmd.args(args);
         let mut entrypoint_failed = false;
         let result = run_streaming(&mut cmd, &mut |line| {
             if line.contains("Failed to install entrypoint") {
@@ -41,8 +46,7 @@ fn force_reinstall(pkg: &Package, spec: &str, out: &mut dyn FnMut(String)) -> Re
             Ok(status) => {
                 if attempt == 0 && entrypoint_failed {
                     out(format!(
-                        "Retrying {} (its executable may have been locked by a running process).",
-                        pkg.id
+                        "Retrying {id} (its executable may have been locked by a running process).",
                     ));
                     std::thread::sleep(Duration::from_millis(750));
                     continue;
@@ -56,8 +60,43 @@ fn force_reinstall(pkg: &Package, spec: &str, out: &mut dyn FnMut(String)) -> Re
 }
 
 /// Exact install spec: `name==version` when a version is known.
-fn tool_spec(pkg: &Package) -> String {
-    pin_eq(&pkg.id, &pkg.available)
+fn tool_spec_with(pkg: &Package, opts: &PackageOptions) -> String {
+    let version = opts.version.as_deref().unwrap_or(&pkg.available);
+    pin_eq(&pkg.id, version)
+}
+
+pub(super) fn build_install_args(pkg: &Package, opts: &PackageOptions) -> Vec<String> {
+    let mut args = vec![
+        "tool".to_string(),
+        "install".to_string(),
+        "--force".to_string(),
+        tool_spec_with(pkg, opts),
+    ];
+    args.extend(opts.install_args.iter().cloned());
+    args
+}
+
+pub(super) fn build_force_update_args(pkg: &Package, opts: &PackageOptions) -> Vec<String> {
+    let mut args = vec![
+        "tool".to_string(),
+        "install".to_string(),
+        "--force".to_string(),
+        upgrade_spec_with(pkg, opts),
+    ];
+    args.extend(opts.update_args.iter().cloned());
+    args
+}
+
+pub(super) fn build_upgrade_args(pkg: &Package, opts: &PackageOptions) -> Vec<String> {
+    let mut args = vec!["tool".to_string(), "upgrade".to_string(), pkg.id.clone()];
+    args.extend(opts.update_args.iter().cloned());
+    args
+}
+
+pub(super) fn build_uninstall_args(pkg: &Package, opts: &PackageOptions) -> Vec<String> {
+    let mut args = vec!["tool".to_string(), "uninstall".to_string(), pkg.id.clone()];
+    args.extend(opts.uninstall_args.iter().cloned());
+    args
 }
 
 /// Parse `uv tool list` output: one `name vVERSION` line per tool,
@@ -111,7 +150,7 @@ fn uv_tool_list(outdated: bool) -> Result<Vec<Package>, String> {
     if outdated {
         cmd.arg("--outdated");
     }
-    let out = cmd.output().map_err(|e| e.to_string())?;
+    let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
     let text = String::from_utf8_lossy(&out.stdout);
     Ok(parse_tool_list(&text, outdated))
 }
@@ -137,9 +176,23 @@ impl PackageManager for UvTool {
         // which covers the shared cache uv tool installs use.
         Ok(false)
     }
+    fn capabilities(&self) -> Capabilities {
+        super::js_capabilities()
+    }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        self.upgrade_with(pkg, &PackageOptions::default(), out)
+    }
+    fn upgrade_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        if opts.version.is_some() {
+            return force_reinstall(&pkg.id, &build_force_update_args(pkg, opts), out);
+        }
         let mut cmd = command("uv");
-        cmd.args(["tool", "upgrade", &pkg.id]);
+        cmd.args(build_upgrade_args(pkg, opts));
         let mut pinned = false;
         let status = run_streaming(&mut cmd, &mut |line| {
             if is_pin_notice(&line) {
@@ -160,30 +213,45 @@ impl PackageManager for UvTool {
                 "{} is pinned, reinstalling it at the new version.",
                 pkg.id
             ));
-            let spec = upgrade_spec(pkg);
-            force_reinstall(pkg, &spec, out)
+            force_reinstall(&pkg.id, &build_force_update_args(pkg, opts), out)
         } else {
             Ok(())
         }
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        self.install_with(pkg, &PackageOptions::default(), out)
+    }
+    fn install_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
         // `--force` (via the helper) also overwrites a same-named
         // entrypoint left by another install source, which plain
         // `uv tool install` refuses to touch.
-        let spec = tool_spec(pkg);
-        force_reinstall(pkg, &spec, out)
+        force_reinstall(&pkg.id, &build_install_args(pkg, opts), out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        self.uninstall_with(pkg, &PackageOptions::default(), out)
+    }
+    fn uninstall_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
         let mut cmd = command("uv");
-        cmd.args(["tool", "uninstall", &pkg.id]);
+        cmd.args(build_uninstall_args(pkg, opts));
         run_checked(&mut cmd, out)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{is_pin_notice, parse_tool_list, tool_spec, upgrade_spec};
+    use super::{is_pin_notice, parse_tool_list, tool_spec_with, upgrade_spec_with};
     use crate::base::model::Package;
+    use crate::base::package_options::PackageOptions;
 
     #[test]
     fn parses_uv_tool_list_output() {
@@ -224,12 +292,18 @@ mod tests {
             source: "uvtool".to_string(),
             selected: false,
         };
-        assert_eq!(upgrade_spec(&pkg), "ruff==0.17.8");
+        assert_eq!(
+            upgrade_spec_with(&pkg, &PackageOptions::default()),
+            "ruff==0.17.8"
+        );
         let bare = Package {
             available: String::new(),
             ..pkg
         };
-        assert_eq!(upgrade_spec(&bare), "ruff@latest");
+        assert_eq!(
+            upgrade_spec_with(&bare, &PackageOptions::default()),
+            "ruff@latest"
+        );
     }
 
     #[test]
@@ -242,6 +316,9 @@ mod tests {
             source: "uvtool".to_string(),
             selected: false,
         };
-        assert_eq!(tool_spec(&pkg), "ruff==0.8.0");
+        assert_eq!(
+            tool_spec_with(&pkg, &PackageOptions::default()),
+            "ruff==0.8.0"
+        );
     }
 }

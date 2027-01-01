@@ -1,8 +1,10 @@
 use crate::base::cancel;
 use crate::base::model::{InstalledItem, Package};
+use crate::base::package_options::PackageOptions;
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 pub fn command(program: &str) -> Command {
     // Windows installs of Node and pnpm expose `npm`/`pnpm` only as
@@ -128,13 +130,60 @@ pub trait PackageManager: Send + Sync {
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String>;
     /// Install one package, sending each output line to `out`.
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String>;
+    /// Which per-package install options this manager supports.
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default()
+    }
+    /// Install with saved per-package options. Managers without option
+    /// support ignore the options.
+    fn install_with(
+        &self,
+        pkg: &Package,
+        _opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        self.install(pkg, out)
+    }
+    /// Upgrade with saved per-package options.
+    fn upgrade_with(
+        &self,
+        pkg: &Package,
+        _opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        self.upgrade(pkg, out)
+    }
+    /// Uninstall with saved per-package options.
+    fn uninstall_with(
+        &self,
+        pkg: &Package,
+        _opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        self.uninstall(pkg, out)
+    }
+}
+
+/// Which per-package install options a manager supports. The options modal
+/// hides fields that are off for the package's manager.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Capabilities {
+    pub architectures: bool,
+    pub scopes: bool,
+    pub location: bool,
+    pub version_on_install: bool,
+    pub version_on_update: bool,
+    pub custom_install_args: bool,
+    pub custom_update_args: bool,
+    pub custom_uninstall_args: bool,
 }
 
 /// Manager availability, probed once per session by `manager_available`.
 ///
 /// The update scan, installed scan, and Install search each probe every
 /// manager with a `--version` spawn, so the answer is cached after the
-/// first probe. A manager installed mid-session is picked up next launch.
+/// first probe. Installing a manager clears the cache with
+/// `refresh_all_availability` so scans see it without a restart.
 static AVAILABILITY: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, bool>>,
 > = std::sync::OnceLock::new();
@@ -153,6 +202,26 @@ pub fn manager_available(mgr: &dyn PackageManager) -> bool {
         map.insert(mgr.name().to_string(), found);
     }
     found
+}
+
+/// Forget the cached `--version` probe for one manager, so the next
+/// `manager_available` call probes again.
+pub fn refresh_availability(name: &str) {
+    if let Some(cache) = AVAILABILITY.get()
+        && let Ok(mut map) = cache.lock()
+    {
+        map.remove(name);
+    }
+}
+
+/// Forget every cached `--version` probe. The next scan checks each enabled
+/// manager again.
+pub fn refresh_all_availability() {
+    if let Some(cache) = AVAILABILITY.get()
+        && let Ok(mut map) = cache.lock()
+    {
+        map.clear();
+    }
 }
 
 /// Package caches shown on the Caches tab: managers with a cache-clearing
@@ -204,6 +273,19 @@ pub mod uv;
 pub mod uvtool;
 pub mod winget;
 pub mod yarn;
+
+/// Capabilities shared by the JavaScript package managers, which pin
+/// versions in the install spec and accept extra arguments.
+pub(super) fn js_capabilities() -> Capabilities {
+    Capabilities {
+        version_on_install: true,
+        version_on_update: true,
+        custom_install_args: true,
+        custom_update_args: true,
+        custom_uninstall_args: true,
+        ..Capabilities::default()
+    }
+}
 
 /// Package manager names in scan and display order.
 pub const MANAGER_NAMES: &[&str] = &[
@@ -380,6 +462,38 @@ fn set_below_normal_priority(child: &std::process::Child) {
 /// always null so a prompt cannot block a GUI job. The active child is
 /// registered for cancellation and its process tree is killed on Stop.
 pub fn run_streaming(cmd: &mut Command, out: &mut dyn FnMut(String)) -> Result<ExitStatus, String> {
+    run_streaming_limited(cmd, out, None)
+}
+
+/// Run a command like [`run_streaming`], but kill its process tree when
+/// `timeout` elapses. Maintenance actions use this to stay bounded.
+pub fn run_streaming_with_timeout(
+    cmd: &mut Command,
+    out: &mut dyn FnMut(String),
+    timeout: Duration,
+) -> Result<ExitStatus, String> {
+    run_streaming_limited(cmd, out, Some(timeout))
+}
+
+enum End {
+    Exited(std::io::Result<ExitStatus>),
+    Cancelled,
+    TimedOut,
+}
+
+fn timeout_text(timeout: Duration) -> String {
+    if timeout.as_secs() > 0 {
+        format!("timed out after {} s", timeout.as_secs())
+    } else {
+        format!("timed out after {} ms", timeout.as_millis())
+    }
+}
+
+fn run_streaming_limited(
+    cmd: &mut Command,
+    out: &mut dyn FnMut(String),
+    timeout: Option<Duration>,
+) -> Result<ExitStatus, String> {
     if cancel::is_cancelled() {
         return Err("stopped".to_string());
     }
@@ -407,18 +521,167 @@ pub fn run_streaming(cmd: &mut Command, out: &mut dyn FnMut(String)) -> Result<E
         readers.push(std::thread::spawn(move || forward(stderr, &tx)));
     }
     drop(tx);
-    for line in rx {
-        out(line);
+    let deadline = timeout.map(|limit| Instant::now() + limit);
+    let end = loop {
+        if cancel::is_cancelled() {
+            break End::Cancelled;
+        }
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            break End::TimedOut;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break End::Exited(Ok(status)),
+            Ok(None) => {}
+            Err(error) => break End::Exited(Err(error)),
+        }
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(line) => out(line),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    };
+    match &end {
+        End::Cancelled | End::TimedOut => {
+            cancel::kill_tree(pid);
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        End::Exited(Err(_)) => {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        End::Exited(Ok(_)) => {}
     }
-    for reader in readers {
-        let _ = reader.join();
-    }
-    let waited = child.wait();
     cancel::clear_child(pid);
+    // Drain the lines the readers already buffered, but do not wait for
+    // pipe EOF. On Windows a detached grandchild (for example an installer
+    // that launches the freshly installed app) can inherit the stdout and
+    // stderr handles and keep the readers blocked after the command itself
+    // has exited; waiting on the channel kept the job open at 99% after a
+    // successful update. Stop once the lines go quiet.
+    let mut readers_done = false;
+    loop {
+        match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(line) => out(line),
+            Err(mpsc::RecvTimeoutError::Timeout) => break,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                readers_done = true;
+                break;
+            }
+        }
+    }
+    if readers_done {
+        for reader in readers {
+            let _ = reader.join();
+        }
+    }
+    match end {
+        End::Cancelled => Err("stopped".to_string()),
+        End::TimedOut => Err(timeout_text(timeout.unwrap_or_default())),
+        End::Exited(Ok(status)) => {
+            if cancel::is_cancelled() {
+                Err("stopped".to_string())
+            } else {
+                Ok(status)
+            }
+        }
+        End::Exited(Err(error)) => Err(error.to_string()),
+    }
+}
+
+/// Run a command with a hard time limit and return its full output. stdout
+/// and stderr are drained on reader threads so a full pipe cannot deadlock
+/// the wait. The process tree is killed on timeout or Stop; those paths
+/// return `"timed out after N s"` and `"stopped"`.
+pub fn output_with_timeout(
+    cmd: &mut Command,
+    timeout: Duration,
+) -> Result<std::process::Output, String> {
     if cancel::is_cancelled() {
         return Err("stopped".to_string());
     }
-    waited.map_err(|e| e.to_string())
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let pid = child.id();
+    #[cfg(windows)]
+    set_below_normal_priority(&child);
+    cancel::set_child(pid);
+    let read_all = |pipe: Option<Box<dyn Read + Send>>| {
+        pipe.map(|mut pipe| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = pipe.read_to_end(&mut buf);
+                buf
+            })
+        })
+    };
+    let stdout_reader = read_all(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let stderr_reader = read_all(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let deadline = Instant::now() + timeout;
+    let mut timed_out = false;
+    let mut stopped = false;
+    let status = loop {
+        if cancel::is_cancelled() {
+            stopped = true;
+            cancel::kill_tree(pid);
+            let _ = child.kill();
+            let _ = child.wait();
+            break Err("stopped".to_string());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    timed_out = true;
+                    cancel::kill_tree(pid);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break Err(timeout_text(timeout));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(error.to_string());
+            }
+        }
+    };
+    cancel::clear_child(pid);
+    let stdout = stdout_reader
+        .and_then(|reader| reader.join().ok())
+        .unwrap_or_default();
+    let stderr = stderr_reader
+        .and_then(|reader| reader.join().ok())
+        .unwrap_or_default();
+    if stopped || cancel::is_cancelled() {
+        return Err("stopped".to_string());
+    }
+    if timed_out {
+        return Err(timeout_text(timeout));
+    }
+    let status = status?;
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 /// Run a command like [`run_streaming`], but under a restricted token at
@@ -848,6 +1111,12 @@ fn run_streaming_unelevated_windows(
     }
     Ok(ExitStatus::from_raw(code))
 }
+
+/// Time limit for a manager listing command (`list_upgrades`, `list_installed`).
+pub const LIST_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Time limit for winget listing commands, which can refresh its source index.
+pub const WINGET_LIST_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Run `cmd` streaming its output, mapping a non-zero exit to the shared
 /// `exit code {:?}` error text. Managers with custom failure handling (held
@@ -1405,6 +1674,135 @@ mod tests {
     }
 
     #[test]
+    fn refresh_availability_reprobes_manager() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Probe {
+            probes: Arc<AtomicUsize>,
+        }
+        impl super::PackageManager for Probe {
+            fn name(&self) -> &'static str {
+                "pergo-test-probe"
+            }
+            fn is_available(&self) -> bool {
+                self.probes.fetch_add(1, Ordering::SeqCst);
+                true
+            }
+            fn list_upgrades(&self) -> Result<Vec<Package>, String> {
+                Ok(Vec::new())
+            }
+            fn list_installed(&self) -> Result<Vec<Package>, String> {
+                Ok(Vec::new())
+            }
+            fn clear_cache(&self, _out: &mut dyn FnMut(String)) -> Result<bool, String> {
+                Ok(false)
+            }
+            fn uninstall(
+                &self,
+                _pkg: &Package,
+                _out: &mut dyn FnMut(String),
+            ) -> Result<(), String> {
+                Ok(())
+            }
+            fn install(&self, _pkg: &Package, _out: &mut dyn FnMut(String)) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        let probes = Arc::new(AtomicUsize::new(0));
+        let mgr = Probe {
+            probes: probes.clone(),
+        };
+        super::refresh_availability("pergo-test-probe");
+        assert!(super::manager_available(&mgr));
+        assert!(super::manager_available(&mgr));
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+        super::refresh_availability("pergo-test-probe");
+        assert!(super::manager_available(&mgr));
+        assert_eq!(probes.load(Ordering::SeqCst), 2);
+        super::refresh_all_availability();
+        assert!(super::manager_available(&mgr));
+        assert_eq!(probes.load(Ordering::SeqCst), 3);
+        super::refresh_availability("pergo-test-probe");
+    }
+
+    #[test]
+    fn output_with_timeout_reports_output_timeout_and_stop() {
+        use crate::base::cancel::{self, TEST_LOCK};
+        use std::process::Command;
+        use std::time::Duration;
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        cancel::reset();
+        let mut fast = Command::new("cmd");
+        fast.args(["/C", "echo", "hello-timeout"]);
+        let out = super::output_with_timeout(&mut fast, Duration::from_secs(5));
+        assert!(out.is_ok(), "fast command failed: {out:?}");
+        if let Ok(out) = out {
+            assert!(String::from_utf8_lossy(&out.stdout).contains("hello-timeout"));
+        }
+        let mut slow = Command::new("cmd");
+        slow.args(["/C", "ping", "-n", "30", "127.0.0.1"]);
+        let started = std::time::Instant::now();
+        let timed_out = super::output_with_timeout(&mut slow, Duration::from_millis(200));
+        assert_eq!(timed_out.err().as_deref(), Some("timed out after 200 ms"));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        cancel::stop();
+        let mut stopped = Command::new("cmd");
+        stopped.args(["/C", "echo", "never"]);
+        let result = super::output_with_timeout(&mut stopped, Duration::from_secs(5));
+        assert_eq!(result.err().as_deref(), Some("stopped"));
+        cancel::reset();
+    }
+
+    #[test]
+    fn streaming_with_timeout_stops_slow_commands() {
+        use crate::base::cancel::{self, TEST_LOCK};
+        use std::process::Command;
+        use std::time::Duration;
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        cancel::reset();
+        let mut slow = Command::new("cmd");
+        slow.args(["/C", "ping", "-n", "30", "127.0.0.1"]);
+        let started = std::time::Instant::now();
+        let result =
+            super::run_streaming_with_timeout(&mut slow, &mut |_| {}, Duration::from_millis(200));
+        assert_eq!(result.err().as_deref(), Some("timed out after 200 ms"));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        cancel::reset();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn streaming_returns_when_a_grandchild_keeps_pipes_open() {
+        use crate::base::cancel::{self, TEST_LOCK};
+        use std::process::Command;
+        use std::time::{Duration, Instant};
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        cancel::reset();
+        // `start /B` launches a detached ping that inherits the stdout pipe
+        // while the parent cmd exits at once, like an installer that leaves
+        // the freshly installed app running.
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", "echo parent-output & start /B ping -n 5 127.0.0.1"]);
+        let started = Instant::now();
+        let mut lines = Vec::new();
+        let result = super::run_streaming(&mut cmd, &mut |line| lines.push(line));
+        assert!(result.is_ok(), "streaming failed: {result:?}");
+        assert!(lines.iter().any(|line| line == "parent-output"));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "waited for the grandchild: {:?}",
+            started.elapsed()
+        );
+        cancel::reset();
+    }
+
+    #[test]
     fn reads_byte_fraction_and_percent() {
         assert_eq!(
             parse_progress("  ━━━━ 9.7/9.7 MB 15.9 MB/s 0:00:00"),
@@ -1420,5 +1818,285 @@ mod tests {
             parse_progress("Downloading https://example.com/a.whl"),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod option_tests {
+    use super::{
+        MANAGER_NAMES, all_managers, bun, cargo, choco, dotnet, npm, pip, pipx, pnpm, scoop, uv,
+        uvtool, winget, yarn,
+    };
+    use crate::base::model::Package;
+    use crate::base::package_options::PackageOptions;
+
+    fn pkg(source: &str) -> Package {
+        Package {
+            name: "Tool".to_string(),
+            id: "tool".to_string(),
+            current: "1.0.0".to_string(),
+            available: "2.0.0".to_string(),
+            source: source.to_string(),
+            selected: false,
+        }
+    }
+
+    fn cmd_args(cmd: &std::process::Command) -> Vec<String> {
+        cmd.get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    fn full_options(source: &str) -> PackageOptions {
+        PackageOptions {
+            source: source.to_string(),
+            id: "tool".to_string(),
+            version: Some("1.5.0".to_string()),
+            architecture: Some("x64".to_string()),
+            scope: Some("machine".to_string()),
+            location: Some("C:\\Tools".to_string()),
+            install_args: vec!["--one".to_string()],
+            update_args: vec!["--two".to_string()],
+            uninstall_args: vec!["--three".to_string()],
+        }
+    }
+
+    #[test]
+    fn every_manager_declares_capabilities() {
+        let managers = all_managers();
+        assert_eq!(managers.len(), MANAGER_NAMES.len());
+        for (manager, name) in managers.iter().zip(MANAGER_NAMES) {
+            assert_eq!(manager.name(), *name);
+            let caps = manager.capabilities();
+            assert!(
+                caps.architectures
+                    || caps.scopes
+                    || caps.location
+                    || caps.version_on_install
+                    || caps.version_on_update
+                    || caps.custom_install_args
+                    || caps.custom_update_args
+                    || caps.custom_uninstall_args,
+                "{name} has no capabilities"
+            );
+        }
+    }
+
+    #[test]
+    fn default_options_keep_todays_commands() {
+        let opts = PackageOptions::default();
+        let npm_pkg = pkg("npm");
+        assert_eq!(
+            npm::build_install_args(&npm_pkg, &opts, false),
+            ["install", "-g", "tool@2.0.0"]
+        );
+        assert_eq!(
+            npm::build_uninstall_args(&npm_pkg, &opts),
+            ["uninstall", "-g", "tool"]
+        );
+        let pnpm_pkg = pkg("pnpm");
+        assert_eq!(
+            pnpm::build_install_args(&pnpm_pkg, &opts, false),
+            ["add", "-g", "tool@2.0.0"]
+        );
+        assert_eq!(
+            pnpm::build_uninstall_args(&pnpm_pkg, &opts),
+            ["remove", "-g", "tool"]
+        );
+        let yarn_pkg = pkg("yarn");
+        assert_eq!(
+            yarn::build_install_args(&yarn_pkg, &opts, false),
+            ["global", "add", "tool@2.0.0"]
+        );
+        assert_eq!(
+            yarn::build_uninstall_args(&yarn_pkg, &opts),
+            ["global", "remove", "tool"]
+        );
+        let bun_pkg = pkg("bun");
+        assert_eq!(
+            bun::build_install_args(&bun_pkg, &opts, false),
+            ["add", "-g", "tool@2.0.0"]
+        );
+        assert_eq!(
+            bun::build_uninstall_args(&bun_pkg, &opts),
+            ["remove", "-g", "tool"]
+        );
+        let native_pip = pkg("pip");
+        assert_eq!(
+            pip::build_install_args(&native_pip, &opts, false),
+            ["install", "tool==2.0.0"]
+        );
+        assert_eq!(
+            pip::build_install_args(&native_pip, &opts, true),
+            ["install", "--upgrade", "tool==2.0.0"]
+        );
+        assert_eq!(
+            pip::build_uninstall_args(&native_pip, &opts),
+            ["uninstall", "-y", "tool"]
+        );
+        let uv_pkg = pkg("uv");
+        assert_eq!(
+            uv::build_install_args(&uv_pkg, &opts, false),
+            ["pip", "install", "tool==2.0.0"]
+        );
+        assert_eq!(
+            uv::build_uninstall_args(&uv_pkg, &opts),
+            ["pip", "uninstall", "tool"]
+        );
+        let standalone = pkg("pipx");
+        assert_eq!(
+            pipx::build_install_args(&standalone, &opts, false),
+            ["install", "--force", "tool==2.0.0"]
+        );
+        assert_eq!(
+            pipx::build_install_args(&standalone, &opts, true),
+            ["install", "--force", "tool==2.0.0"]
+        );
+        assert_eq!(
+            pipx::build_uninstall_args(&standalone, &opts),
+            ["uninstall", "tool"]
+        );
+        let uvtool_pkg = pkg("uvtool");
+        assert_eq!(
+            uvtool::build_install_args(&uvtool_pkg, &opts),
+            ["tool", "install", "--force", "tool==2.0.0"]
+        );
+        assert_eq!(
+            uvtool::build_upgrade_args(&uvtool_pkg, &opts),
+            ["tool", "upgrade", "tool"]
+        );
+        assert_eq!(
+            uvtool::build_uninstall_args(&uvtool_pkg, &opts),
+            ["tool", "uninstall", "tool"]
+        );
+        let dotnet_pkg = pkg("dotnet");
+        assert_eq!(
+            dotnet::build_install_args(&dotnet_pkg, &opts, false),
+            ["tool", "install", "-g", "tool", "--version", "2.0.0"]
+        );
+        assert_eq!(
+            dotnet::build_install_args(&dotnet_pkg, &opts, true),
+            ["tool", "update", "-g", "tool", "--version", "2.0.0"]
+        );
+        assert_eq!(
+            dotnet::build_uninstall_args(&dotnet_pkg, &opts),
+            ["tool", "uninstall", "-g", "tool"]
+        );
+        let cargo_pkg = pkg("cargo");
+        assert_eq!(
+            cargo::build_install_args(&cargo_pkg, &opts, false),
+            ["install", "--force", "tool@2.0.0"]
+        );
+        assert_eq!(
+            cargo::build_uninstall_args(&cargo_pkg, &opts),
+            ["uninstall", "tool"]
+        );
+        let choco_pkg = pkg("choco");
+        assert_eq!(
+            choco::build_args("install", &choco_pkg, &opts),
+            ["install", "tool", "-y"]
+        );
+        assert_eq!(
+            choco::build_args("upgrade", &choco_pkg, &opts),
+            ["upgrade", "tool", "-y"]
+        );
+        assert_eq!(
+            choco::build_args("uninstall", &choco_pkg, &opts),
+            ["uninstall", "tool", "-y"]
+        );
+        let scoop_pkg = pkg("scoop");
+        assert_eq!(
+            scoop::build_args("install", &scoop_pkg, &opts),
+            ["/c", "scoop", "install", "tool"]
+        );
+        assert_eq!(
+            scoop::build_args("update", &scoop_pkg, &opts),
+            ["/c", "scoop", "update", "tool"]
+        );
+        let winget_pkg = pkg("winget");
+        let install = cmd_args(&winget::install_command(&winget_pkg, &opts));
+        assert!(install.windows(2).any(|w| w == ["--version", "2.0.0"]));
+        assert!(!install.iter().any(|arg| arg == "--scope"));
+        let upgrade = cmd_args(&winget::upgrade_command(&winget_pkg, false, &opts));
+        assert!(!upgrade.iter().any(|arg| arg == "--version"));
+    }
+
+    #[test]
+    fn options_change_supported_arguments() {
+        let npm_pkg = pkg("npm");
+        let opts = full_options("npm");
+        assert_eq!(
+            npm::build_install_args(&npm_pkg, &opts, false),
+            ["install", "-g", "tool@1.5.0", "--one"]
+        );
+        assert_eq!(
+            npm::build_install_args(&npm_pkg, &opts, true),
+            ["install", "-g", "tool@1.5.0", "--two"]
+        );
+        assert_eq!(
+            npm::build_uninstall_args(&npm_pkg, &opts),
+            ["uninstall", "-g", "tool", "--three"]
+        );
+        let pip_pkg = pkg("pip");
+        let pip_opts = full_options("pip");
+        assert_eq!(
+            pip::build_install_args(&pip_pkg, &pip_opts, false),
+            ["install", "tool==1.5.0", "--one"]
+        );
+        let uvtool_pkg = pkg("uvtool");
+        let uv_opts = full_options("uvtool");
+        assert_eq!(
+            uvtool::build_force_update_args(&uvtool_pkg, &uv_opts),
+            ["tool", "install", "--force", "tool==1.5.0", "--two"]
+        );
+        assert_eq!(
+            uvtool::build_upgrade_args(&uvtool_pkg, &uv_opts),
+            ["tool", "upgrade", "tool", "--two"]
+        );
+        let dotnet_pkg = pkg("dotnet");
+        let dotnet_opts = full_options("dotnet");
+        assert_eq!(
+            dotnet::build_install_args(&dotnet_pkg, &dotnet_opts, true),
+            [
+                "tool",
+                "update",
+                "-g",
+                "tool",
+                "--version",
+                "1.5.0",
+                "--two"
+            ]
+        );
+        let cargo_pkg = pkg("cargo");
+        let cargo_opts = full_options("cargo");
+        assert_eq!(
+            cargo::build_install_args(&cargo_pkg, &cargo_opts, false),
+            [
+                "install",
+                "--force",
+                "--root",
+                "C:\\Tools",
+                "tool@1.5.0",
+                "--one"
+            ]
+        );
+        assert_eq!(
+            cargo::build_uninstall_args(&cargo_pkg, &cargo_opts),
+            ["uninstall", "--root", "C:\\Tools", "tool", "--three"]
+        );
+        let winget_pkg = pkg("winget");
+        let winget_opts = full_options("winget");
+        let install = cmd_args(&winget::install_command(&winget_pkg, &winget_opts));
+        assert!(install.windows(2).any(|w| w == ["--architecture", "x64"]));
+        assert!(install.windows(2).any(|w| w == ["--scope", "machine"]));
+        assert!(install.windows(2).any(|w| w == ["--location", "C:\\Tools"]));
+        assert_eq!(install.last().map(String::as_str), Some("--one"));
+        let uninstall = cmd_args(&winget::uninstall_command(&winget_pkg, false, &winget_opts));
+        assert_eq!(uninstall.last().map(String::as_str), Some("--three"));
+        assert!(!uninstall.iter().any(|arg| arg == "--scope"));
+        let npm_opts = full_options("npm");
+        let plain = npm::build_install_args(&npm_pkg, &PackageOptions::default(), false);
+        assert_eq!(plain.len(), 3);
+        assert!(npm_opts.architecture.is_some());
     }
 }

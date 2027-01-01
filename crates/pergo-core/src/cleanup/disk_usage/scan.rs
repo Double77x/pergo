@@ -789,6 +789,11 @@ mod tests {
             .unwrap_or_else(|| panic!("deep.bin resolves"));
         assert_eq!(tree.name(deep), "deep.bin");
         assert_eq!(tree.resolve_path(&root), Some(0));
+        // Windows paths compare case-insensitively, including the root.
+        let upper_root = PathBuf::from(root.to_string_lossy().to_uppercase());
+        assert_eq!(tree.resolve_path(&upper_root), Some(0));
+        let upper_deep = upper_root.join("ALPHA/Nested/DEEP.bin");
+        assert_eq!(tree.resolve_path(&upper_deep), Some(deep));
         assert_eq!(tree.resolve_path(&root.join("alpha/missing.bin")), None);
         assert_eq!(tree.resolve_path(&root.join("../outside.bin")), None);
         let _ = std::fs::remove_dir_all(&root);

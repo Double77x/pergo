@@ -738,14 +738,20 @@ pub fn parse_command_line(cmd: &str) -> (String, Vec<String>) {
     if let Some(rest) = cmd.strip_prefix('"')
         && let Some(end) = rest.find('"')
     {
-        return (rest[..end].to_string(), split_args(&rest[end + 1..]));
+        return (
+            rest[..end].to_string(),
+            split_command_args(&rest[end + 1..]),
+        );
     }
     let lower = cmd.to_ascii_lowercase();
     if let Some(pos) = lower.find(".exe") {
         let end = pos + 4;
-        return (cmd[..end].trim().to_string(), split_args(&cmd[end..]));
+        return (
+            cmd[..end].trim().to_string(),
+            split_command_args(&cmd[end..]),
+        );
     }
-    let mut parts = split_args(cmd);
+    let mut parts = split_command_args(cmd);
     if parts.is_empty() {
         return (cmd.to_string(), Vec::new());
     }
@@ -753,7 +759,7 @@ pub fn parse_command_line(cmd: &str) -> (String, Vec<String>) {
     (exe, parts)
 }
 
-fn split_args(text: &str) -> Vec<String> {
+fn split_command_args(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quoted = false;
@@ -1234,6 +1240,64 @@ fn write_json_file(dest: &Path, write: impl FnOnce(std::fs::File) -> bool) -> bo
     commit_atomic_file(&temp, dest).is_ok()
 }
 
+/// Split an argument text into tokens with Windows-style double quotes.
+/// Whitespace separates tokens; `"..."` keeps spaces; `\"` is a literal
+/// quote. Control characters and unbalanced quotes are errors.
+pub fn split_args(text: &str) -> Result<Vec<String>, String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut has_token = false;
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch.is_control() {
+            return Err("Arguments cannot contain control characters.".to_string());
+        }
+        match ch {
+            '"' => {
+                in_quotes = !in_quotes;
+                has_token = true;
+            }
+            '\\' if chars.peek() == Some(&'"') => {
+                chars.next();
+                current.push('"');
+                has_token = true;
+            }
+            c if c.is_whitespace() && !in_quotes => {
+                if has_token {
+                    args.push(std::mem::take(&mut current));
+                    has_token = false;
+                }
+            }
+            c => {
+                current.push(c);
+                has_token = true;
+            }
+        }
+    }
+    if in_quotes {
+        return Err("Arguments have an unbalanced quote.".to_string());
+    }
+    if has_token {
+        args.push(current);
+    }
+    Ok(args)
+}
+
+/// Join argument tokens back into the text form [`split_args`] accepts.
+pub fn join_args(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| {
+            if arg.is_empty() || arg.chars().any(|c| c.is_whitespace() || c == '"') {
+                format!("\"{}\"", arg.replace('"', "\\\""))
+            } else {
+                arg.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1517,5 +1581,40 @@ mod tests {
         assert_eq!(date_label("unknown"), "");
         assert_eq!(date_label("20245126"), "");
         assert_eq!(date_label(""), "");
+    }
+}
+
+#[cfg(test)]
+mod arg_tests {
+    use super::{join_args, split_args};
+
+    #[test]
+    fn splits_quotes_and_escapes() {
+        assert_eq!(
+            split_args("--one  --two=\"a b\""),
+            Ok(vec!["--one".to_string(), "--two=a b".to_string()])
+        );
+        assert_eq!(
+            split_args(r#"--msg="say \"hi\"""#),
+            Ok(vec![r#"--msg=say "hi""#.to_string()])
+        );
+        assert_eq!(split_args("   "), Ok(Vec::new()));
+        assert_eq!(
+            split_args("\"\" --x"),
+            Ok(vec![String::new(), "--x".to_string()])
+        );
+        assert!(split_args("--bad \"open").is_err());
+        assert!(split_args("--bad\narg").is_err());
+    }
+
+    #[test]
+    fn joins_arguments_round_trip() {
+        let args = vec![
+            "--one".to_string(),
+            "two words".to_string(),
+            "say \"hi\"".to_string(),
+        ];
+        let text = join_args(&args);
+        assert_eq!(split_args(&text), Ok(args));
     }
 }

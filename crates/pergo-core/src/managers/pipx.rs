@@ -1,10 +1,15 @@
 use crate::base::model::Package;
-use crate::managers::{PackageManager, command, map_parallel, pin_eq, pypi_latest, run_checked};
+use crate::base::package_options::PackageOptions;
+use crate::managers::{
+    Capabilities, LIST_TIMEOUT, PackageManager, command, map_parallel, output_with_timeout, pin_eq,
+    pypi_latest, run_checked,
+};
 use serde_json::Value;
 
 pub struct Pipx;
 
 /// Exact install spec: `name==version` when a version is known.
+#[cfg(test)]
 fn pipx_spec(pkg: &Package) -> String {
     pin_eq(&pkg.id, &pkg.available)
 }
@@ -53,10 +58,9 @@ impl PackageManager for Pipx {
         "pipx"
     }
     fn list_installed(&self) -> Result<Vec<Package>, String> {
-        let out = command("pipx")
-            .args(["list", "--json"])
-            .output()
-            .map_err(|e| e.to_string())?;
+        let mut cmd = command("pipx");
+        cmd.args(["list", "--json"]);
+        let out = output_with_timeout(&mut cmd, LIST_TIMEOUT)?;
         let text = String::from_utf8_lossy(&out.stdout);
         Ok(parse_pipx_list(&text))
     }
@@ -79,32 +83,76 @@ impl PackageManager for Pipx {
     fn clear_cache(&self, _out: &mut dyn FnMut(String)) -> Result<bool, String> {
         Ok(false)
     }
+    fn capabilities(&self) -> Capabilities {
+        super::js_capabilities()
+    }
     fn upgrade(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        // Pergo installs pipx apps with an exact `==` pin, which pipx
-        // upgrade honours, so upgrade by force-reinstalling at the exact
-        // new version (mirroring cargo). Without a known target version,
-        // fall back to pipx's own upgrade.
-        if pkg.available.trim().is_empty() {
-            let mut cmd = command("pipx");
-            cmd.args(["upgrade", &pkg.id]);
-            run_checked(&mut cmd, out)
-        } else {
-            self.install(pkg, out)
-        }
+        self.upgrade_with(pkg, &PackageOptions::default(), out)
+    }
+    fn upgrade_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        let mut cmd = command("pipx");
+        cmd.args(build_install_args(pkg, opts, true));
+        run_checked(&mut cmd, out)
     }
     fn install(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
-        // The user picked this app in Install search, so an existing
-        // pipx install of it is replaced rather than refused.
-        let spec = pipx_spec(pkg);
+        self.install_with(pkg, &PackageOptions::default(), out)
+    }
+    fn install_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
         let mut cmd = command("pipx");
-        cmd.args(["install", "--force", &spec]);
+        cmd.args(build_install_args(pkg, opts, false));
         run_checked(&mut cmd, out)
     }
     fn uninstall(&self, pkg: &Package, out: &mut dyn FnMut(String)) -> Result<(), String> {
+        self.uninstall_with(pkg, &PackageOptions::default(), out)
+    }
+    fn uninstall_with(
+        &self,
+        pkg: &Package,
+        opts: &PackageOptions,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
         let mut cmd = command("pipx");
-        cmd.args(["uninstall", &pkg.id]);
+        cmd.args(build_uninstall_args(pkg, opts));
         run_checked(&mut cmd, out)
     }
+}
+
+pub(super) fn build_install_args(
+    pkg: &Package,
+    opts: &PackageOptions,
+    upgrade: bool,
+) -> Vec<String> {
+    let version = opts.version.as_deref().unwrap_or(&pkg.available);
+    if upgrade && version.trim().is_empty() {
+        let mut args = vec!["upgrade".to_string(), pkg.id.clone()];
+        args.extend(opts.update_args.iter().cloned());
+        return args;
+    }
+    let spec = pin_eq(&pkg.id, version);
+    let extra = if upgrade {
+        &opts.update_args
+    } else {
+        &opts.install_args
+    };
+    let mut args = vec!["install".to_string(), "--force".to_string(), spec];
+    args.extend(extra.iter().cloned());
+    args
+}
+
+pub(super) fn build_uninstall_args(pkg: &Package, opts: &PackageOptions) -> Vec<String> {
+    let mut args = vec!["uninstall".to_string(), pkg.id.clone()];
+    args.extend(opts.uninstall_args.iter().cloned());
+    args
 }
 
 #[cfg(test)]

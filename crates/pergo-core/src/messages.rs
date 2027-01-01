@@ -54,7 +54,11 @@ pub enum AppMsg {
         total: usize,
     },
     Packages(Vec<Package>),
-    ScanError(String),
+    /// A manager listing failed for one source.
+    ScanError {
+        source: String,
+        error: String,
+    },
     ScanDone,
     /// Release date and extra metadata for one package.
     ReleaseInfo {
@@ -200,31 +204,66 @@ pub enum AppMsg {
     /// A batch of extracted icons as `(key, PNG bytes)`.
     ProgramIcons(Vec<(String, Vec<u8>)>),
     UpdateProgress(String),
+    /// Progress of one running job: `done` of `total` steps or items.
+    JobProgress {
+        job_id: u64,
+        done: usize,
+        total: usize,
+    },
     /// A package in the running job changed state or reported progress.
     UpdateItem {
+        job_id: u64,
         source: String,
         id: String,
         state: ItemState,
     },
     /// A package was updated or uninstalled successfully.
     Updated {
+        job_id: u64,
         source: String,
         id: String,
     },
     /// A winget upgrade failed because the new version uses a different
     /// install method. The GUI offers to uninstall and reinstall instead.
     InstallerTypeChanged {
+        job_id: u64,
         pkg: Package,
     },
     /// A reinstall could not uninstall the old version (removal is
     /// blocked) nor install over it, so the GUI hides the package from
     /// updates instead of failing on it every scan.
     AutoHidePackage {
+        job_id: u64,
         pkg: Package,
     },
     UpdateFinished {
+        job_id: u64,
         ok: usize,
         fail: usize,
+    },
+    /// A finished job was written to the operation history store.
+    HistoryRecorded,
+    /// One availability Check probe finished for a manager.
+    ManagerChecked {
+        manager: String,
+        available: bool,
+    },
+    /// A failed operation was saved to retry after a Windows restart.
+    RetryQueued {
+        label: String,
+    },
+    /// A manager maintenance action finished on a background thread.
+    MaintenanceDone {
+        action: String,
+        label: String,
+        manager: String,
+        result: Result<(), String>,
+    },
+    /// Result of listing a package's versions for the options modal.
+    PackageVersions {
+        source: String,
+        id: String,
+        result: Result<Vec<String>, String>,
     },
     /// Result of checking GitHub Releases for a newer Pergo version.
     AppUpdate(Result<AppRelease, String>),

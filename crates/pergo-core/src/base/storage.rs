@@ -15,7 +15,7 @@ const REG_KEY: &str = "Software\\Pergo";
 const REG_VALUE: &str = "DataDir";
 
 /// Files and folders that live in the data folder.
-const DATA_ITEMS: [&str; 8] = [
+const DATA_ITEMS: [&str; 11] = [
     "pergo.config.json",
     "backups",
     "logs",
@@ -23,6 +23,9 @@ const DATA_ITEMS: [&str; 8] = [
     "cache.json",
     "release-cache.json",
     "uninstalled.json",
+    "history.json",
+    "manager-health.json",
+    "retry-after-restart.json",
     "icons",
 ];
 
@@ -237,6 +240,9 @@ mod tests {
             (old.join("cache.json"), "[]"),
             (old.join("release-cache.json"), "{}"),
             (old.join("uninstalled.json"), "{}"),
+            (old.join("history.json"), "{}"),
+            (old.join("manager-health.json"), "{}"),
+            (old.join("retry-after-restart.json"), "{}"),
             (old.join("backups").join("a.reg"), "reg"),
             (old.join("logs").join("session.log"), "log"),
             (old.join("themes").join("theme.json"), "{}"),
@@ -246,8 +252,11 @@ mod tests {
         }
         assert!(std::fs::create_dir_all(&target).is_ok());
         let moved = move_items(&old, &target).map(|v| v.len());
-        assert_eq!(moved, Ok(8));
+        assert_eq!(moved, Ok(11));
         assert!(target.join("pergo.config.json").is_file());
+        assert!(target.join("history.json").is_file());
+        assert!(target.join("manager-health.json").is_file());
+        assert!(target.join("retry-after-restart.json").is_file());
         assert!(target.join("backups").join("a.reg").is_file());
         assert!(target.join("logs").join("session.log").is_file());
         assert!(target.join("themes").join("theme.json").is_file());
