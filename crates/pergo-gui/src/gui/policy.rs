@@ -11,6 +11,7 @@ use pergo_core::base::model::Package;
 use pergo_core::base::util;
 use pergo_core::messages::Mode;
 use pergo_core::sources::release::{self, ReleaseInfo, info_key};
+use pergo_core::sources::update_rules;
 
 impl PergoApp {
     fn release_age_days(&self, p: &Package) -> Option<i64> {
@@ -27,9 +28,10 @@ impl PergoApp {
             && release::is_too_new(self.release_age_days(p), self.config.min_release_age_days)
     }
 
-    /// True when a package is visible in Updates and not held by the age policy.
+    /// True when a package is visible in Updates: no saved rule holds it
+    /// and the age policy does not block it.
     pub(in crate::gui) fn is_upgrade_allowed(&self, p: &Package) -> bool {
-        !self.config.is_hidden(&p.source, &p.id) && !self.age_policy_blocked(p)
+        update_rules::held_in_config(&self.config, p).is_none() && !self.age_policy_blocked(p)
     }
 
     /// True when a package is selected and allowed to update.
@@ -37,11 +39,22 @@ impl PergoApp {
         p.selected && self.is_upgrade_allowed(p)
     }
 
-    /// Upgrades hidden or blocked from updates by the age policy.
+    /// Upgrades held by a saved Hide, Skip version, or Skip major rule.
+    pub(super) fn rule_held_count(&self) -> usize {
+        self.packages
+            .iter()
+            .filter(|p| update_rules::held_in_config(&self.config, p).is_some())
+            .count()
+    }
+
+    /// Upgrades blocked from updates by the age policy (not by a saved rule).
     pub(super) fn held_upgrade_count(&self) -> usize {
         self.packages
             .iter()
-            .filter(|p| !self.config.is_hidden(&p.source, &p.id) && self.age_policy_blocked(p))
+            .filter(|p| {
+                update_rules::held_in_config(&self.config, p).is_none()
+                    && self.age_policy_blocked(p)
+            })
             .count()
     }
 
@@ -51,16 +64,21 @@ impl PergoApp {
             return;
         }
         let allowed = self.visible_upgrade_count();
+        let skipped = self.rule_held_count();
         let held = self.held_upgrade_count();
-        self.status = if held > 0 {
-            format!(
-                "{} upgrades available, {} held by age policy.",
-                util::format_count(allowed),
-                util::format_count(held)
-            )
-        } else {
-            format!("{} upgrades available.", util::format_count(allowed))
-        };
+        let mut status = format!("{} upgrades available", util::format_count(allowed));
+        if skipped > 0 {
+            status.push_str(", ");
+            status.push_str(&util::format_count(skipped));
+            status.push_str(" skipped");
+        }
+        if held > 0 {
+            status.push_str(", ");
+            status.push_str(&util::format_count(held));
+            status.push_str(" held by age policy");
+        }
+        status.push('.');
+        self.status = status;
     }
 
     /// Apply release metadata and unselect the row if the policy now blocks

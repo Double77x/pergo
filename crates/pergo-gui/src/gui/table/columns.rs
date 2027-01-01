@@ -28,6 +28,7 @@ pub(in crate::gui) enum Column {
     Files,
     Path,
     Released,
+    Rule,
 }
 
 impl Column {
@@ -59,6 +60,7 @@ impl Column {
             "files" => Self::Files,
             "path" => Self::Path,
             "released" => Self::Released,
+            "rule" => Self::Rule,
             _ => return None,
         })
     }
@@ -91,6 +93,7 @@ impl Column {
             Self::Files => "files",
             Self::Path => "path",
             Self::Released => "released",
+            Self::Rule => "rule",
         }
     }
 
@@ -122,6 +125,7 @@ impl Column {
             Self::Files => "Files",
             Self::Path => "Path",
             Self::Released => "Released",
+            Self::Rule => "Rule",
         }
     }
 
@@ -144,6 +148,7 @@ impl Column {
             Self::Account => 130.0,
             Self::Command => 260.0,
             Self::Details => 320.0,
+            Self::Rule => 120.0,
         }
     }
 
@@ -159,7 +164,7 @@ impl Column {
             | Self::Description
             | Self::Account
             | Self::Id => 90.0,
-            Self::Publisher | Self::Scope | Self::Type | Self::Installer => 70.0,
+            Self::Publisher | Self::Scope | Self::Type | Self::Installer | Self::Rule => 70.0,
             Self::Website | Self::Status => 80.0,
             Self::Version | Self::Start => 56.0,
             Self::Size | Self::Arch | Self::Files => 52.0,
@@ -201,6 +206,7 @@ mod tests {
             Column::Files,
             Column::Path,
             Column::Released,
+            Column::Rule,
         ];
         for col in all {
             assert_eq!(Column::from_key(col.key()), Some(col));

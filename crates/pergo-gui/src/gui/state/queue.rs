@@ -1,13 +1,134 @@
 //! Action queue and shared busy/log helpers.
 
 use super::super::log_format::{LogKind, LogLine};
-use super::super::{Modal, PergoApp, QueuedAction, QueuedKind};
+use super::super::{JobItem, JobKind, Modal, PergoApp, QueuedAction, QueuedKind};
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
 use pergo_core::base::model::Package;
 use pergo_core::messages::{ItemState, Mode};
 use pergo_core::sources::runtimes::RuntimeAction;
 use std::io::Write as _;
+
+/// Resources one queued action locks. Two actions that lock the same
+/// package, manager, disk, or registry never run at the same time.
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ResourceSet {
+    pub(crate) packages: Vec<(String, String)>,
+    pub(crate) managers: Vec<String>,
+    pub(crate) disk: bool,
+    pub(crate) registry: bool,
+}
+
+fn lock_package(set: &mut ResourceSet, source: &str, id: &str) {
+    let pair = (source.to_string(), id.to_string());
+    if !set.packages.contains(&pair) {
+        set.packages.push(pair);
+    }
+    lock_manager(set, source);
+}
+
+fn lock_manager(set: &mut ResourceSet, manager: &str) {
+    if !set.managers.iter().any(|existing| existing == manager) {
+        set.managers.push(manager.to_string());
+    }
+}
+
+/// Lock set for one queued action kind.
+pub(crate) fn resources_of(kind: &QueuedKind) -> ResourceSet {
+    let mut set = ResourceSet::default();
+    match kind {
+        QueuedKind::Update(pkgs) => {
+            for pkg in pkgs {
+                lock_package(&mut set, &pkg.source, &pkg.id);
+            }
+        }
+        QueuedKind::UninstallPackage(pkg) => lock_package(&mut set, &pkg.source, &pkg.id),
+        QueuedKind::UninstallInstalled(items) => {
+            for item in items {
+                lock_package(&mut set, &item.source, &item.id);
+            }
+        }
+        QueuedKind::InstallOne(candidate) => {
+            lock_package(&mut set, &candidate.source, &candidate.id);
+        }
+        QueuedKind::SwapManager { item, target } => {
+            lock_package(&mut set, &item.source, &item.id);
+            lock_manager(&mut set, target);
+        }
+        QueuedKind::ClearCaches { names, .. } => {
+            for name in names {
+                lock_manager(&mut set, name);
+            }
+        }
+        QueuedKind::Runtime { tool, .. } => lock_manager(&mut set, tool),
+        QueuedKind::CleanerClean { .. }
+        | QueuedKind::FreeSpace(_)
+        | QueuedKind::LeftoverDelete(_)
+        | QueuedKind::UnrecoverableDelete(_)
+        | QueuedKind::DiskDelete { .. } => set.disk = true,
+        QueuedKind::AutorunRun(_)
+        | QueuedKind::AutorunRemove(_)
+        | QueuedKind::AutorunService { .. }
+        | QueuedKind::BrokenDelete(_) => set.registry = true,
+        QueuedKind::Tool(_) => {
+            set.disk = true;
+            set.registry = true;
+        }
+    }
+    set
+}
+
+/// Fallback locks for jobs started outside the queue dispatcher.
+pub(crate) fn fallback_resources(kind: JobKind, items: &[JobItem]) -> ResourceSet {
+    let mut set = ResourceSet::default();
+    for item in items {
+        lock_package(&mut set, &item.source, &item.id);
+    }
+    match kind {
+        JobKind::Cleaner
+        | JobKind::FreeSpace
+        | JobKind::LeftoverDelete
+        | JobKind::Unrecoverable
+        | JobKind::DiskDelete
+        | JobKind::DiskDeletePermanent => set.disk = true,
+        JobKind::Autorun | JobKind::BrokenDelete => set.registry = true,
+        JobKind::Tool => {
+            set.disk = true;
+            set.registry = true;
+        }
+        _ => {}
+    }
+    set
+}
+
+/// True when two lock sets share a package, manager, disk, or registry.
+pub(crate) fn conflicts(a: &ResourceSet, b: &ResourceSet) -> bool {
+    a.disk && b.disk
+        || a.registry && b.registry
+        || a.packages
+            .iter()
+            .any(|package| b.packages.contains(package))
+        || a.managers
+            .iter()
+            .any(|manager| b.managers.contains(manager))
+}
+
+/// Index of the first queued action that can start now: capacity available
+/// and no lock conflict with a running job. FIFO except skipped blocked
+/// entries. With capacity 1 and nothing running this is the head.
+pub(crate) fn pick_next_compatible(
+    queue: &[QueuedAction],
+    running: &[ResourceSet],
+    capacity: usize,
+) -> Option<usize> {
+    if capacity == 0 || running.len() >= capacity {
+        return None;
+    }
+    queue.iter().position(|action| {
+        let resources = resources_of(&action.kind);
+        !running.iter().any(|active| conflicts(&resources, active))
+    })
+}
 
 /// Visible log lines kept in memory for the log card.
 const VISIBLE_LOG_LIMIT: usize = 600;
@@ -98,7 +219,7 @@ fn runtime_action_specs(action: &RuntimeAction) -> Vec<&str> {
 impl PergoApp {
     /// True while a destructive job or a scan in another view runs.
     pub(in crate::gui) fn is_busy(&self) -> bool {
-        self.mode == Mode::Updating || self.busy.is_some()
+        self.mode == Mode::Updating || self.busy.is_some() || !self.running_jobs.is_empty()
     }
 
     /// Set the status line and add the same text to the log.
@@ -500,15 +621,27 @@ impl PergoApp {
                 fresh.push(queued);
             }
         }
-        let mut actions = fresh.into_iter();
-        if !(self.queue_paused || !self.queue.is_empty() || self.queue_busy())
-            && let Some(first) = actions.next()
-        {
-            self.dispatch_queued(first, cx);
+        for queued in fresh {
+            let capacity = self.config.max_parallel_operations.max(1) as usize;
+            let running: Vec<ResourceSet> = self
+                .running_jobs
+                .iter()
+                .map(|job| job.resources.clone())
+                .collect();
+            let resources = resources_of(&queued.kind);
+            let can_start = !self.queue_paused
+                && self.queue.is_empty()
+                && running.len() < capacity
+                && !running.iter().any(|active| conflicts(&resources, active));
+            if can_start {
+                self.dispatch_queued(queued, cx);
+            } else {
+                self.push_log(format!("Queued: {}", queued.label));
+                self.queue.push(queued);
+            }
         }
-        for queued in actions {
-            self.push_log(format!("Queued: {}", queued.label));
-            self.queue.push(queued);
+        if !self.queue_paused {
+            self.maybe_start_next_queued(cx);
         }
         cx.notify();
     }
@@ -517,11 +650,15 @@ impl PergoApp {
     /// running in the current job.
     fn action_already_queued(&self, action: &QueuedAction) -> bool {
         let running = |source: &str, id: &str| {
-            self.job_items.iter().any(|job| {
-                job.source == source
-                    && job.id == id
-                    && matches!(job.state, ItemState::Running(_) | ItemState::Pending)
-            })
+            self.running_jobs
+                .iter()
+                .flat_map(|job| job.items.iter())
+                .chain(self.job_items.iter())
+                .any(|job| {
+                    job.source == source
+                        && job.id == id
+                        && matches!(job.state, ItemState::Running(_) | ItemState::Pending)
+                })
         };
         match &action.kind {
             QueuedKind::Update(pkgs) => pkgs.iter().any(|pkg| {
@@ -662,17 +799,29 @@ impl PergoApp {
         cx.notify();
     }
 
-    /// Start the next queued action when the app is idle and not paused.
+    /// Start queued actions while capacity and resource locks allow.
     pub(in crate::gui) fn maybe_start_next_queued(&mut self, cx: &mut Context<Self>) {
-        if self.queue_paused || self.queue.is_empty() || self.queue_busy() {
+        if self.queue_paused || self.queue.is_empty() {
             return;
         }
-        let action = self.queue.remove(0);
-        self.push_log(format!("Running queued: {}", action.label));
-        self.dispatch_queued(action, cx);
+        let capacity = self.config.max_parallel_operations.max(1) as usize;
+        loop {
+            let running: Vec<ResourceSet> = self
+                .running_jobs
+                .iter()
+                .map(|job| job.resources.clone())
+                .collect();
+            let Some(index) = pick_next_compatible(&self.queue, &running, capacity) else {
+                break;
+            };
+            let action = self.queue.remove(index);
+            self.push_log(format!("Running queued: {}", action.label));
+            self.dispatch_queued(action, cx);
+        }
     }
 
     fn dispatch_queued(&mut self, action: QueuedAction, cx: &mut Context<Self>) {
+        self.dispatch_resources = Some(resources_of(&action.kind));
         match action.kind {
             QueuedKind::Update(pkgs) => self.start_update_packages(pkgs),
             QueuedKind::UninstallPackage(pkg) => self.start_uninstall_package(pkg),
@@ -682,7 +831,7 @@ impl PergoApp {
             QueuedKind::ClearCaches { names, groups } => {
                 self.start_clear_caches(names, groups, cx);
             }
-            QueuedKind::InstallOne(candidate) => self.do_install(&candidate, cx),
+            QueuedKind::InstallOne(candidate) => self.start_install_candidate(&candidate, cx),
             QueuedKind::CleanerClean { kind, items } => {
                 self.start_cleaner_clean_items(kind, items, cx);
             }
@@ -736,7 +885,10 @@ impl Drop for PergoApp {
 #[cfg(test)]
 mod tests {
     use super::super::super::{QueuedAction, QueuedKind};
-    use super::{log_at_bottom, queued_actions_overlap, runtime_action_specs};
+    use super::{
+        conflicts, log_at_bottom, pick_next_compatible, queued_actions_overlap, resources_of,
+        runtime_action_specs,
+    };
     use pergo_core::base::model::Package;
     use pergo_core::sources::runtimes::RuntimeAction;
 
@@ -842,6 +994,77 @@ mod tests {
         assert_eq!(
             runtime_action_specs(&RuntimeAction::SetDefault("stable".to_string())),
             vec!["stable"]
+        );
+    }
+
+    fn pkg_action(source: &str, id: &str) -> QueuedAction {
+        QueuedAction {
+            label: format!("Update {id}"),
+            kind: QueuedKind::Update(vec![Package {
+                source: source.to_string(),
+                ..pkg(id)
+            }]),
+        }
+    }
+
+    #[test]
+    fn resources_conflict_by_manager_package_disk_and_registry() {
+        let winget_a = resources_of(&pkg_action("winget", "Git.Git").kind);
+        let winget_b = resources_of(&pkg_action("winget", "Node.Node").kind);
+        let npm = resources_of(&pkg_action("npm", "typescript").kind);
+        assert!(conflicts(&winget_a, &winget_b));
+        assert!(!conflicts(&winget_a, &npm));
+
+        let disk = resources_of(&QueuedKind::LeftoverDelete(Vec::new()));
+        let disk_two = resources_of(&QueuedKind::FreeSpace(Vec::new()));
+        assert!(conflicts(&disk, &disk_two));
+        assert!(!conflicts(&disk, &npm));
+
+        let registry = resources_of(&QueuedKind::BrokenDelete(Vec::new()));
+        let registry_two = resources_of(&QueuedKind::AutorunRun(Vec::new()));
+        assert!(conflicts(&registry, &registry_two));
+        assert!(!conflicts(&registry, &npm));
+
+        let swap = resources_of(&QueuedKind::SwapManager {
+            item: Box::new(pergo_core::base::model::InstalledItem {
+                source: "npm".to_string(),
+                id: "typescript".to_string(),
+                ..pergo_core::base::model::InstalledItem::default()
+            }),
+            target: "pnpm".to_string(),
+        });
+        assert!(conflicts(
+            &swap,
+            &resources_of(&pkg_action("npm", "ty").kind)
+        ));
+        assert!(conflicts(
+            &swap,
+            &resources_of(&pkg_action("pnpm", "ty").kind)
+        ));
+    }
+
+    #[test]
+    fn pick_next_compatible_respects_capacity_and_locks() {
+        let queue = vec![
+            pkg_action("winget", "Git.Git"),
+            pkg_action("winget", "Node.Node"),
+            pkg_action("npm", "typescript"),
+        ];
+        let winget = resources_of(&queue[0].kind);
+        let npm = resources_of(&queue[2].kind);
+
+        assert_eq!(pick_next_compatible(&queue, &[], 1), Some(0));
+        assert_eq!(
+            pick_next_compatible(&queue, std::slice::from_ref(&winget), 1),
+            None
+        );
+        assert_eq!(
+            pick_next_compatible(&queue, std::slice::from_ref(&winget), 2),
+            Some(2)
+        );
+        assert_eq!(
+            pick_next_compatible(&queue, &[winget.clone(), npm], 2),
+            None
         );
     }
 

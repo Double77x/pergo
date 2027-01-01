@@ -11,7 +11,6 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::*;
-use pergo_core::messages::Mode;
 use pergo_core::sources::catalog::InstallCandidate;
 use pergo_core::sources::runtimes::{
     MANAGER_INSTALLS, RuntimeAction, RuntimeVersion, supports_set_default,
@@ -70,11 +69,6 @@ impl PergoApp {
         action: RuntimeAction,
         cx: &mut Context<Self>,
     ) {
-        self.prepare_job();
-        self.mode = Mode::Updating;
-        self.job = JobKind::Runtime;
-        self.log_expanded = true;
-        self.progress = (0, 1);
         let (status, heading) = match &action {
             RuntimeAction::Install(version) => (
                 format!("Installing {tool_label} {version}..."),
@@ -97,9 +91,10 @@ impl PergoApp {
             ),
         };
         self.status = status;
+        let job_id = self.begin_running_job(JobKind::Runtime, heading.clone(), Vec::new(), 1);
         self.push_log_run(heading);
         self.runtime_running = Some((tool.clone(), action.clone()));
-        workers::spawn_runtime_action(self.tx.clone(), tool, action);
+        workers::spawn_runtime_action(self.tx.clone(), job_id, tool, action);
         cx.notify();
     }
 

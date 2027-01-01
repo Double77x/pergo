@@ -2,6 +2,7 @@
 
 use super::{DiskReviewItem, Modal, PergoApp};
 use crate::ui::theme::{self, ButtonKind};
+use gpui::Rems;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
@@ -14,11 +15,22 @@ use pergo_core::cleanup::free_space;
 /// never grows past the window: on a short window the cap binds and list
 /// modals shrink their list box instead (see [`modal_list_height`]).
 pub(super) fn modal_panel(title: &'static str) -> Div {
+    modal_panel_at(title, theme::MODAL_W)
+}
+
+/// Rounded modal panel chrome at the wide width for option forms that pair
+/// inputs with buttons. The panel never grows past the window.
+pub(super) fn modal_panel_wide(title: &'static str) -> Div {
+    modal_panel_at(title, theme::MODAL_W_WIDE)
+}
+
+/// Rounded modal panel chrome at a given width, capped at the window.
+fn modal_panel_at(title: &'static str, width: Rems) -> Div {
     div()
         .flex()
         .flex_col()
         .gap(theme::GAP_MD)
-        .w(theme::MODAL_W)
+        .w(width)
         .max_w_full()
         .max_h_full()
         .p(theme::MODAL_PAD)
@@ -97,7 +109,7 @@ impl PergoApp {
             Modal::ClearUninstalls => Self::render_clear_uninstalls_confirm(cx),
             Modal::Uninstall(pkg) => Self::render_uninstall_confirm(&pkg, cx),
             Modal::ClearCaches { names, groups } => Self::render_cache_confirm(&names, &groups, cx),
-            Modal::Install(candidate) => Self::render_install_confirm(&candidate, cx),
+            Modal::Install(candidate) => self.render_install_confirm(&candidate, cx),
             Modal::UninstallInstalled(list) => Self::render_uninstall_installed_confirm(&list, cx),
             Modal::LeftoverDelete => self.render_leftover_confirm(cx),
             Modal::AutorunRemove(list) => Self::render_autorun_remove_confirm(&list, cx),
@@ -120,6 +132,12 @@ impl PergoApp {
             Modal::SwapManager { item, target } => {
                 Self::render_swap_manager_confirm(&item, &target, cx)
             }
+            Modal::ConfirmClearHistory => Self::render_clear_history_confirm(cx),
+            Modal::MaintenanceConfirm { action_id } => {
+                Self::render_maintenance_confirm(&action_id, cx)
+            }
+            Modal::PackageOptions(draft) => self.render_package_options(&draft, cx),
+            Modal::RetryAfterRestart(entries) => self.render_retry_modal(&entries, cx),
         };
         div()
             .absolute()

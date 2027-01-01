@@ -10,7 +10,6 @@ use gpui_kit::prelude::*;
 use pergo_core::base::model::JunkGroup;
 use pergo_core::base::util;
 use pergo_core::managers;
-use pergo_core::messages::Mode;
 pub(in crate::gui) use rows::CacheRowKey;
 use std::path::{Path, PathBuf};
 
@@ -164,12 +163,7 @@ impl PergoApp {
         cx: &mut Context<Self>,
     ) {
         self.modal = None;
-        self.prepare_job();
-        self.mode = Mode::Updating;
-        self.job = JobKind::Cache;
-        self.log_expanded = true;
         let total = names.len() + usize::from(!groups.is_empty());
-        self.progress = (0, total);
         self.status = "Clearing selected caches...".to_string();
         let mut detail = Vec::new();
         if !names.is_empty() {
@@ -179,8 +173,10 @@ impl PergoApp {
             let files: usize = groups.iter().map(|g| g.files).sum();
             detail.push(format!("{} junk files", util::format_count(files)));
         }
-        self.push_log_run(format!("Clearing selected items: {}", detail.join(", ")));
-        workers::spawn_clean_gui(self.tx.clone(), names, groups);
+        let heading = format!("Clearing selected items: {}", detail.join(", "));
+        let job_id = self.begin_running_job(JobKind::Cache, heading.clone(), Vec::new(), total);
+        self.push_log_run(heading);
+        workers::spawn_clean_gui(self.tx.clone(), job_id, names, groups);
         cx.notify();
     }
 }

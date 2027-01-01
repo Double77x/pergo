@@ -7,7 +7,6 @@ use super::super::{JobKind, Modal, PergoApp, QueuedAction, QueuedKind, workers};
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
 use pergo_core::base::model::{AutorunEntry, AutorunKind};
-use pergo_core::messages::Mode;
 use pergo_core::system::autorun;
 
 impl PergoApp {
@@ -120,15 +119,12 @@ impl PergoApp {
         status: String,
         heading: String,
         cx: &mut Context<Self>,
-    ) {
-        self.prepare_job();
-        self.mode = Mode::Updating;
-        self.job = JobKind::Autorun;
-        self.log_expanded = true;
-        self.progress = (0, count);
+    ) -> u64 {
         self.status = status;
+        let job_id = self.begin_running_job(JobKind::Autorun, heading.clone(), Vec::new(), count);
         self.push_log_run(heading);
         cx.notify();
+        job_id
     }
 
     pub(in crate::gui) fn start_autorun_run_items(
@@ -144,13 +140,13 @@ impl PergoApp {
                 pergo_core::base::util::format_count(entries.len())
             )
         };
-        self.begin_autorun_job(
+        let job_id = self.begin_autorun_job(
             entries.len(),
             "Running autorun items...".to_string(),
             heading,
             cx,
         );
-        workers::spawn_autorun_run(self.tx.clone(), entries);
+        workers::spawn_autorun_run(self.tx.clone(), job_id, entries);
     }
 
     pub(in crate::gui) fn start_autorun_remove_items(
@@ -166,13 +162,18 @@ impl PergoApp {
                 pergo_core::base::util::format_count(entries.len())
             )
         };
-        self.begin_autorun_job(
+        let job_id = self.begin_autorun_job(
             entries.len(),
             "Removing autorun items...".to_string(),
             heading,
             cx,
         );
-        workers::spawn_autorun_remove(self.tx.clone(), entries, self.config.backup_before_delete);
+        workers::spawn_autorun_remove(
+            self.tx.clone(),
+            job_id,
+            entries,
+            self.config.backup_before_delete,
+        );
     }
 
     pub(in crate::gui) fn start_autorun_service_items(
@@ -190,7 +191,7 @@ impl PergoApp {
                 pergo_core::base::util::format_count(entries.len())
             )
         };
-        self.begin_autorun_job(
+        let job_id = self.begin_autorun_job(
             entries.len(),
             if enable {
                 "Enabling services...".to_string()
@@ -200,7 +201,7 @@ impl PergoApp {
             heading,
             cx,
         );
-        workers::spawn_autorun_service(self.tx.clone(), entries, enable);
+        workers::spawn_autorun_service(self.tx.clone(), job_id, entries, enable);
     }
 
     pub(super) fn open_selected_autorun_folder(&mut self) {

@@ -599,6 +599,9 @@ pub const H_ROW_TALL: Pixels = px(56.);
 pub const H_CTL: Pixels = px(32.);
 /// Small control height (buttons in bars).
 pub const H_CTL_SM: Pixels = px(26.);
+/// Standard input field height: 2 rem, matching the default `gpui_kit`
+/// input so field buttons line up and scale with the font size setting.
+pub const H_FIELD: Rems = rems(2.);
 /// Log card height.
 pub const H_LOG: Pixels = px(196.);
 /// Sidebar card width.
@@ -637,8 +640,11 @@ pub const GAP_LG: Pixels = px(16.);
 pub const CARD_PAD: Pixels = px(16.);
 /// Padding inside modal panels, and gap between modal sections.
 pub const MODAL_PAD: Pixels = px(20.);
-/// Standard modal panel width.
-pub const MODAL_W: Pixels = px(440.);
+/// Standard modal panel width: 27.5 rem (440 px at 100%). It scales with
+/// the Appearance font size setting and caps at the window width.
+pub const MODAL_W: Rems = rems(27.5);
+/// Wide modal panel width for option forms: 30 rem (480 px at 100%).
+pub const MODAL_W_WIDE: Rems = rems(30.);
 /// Window-edge margin a modal keeps on small windows: panels cap at the
 /// window size minus twice this value, so the veil stays visible around them.
 pub const MODAL_MARGIN: Pixels = px(48.);
@@ -850,6 +856,25 @@ fn style_button(el: Stateful<Div>, kind: ButtonKind) -> Stateful<Div> {
 /// A small button: 26 px high, 12 px text, radius 8.
 pub fn button(id: impl Into<ElementId>, label: &str, kind: ButtonKind) -> Stateful<Div> {
     let el = button_base(id, kind).child(label.to_owned());
+    style_button(el, kind)
+}
+
+/// A form field button: the same height as a standard input ([`H_FIELD`]),
+/// with rem padding and text so it scales with the font size setting.
+/// Use it beside an input field, never in a toolbar.
+pub fn field_button(id: impl Into<ElementId>, label: &str, kind: ButtonKind) -> Stateful<Div> {
+    let el = div()
+        .id(id)
+        .h(H_FIELD)
+        .px(rems(0.75))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(R_8)
+        .whitespace_nowrap()
+        .text_size(rems(0.75))
+        .child(label.to_owned());
     style_button(el, kind)
 }
 

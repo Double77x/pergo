@@ -1,9 +1,11 @@
 //! Table sorting: column comparators and index ordering.
 
-use super::super::{PergoApp, Tab};
+use super::super::{PergoApp, Tab, UpdatesExtra};
 use super::{Column, compare_text};
+use pergo_core::base::config::HiddenPackage;
 use pergo_core::base::model::{AutorunEntry, InstalledItem, LeftoverItem};
 use pergo_core::base::util;
+use pergo_core::sources::update_rules;
 use std::cmp::Ordering;
 
 impl PergoApp {
@@ -66,7 +68,32 @@ impl PergoApp {
         }
     }
 
+    fn compare_hidden(&self, x: &HiddenPackage, y: &HiddenPackage, col: Column) -> Ordering {
+        match col {
+            Column::Name => compare_text(&x.name, &y.name),
+            Column::Id => compare_text(&x.id, &y.id),
+            Column::Version => compare_text(
+                &self.hidden_installed_version(x),
+                &self.hidden_installed_version(y),
+            ),
+            Column::Source => compare_text(&x.source, &y.source),
+            Column::Rule => {
+                compare_text(&update_rules::rule_label(x), &update_rules::rule_label(y))
+            }
+            _ => Ordering::Equal,
+        }
+    }
+
     fn compare_view(&self, a: usize, b: usize, col: Column) -> Ordering {
+        if self.updates_extra == Some(UpdatesExtra::Hidden) {
+            let (Some(x), Some(y)) = (
+                self.config.hidden_packages.get(a),
+                self.config.hidden_packages.get(b),
+            ) else {
+                return Ordering::Equal;
+            };
+            return self.compare_hidden(x, y, col);
+        }
         if self.leftovers_open {
             let (Some(x), Some(y)) = (self.leftovers.items.get(a), self.leftovers.items.get(b))
             else {

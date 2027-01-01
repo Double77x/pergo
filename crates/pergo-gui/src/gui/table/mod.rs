@@ -1,6 +1,7 @@
-//! Shared table engine for the Installed, Leftovers, Autorun, Services, and
-//! Caches tables: column definitions, width fitting, resize, sort, header,
-//! and the Columns popover. Widths and optional columns are scoped per view.
+//! Shared table engine for the Installed, Leftovers, Autorun, Services,
+//! Caches, and Hidden tables: column definitions, width fitting, resize,
+//! sort, header, and the Columns popover. Widths and optional columns are
+//! scoped per view.
 //!
 //! Table bodies use one `TableScroll` handle per view. Small tables use
 //! `table_scroll_area`; long lists use `v_virtual_list` with
@@ -533,6 +534,17 @@ impl PergoApp {
     /// Widths of the visible columns. Saved widths are used as they are; only
     /// views without saved widths are scaled to fill the card.
     pub(super) fn fitted_widths(&self, cols: &[Column], scope: &'static str) -> Vec<f32> {
+        self.fitted_widths_extra(cols, scope, 0.0)
+    }
+
+    /// Like [`Self::fitted_widths`], reserving `extra` pixels for fixed
+    /// columns outside the configurable set (for example row actions).
+    pub(super) fn fitted_widths_extra(
+        &self,
+        cols: &[Column],
+        scope: &'static str,
+        extra: f32,
+    ) -> Vec<f32> {
         let saved = cols
             .iter()
             .any(|&c| self.config.column_width(scope, c.key()).is_some());
@@ -544,12 +556,19 @@ impl PergoApp {
             return base;
         }
         let mins: Vec<f32> = cols.iter().map(|&c| c.min_width()).collect();
-        fit_widths(&base, &mins, self.table_available(cols.len()))
+        let available = (self.table_available(cols.len()) - extra).max(0.0);
+        fit_widths(&base, &mins, available)
     }
 
     /// Total width of the table, including row padding and the checkbox.
     pub(super) fn table_width_for(&self, cols: &[Column], widths: &[f32]) -> f32 {
-        let needed = Self::table_chrome(cols.len()) + widths.iter().sum::<f32>();
+        self.table_width_for_extra(cols, widths, 0.0)
+    }
+
+    /// Like [`Self::table_width_for`], adding `extra` pixels for fixed
+    /// columns outside the configurable set.
+    pub(super) fn table_width_for_extra(&self, cols: &[Column], widths: &[f32], extra: f32) -> f32 {
+        let needed = Self::table_chrome(cols.len()) + widths.iter().sum::<f32>() + extra;
         let card_inner = main_card_inner_width(self.viewport_width, self.details_layout_enabled());
         needed.max(card_inner)
     }

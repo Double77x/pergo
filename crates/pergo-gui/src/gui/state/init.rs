@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 impl PergoApp {
     pub(in crate::gui) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (tx, rx) = mpsc::channel();
-        let mut config = Config::load();
+        let (mut config, config_notice) = Config::load_with_notice();
         // Migrate the legacy single theme into its light/dark slot.
         if let Some(path) = config.theme.clone() {
             if config.theme_light.is_none()
@@ -53,6 +53,11 @@ impl PergoApp {
         }
         let cache = cache::load();
         let uninstalled = pergo_core::sources::cache::load_uninstalled();
+        let retry_store = pergo_core::system::reboot::load();
+        let retry_prompt_pending = !retry_store
+            .eligible_for_prompt(pergo_core::system::reboot::boot_time())
+            .is_empty();
+        let retry_entries = retry_store.entries;
         let cached_installed = cache.as_ref().is_some_and(|c| !c.installed.is_empty());
         scan::spawn_scan_gui(tx.clone(), enabled);
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search..."));
@@ -220,6 +225,9 @@ impl PergoApp {
         });
         let theme_name = themes::effective_palette(&config).1;
         let mut initial_log: Vec<LogLine> = Vec::new();
+        if let Some(notice) = config_notice {
+            initial_log.push(LogLine::parse(notice));
+        }
         if config.run_as_admin && !elevate::is_elevated() {
             initial_log.push(LogLine::parse(
                 "Running without administrator rights. Some updates may fail or ask for permission."
@@ -317,6 +325,9 @@ impl PergoApp {
             scanning_name: String::new(),
             progress: (0, 0),
             job_items: Vec::new(),
+            running_jobs: Vec::new(),
+            next_job_id: 0,
+            dispatch_resources: None,
             collapsed: HashSet::new(),
             column_drag_over: None,
             updates_grouped: true,
@@ -334,13 +345,20 @@ impl PergoApp {
             cache_stats_in_flight: 0,
             cache_stats_loaded: false,
             cache_stats_rescan: false,
-            hidden_view: false,
+            updates_extra: None,
+            history_loaded: false,
+            history_records: Vec::new(),
+            history_dirty: false,
+            retry_entries,
+            retry_prompt_pending,
+            history_expanded: HashSet::new(),
             uninstalled,
             log_scroll: ScrollHandle::new(),
             log_follow: true,
             updates_scroll: TableScroll::default(),
             installed_scroll: TableScroll::default(),
             leftovers_scroll: TableScroll::default(),
+            hidden_scroll: TableScroll::default(),
             autorun_scroll: TableScroll::default(),
             runtimes_scroll: TableScroll::default(),
             caches_scroll: TableScroll::default(),
@@ -440,6 +458,9 @@ impl PergoApp {
             broken_entries: Vec::new(),
             broken_scanned: false,
             broken_scanning: false,
+            manager_health: pergo_core::system::manager_health::ManagerHealth::default(),
+            manager_health_loaded: false,
+            maintenance_running: None,
             cleaner_job: None,
             disk: disk_state,
             disk_focus: cx.focus_handle(),

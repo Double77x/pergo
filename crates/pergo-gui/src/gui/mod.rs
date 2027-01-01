@@ -47,6 +47,7 @@ mod columns;
 mod disk_view;
 mod font_picker;
 mod hidden;
+mod history;
 mod hunter_modal;
 mod install;
 mod installed;
@@ -55,11 +56,13 @@ mod leftovers;
 mod log_format;
 mod modals;
 mod motion;
+mod package_options;
 mod package_view;
 mod policy;
 mod preview;
 mod queue_modal;
 mod reinstall;
+mod retry;
 mod runtimes_view;
 mod scan;
 mod settings;
@@ -91,6 +94,13 @@ pub(super) struct DiskReviewItem {
     pub(super) path: PathBuf,
     pub(super) bytes: u64,
     pub(super) blocked: Option<String>,
+}
+
+/// Extra view opened from the Updates sidebar. Only one can be active.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum UpdatesExtra {
+    History,
+    Hidden,
 }
 
 /// Open modal. One modal opens at a time; pickers open from Settings.
@@ -125,11 +135,21 @@ pub(super) enum Modal {
     },
     /// Final confirmation before a permanent Disk usage delete.
     DiskPermanentConfirm(Vec<DiskReviewItem>),
+    /// Confirm clearing every operation history record.
+    ConfirmClearHistory,
     /// Move one JS global install to another manager, after confirmation.
     SwapManager {
         item: Box<InstalledItem>,
         target: String,
     },
+    /// Confirm one destructive manager maintenance action.
+    MaintenanceConfirm {
+        action_id: String,
+    },
+    /// Edit per-package install options.
+    PackageOptions(Box<package_options::OptionsDraft>),
+    /// Offer failed operations that asked for a restart after the next boot.
+    RetryAfterRestart(Vec<pergo_core::system::reboot::RetryEntry>),
 }
 
 /// One action waiting for the current job to finish. Payloads are captured
@@ -347,6 +367,17 @@ struct JobItem {
     state: pergo_core::messages::ItemState,
 }
 
+/// One action running now: its own item list, progress, and resource locks.
+struct RunningJob {
+    job_id: u64,
+    kind: JobKind,
+    label: String,
+    items: Vec<JobItem>,
+    progress: (usize, usize),
+    started: Instant,
+    resources: state::queue::ResourceSet,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Updates,
@@ -416,6 +447,7 @@ impl AutorunFilter {
 /// Page shown inside the Tools tab.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ToolPage {
+    Managers,
     WindowsTools,
     Browsers,
     Office,
@@ -426,7 +458,8 @@ pub(super) enum ToolPage {
 }
 
 impl ToolPage {
-    pub(super) const ALL: [Self; 7] = [
+    pub(super) const ALL: [Self; 8] = [
+        Self::Managers,
         Self::WindowsTools,
         Self::Browsers,
         Self::Office,
@@ -438,6 +471,7 @@ impl ToolPage {
 
     pub(super) fn key(self) -> &'static str {
         match self {
+            Self::Managers => "tool-managers",
             Self::WindowsTools => "tool-windows-tools",
             Self::Browsers => "tool-browsers",
             Self::Office => "tool-office",
@@ -450,6 +484,7 @@ impl ToolPage {
 
     pub(super) fn label(self) -> &'static str {
         match self {
+            Self::Managers => "Managers",
             Self::WindowsTools => "Windows tools",
             Self::Browsers => "Browsers cleaner",
             Self::Office => "Office cleaner",
@@ -471,8 +506,8 @@ pub(super) enum CacheView {
 }
 
 /// Cache key for `filtered_indices`: everything the result depends on.
-/// `generation` bumps at every package-list mutation site; the lengths
-/// and policy values are a belt-and-braces check on top of it.
+/// `generation` bumps at every package-list mutation site; the lengths,
+/// policy values, and saved rules hash are a belt-and-braces check on top.
 #[derive(PartialEq)]
 pub(super) struct PackagesIndicesKey {
     generation: u64,
@@ -481,7 +516,7 @@ pub(super) struct PackagesIndicesKey {
     source_filter: Option<String>,
     sort: Option<(columns::Column, bool)>,
     min_release_age_days: u32,
-    hidden_len: usize,
+    rules_hash: u64,
 }
 
 pub struct PergoApp {
@@ -533,6 +568,10 @@ pub struct PergoApp {
     scanning_name: String,
     progress: (usize, usize),
     job_items: Vec<JobItem>,
+    running_jobs: Vec<RunningJob>,
+    next_job_id: u64,
+    /// Locks of the action being dispatched right now.
+    dispatch_resources: Option<state::queue::ResourceSet>,
     collapsed: HashSet<String>,
     /// Row currently hovered during a Columns popover drag: (row index,
     /// token) for the insertion indicator and its expiry timer.
@@ -553,7 +592,14 @@ pub struct PergoApp {
     cache_stats_in_flight: usize,
     cache_stats_loaded: bool,
     cache_stats_rescan: bool,
-    hidden_view: bool,
+    updates_extra: Option<UpdatesExtra>,
+    /// History rows loaded from disk; refreshed when dirty and opened.
+    history_loaded: bool,
+    history_records: Vec<pergo_core::system::history::OperationRecord>,
+    history_dirty: bool,
+    retry_entries: Vec<pergo_core::system::reboot::RetryEntry>,
+    retry_prompt_pending: bool,
+    history_expanded: HashSet<u64>,
     /// Programs uninstalled through Pergo, newest first.
     uninstalled: Vec<UninstallRecord>,
     log_scroll: ScrollHandle,
@@ -564,6 +610,7 @@ pub struct PergoApp {
     updates_scroll: table::TableScroll,
     installed_scroll: table::TableScroll,
     leftovers_scroll: table::TableScroll,
+    hidden_scroll: table::TableScroll,
     autorun_scroll: table::TableScroll,
     runtimes_scroll: table::TableScroll,
     caches_scroll: table::TableScroll,
@@ -694,6 +741,11 @@ pub struct PergoApp {
     broken_entries: Vec<BrokenEntry>,
     broken_scanned: bool,
     broken_scanning: bool,
+    /// Saved manager health shown on Tools > Managers.
+    manager_health: pergo_core::system::manager_health::ManagerHealth,
+    manager_health_loaded: bool,
+    /// Maintenance action id while a maintenance command runs.
+    maintenance_running: Option<String>,
     cleaner_job: Option<CleanKind>,
     /// Disk usage tab state (scan, navigation, marks).
     disk: disk_view::DiskUsageState,

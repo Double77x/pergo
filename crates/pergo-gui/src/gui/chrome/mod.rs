@@ -8,7 +8,7 @@ mod log;
 mod sidebar;
 mod topbar;
 
-use super::{PergoApp, Tab, motion};
+use super::{PergoApp, Tab, UpdatesExtra, motion};
 use crate::ui::theme;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
@@ -75,13 +75,11 @@ impl PergoApp {
             return self.render_leftovers_card(cx);
         }
         match self.tab {
-            Tab::Updates => {
-                if self.hidden_view {
-                    self.render_hidden_card(cx)
-                } else {
-                    self.render_updates_card(window, cx)
-                }
-            }
+            Tab::Updates => match self.updates_extra {
+                Some(UpdatesExtra::History) => self.render_history_card(cx),
+                Some(UpdatesExtra::Hidden) => self.render_hidden_card(cx),
+                None => self.render_updates_card(window, cx),
+            },
             Tab::Installed => self.render_installed_card(cx),
             Tab::Install => self.render_install_card(cx),
             Tab::Caches => self.render_cache_card(cx),

@@ -13,11 +13,18 @@ mod scans;
 mod tools;
 
 use pergo_core::messages::AppMsg;
+use pergo_core::system::history::{self, OperationRecord};
 use std::sync::mpsc::Sender;
 
 /// Forward one command output line to the GUI log, indented under its action.
 pub(super) fn send_output(tx: &Sender<AppMsg>, line: &str) {
     let _ = tx.send(AppMsg::UpdateProgress(format!("    {line}")));
+}
+
+/// Save a finished operation to the history store and tell the GUI to refresh.
+pub(super) fn finish_history(tx: &Sender<AppMsg>, record: OperationRecord) {
+    history::record(record);
+    let _ = tx.send(AppMsg::HistoryRecorded);
 }
 
 pub(super) use caches::spawn_clean_gui;
@@ -32,6 +39,7 @@ pub(super) use scans::{
     spawn_theme_scan,
 };
 pub(super) use tools::{
-    spawn_cleaner_clean, spawn_cleaner_scan, spawn_free_space, spawn_launch_tool, spawn_shell_open,
-    spawn_system_tool, spawn_unrecoverable_delete,
+    spawn_cleaner_clean, spawn_cleaner_scan, spawn_free_space, spawn_launch_tool,
+    spawn_maintenance, spawn_manager_check, spawn_shell_open, spawn_system_tool,
+    spawn_unrecoverable_delete, spawn_versions_lookup,
 };

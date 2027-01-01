@@ -19,7 +19,30 @@ impl PergoApp {
         state: theme::CheckState,
         cx: &mut Context<Self>,
     ) -> Div {
-        let widths = self.fitted_widths(cols, scope);
+        self.render_columns_header_with(cols, scope, Some(state), 0.0, cx)
+    }
+
+    /// Header for a table without row selection, with a fixed trailing width
+    /// reserved for row actions (for example a Restore button).
+    pub(in crate::gui) fn render_columns_header_plain(
+        &self,
+        cols: &[Column],
+        scope: &'static str,
+        trailing: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        self.render_columns_header_with(cols, scope, None, trailing, cx)
+    }
+
+    fn render_columns_header_with(
+        &self,
+        cols: &[Column],
+        scope: &'static str,
+        state: Option<theme::CheckState>,
+        trailing: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let widths = self.fitted_widths_extra(cols, scope, trailing);
         let cols: Vec<Column> = cols.to_vec();
         let mut inner = div()
             .h_full()
@@ -28,8 +51,9 @@ impl PergoApp {
             .items_center()
             .gap(theme::COL_GAP)
             .pl(theme::ROW_PAD_L)
-            .pr(theme::ROW_PAD_R)
-            .child(
+            .pr(theme::ROW_PAD_R);
+        if let Some(state) = state {
+            inner = inner.child(
                 theme::checkbox_state("table-select-all", state)
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -37,6 +61,7 @@ impl PergoApp {
                         cx.notify();
                     })),
             );
+        }
         for (col, width) in cols.iter().copied().zip(widths) {
             let arrow = match self.view_sort {
                 Some((c, true)) if c == col => " ↑",
@@ -71,6 +96,9 @@ impl PergoApp {
                     )
                     .child(self.column_resize_handle(col, cols.clone(), scope, cx)),
             );
+        }
+        if trailing > 0.0 {
+            inner = inner.child(div().w(px(trailing)).flex_none());
         }
         div()
             .h(theme::H_TABLE_HEAD)
@@ -113,6 +141,13 @@ impl PergoApp {
                 .iter()
                 .take(SAMPLE)
                 .map(|row| self.cache_column_text(row, col))
+                .collect(),
+            "hidden" => self
+                .config
+                .hidden_packages
+                .iter()
+                .take(SAMPLE)
+                .map(|pkg| self.hidden_column_text(pkg, col))
                 .collect(),
             _ => Vec::new(),
         }
@@ -266,6 +301,7 @@ impl PergoApp {
             "autorun" => ("autorun-columns-popover", "autorun-columns-btn"),
             "services" => ("services-columns-popover", "services-columns-btn"),
             "caches" => ("caches-columns-popover", "caches-columns-btn"),
+            "hidden" => ("hidden-columns-popover", "hidden-columns-btn"),
             _ => ("columns-popover", "columns-btn"),
         };
         column_menu::render_columns_popover(

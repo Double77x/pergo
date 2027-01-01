@@ -5,6 +5,27 @@ use crate::ui::theme;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::*;
 
+/// Stable hash of the saved update rules, so the filtered-list cache sees
+/// a changed rule (Hide, Skip version, Skip major) even without a bump.
+fn rules_hash(rules: &[pergo_core::base::config::HiddenPackage]) -> u64 {
+    use pergo_core::base::config::HoldRule;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for rule in rules {
+        rule.source.hash(&mut hasher);
+        rule.id.hash(&mut hasher);
+        rule.name.hash(&mut hasher);
+        rule.version.hash(&mut hasher);
+        let kind: u8 = match rule.rule {
+            HoldRule::Hide => 0,
+            HoldRule::SkipVersion => 1,
+            HoldRule::SkipMajor => 2,
+        };
+        kind.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
 impl PergoApp {
     pub(in crate::gui) fn search_indices(&self) -> Vec<usize> {
         let f = self.filter_text.to_lowercase();
@@ -36,7 +57,7 @@ impl PergoApp {
             source_filter: self.source_filter.clone(),
             sort: self.sort,
             min_release_age_days: self.config.min_release_age_days,
-            hidden_len: self.config.hidden_packages.len(),
+            rules_hash: rules_hash(&self.config.hidden_packages),
         };
         if let Some((cached_key, idxs)) = self.filtered_packages_cache.borrow().as_ref()
             && *cached_key == key

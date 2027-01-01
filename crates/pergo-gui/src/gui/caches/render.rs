@@ -646,7 +646,7 @@ impl PergoApp {
                                 move |_, _, cx| {
                                     let path = disk_path.clone();
                                     let _ = disk_app.update(cx, |this, cx| {
-                                        this.open_disk_usage(path, cx);
+                                        this.explore_in_disk(path, cx);
                                     });
                                 },
                             ),

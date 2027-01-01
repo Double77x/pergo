@@ -7,6 +7,7 @@
 mod columns;
 mod render;
 
+use super::package_options::saved_options_summary;
 use super::workers::spawn_job_gui;
 use super::{JobKind, Modal, PergoApp, QueuedAction, QueuedKind};
 use crate::ui::theme::{self, ButtonKind};
@@ -150,7 +151,9 @@ impl PergoApp {
     /// uninstalls, cache clears) run straight away; they only query the
     /// managers, and install actions queue behind the running job.
     pub(super) fn install_job_running(&self) -> bool {
-        self.job == JobKind::Install && self.mode == Mode::Updating
+        self.running_jobs
+            .iter()
+            .any(|job| job.kind == JobKind::Install)
     }
 }
 
@@ -369,34 +372,62 @@ impl PergoApp {
             );
             return;
         }
+        self.start_install_candidate(candidate, cx);
+    }
+
+    /// Start an install from the dispatcher (no queue check, so a queued
+    /// install never re-queues itself while another job runs).
+    pub(super) fn start_install_candidate(
+        &mut self,
+        candidate: &InstallCandidate,
+        cx: &mut Context<Self>,
+    ) {
         self.install
             .clear_selection_for(&candidate.source, &candidate.id);
         let pkg = candidate.to_package();
-        self.mode = Mode::Updating;
-        self.job = JobKind::Install;
-        self.progress = (0, 1);
-        self.status = format!("Installing {}...", pkg.name);
-        let pkgs = self.begin_job(vec![pkg]);
-        self.push_log_run(format!("Installing {}", pkgs[0].name));
-        spawn_job_gui(pkgs, JobKind::Install, self.tx.clone(), false, None);
+        let name = pkg.name.clone();
+        self.status = format!("Installing {name}...");
+        let items = Self::package_job_items(std::slice::from_ref(&pkg));
+        let job_id =
+            self.begin_running_job(JobKind::Install, format!("Installing {name}"), items, 1);
+        self.push_log_run(format!("Installing {name}"));
+        spawn_job_gui(
+            vec![pkg],
+            JobKind::Install,
+            self.tx.clone(),
+            false,
+            None,
+            job_id,
+        );
+        cx.notify();
     }
 
     pub(super) fn render_install_confirm(
+        &self,
         candidate: &InstallCandidate,
         cx: &mut Context<Self>,
     ) -> Div {
         let candidate = candidate.clone();
-        let version = if candidate.version.trim().is_empty() {
-            "latest".to_string()
-        } else {
-            candidate.version.clone()
-        };
+        let saved = self
+            .config
+            .package_options_for(&candidate.source, &candidate.id);
+        let version = saved
+            .and_then(|options| options.version.clone())
+            .filter(|version| !version.trim().is_empty())
+            .unwrap_or_else(|| {
+                if candidate.version.trim().is_empty() {
+                    "latest".to_string()
+                } else {
+                    candidate.version.clone()
+                }
+            });
+        let options_summary = saved_options_summary(saved);
         let admin_note = if candidate.source == "choco" {
             " Windows may ask for administrator permission."
         } else {
             ""
         };
-        div()
+        let mut panel = div()
             .flex()
             .flex_col()
             .gap(theme::GAP_MD)
@@ -419,29 +450,53 @@ impl PergoApp {
                         "Install {} ({}) version {version} via {}?{admin_note}",
                         candidate.name, candidate.id, candidate.source
                     )),
-            )
-            .child(
+            );
+        if let Some(summary) = options_summary {
+            panel = panel.child(
                 div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(8.))
-                    .child(
-                        theme::button("install-cancel", "Cancel", ButtonKind::Standard).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.modal = None;
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(
-                        theme::button("install-ok", "Install", ButtonKind::Primary).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.modal = None;
-                                this.do_install(&candidate, cx);
-                                cx.notify();
-                            }),
-                        ),
+                    .text_size(rems(0.8125))
+                    .text_color(theme::text_muted())
+                    .child(format!("Options: {summary}")),
+            );
+        }
+        let options_name = candidate.name.clone();
+        let options_source = candidate.source.clone();
+        let options_id = candidate.id.clone();
+        panel.child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(8.))
+                .child(
+                    theme::button("install-options", "Options...", ButtonKind::Standard).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.open_package_options(
+                                options_name.clone(),
+                                options_source.clone(),
+                                options_id.clone(),
+                                window,
+                                cx,
+                            );
+                        }),
                     ),
-            )
+                )
+                .child(
+                    theme::button("install-cancel", "Cancel", ButtonKind::Standard).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.modal = None;
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .child(
+                    theme::button("install-ok", "Install", ButtonKind::Primary).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.modal = None;
+                            this.do_install(&candidate, cx);
+                            cx.notify();
+                        }),
+                    ),
+                ),
+        )
     }
 }

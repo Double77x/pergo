@@ -1,30 +1,48 @@
 //! Cache clearing worker for package manager caches and junk groups.
 
-use super::send_output;
+use super::{finish_history, send_output};
 use pergo_core::base::cancel;
 use pergo_core::base::model::JunkGroup;
 use pergo_core::base::util;
 use pergo_core::cleanup::junk;
 use pergo_core::managers;
 use pergo_core::messages::AppMsg;
+use pergo_core::system::history::{self, OperationKind};
 use std::sync::mpsc::Sender;
 
 /// Clear the selected package manager caches and clean the selected junk
 /// groups in one job.
 pub(in crate::gui) fn spawn_clean_gui(
     tx: Sender<AppMsg>,
+    job_id: u64,
     cache_names: Vec<String>,
     junk_groups: Vec<JunkGroup>,
 ) {
     std::thread::spawn(move || {
+        let label = if junk_groups.is_empty() {
+            if cache_names.len() == 1 {
+                format!("Clear {} cache", cache_names[0])
+            } else {
+                "Clear package caches".to_string()
+            }
+        } else if cache_names.is_empty() {
+            "Clean junk files".to_string()
+        } else {
+            "Clear caches and junk files".to_string()
+        };
+        let mut capture = history::Capture::new();
         let total = cache_names.len() + usize::from(!junk_groups.is_empty());
         let mut clear = |name: &str, log: &mut dyn FnMut(String)| managers::clear_cache(name, log);
-        let (mut ok, mut fail) = clear_cache_entries(&tx, &cache_names, total, &mut clear);
+        let (mut ok, mut fail) =
+            clear_cache_entries(&tx, job_id, &cache_names, total, &mut capture, &mut clear);
         if !junk_groups.is_empty() && !cancel::is_cancelled() {
             let _ = tx.send(AppMsg::UpdateProgress(format!(
                 "[{total}/{total}] Cleaning junk files"
             )));
-            let mut log = |line: String| send_output(&tx, &line);
+            let mut log = |line: String| {
+                capture.line(&line);
+                send_output(&tx, &line);
+            };
             let (files, bytes, errors) = junk::clean(&junk_groups, &mut log);
             if errors == 0 {
                 ok += 1;
@@ -37,9 +55,24 @@ pub(in crate::gui) fn spawn_clean_gui(
                 util::format_bytes(bytes),
                 util::format_count(errors)
             )));
-            let _ = tx.send(AppMsg::UpdateProgress(format!("PROGRESS {total}/{total}")));
+            let _ = tx.send(AppMsg::JobProgress {
+                job_id,
+                done: total,
+                total,
+            });
         }
-        let _ = tx.send(AppMsg::UpdateFinished { ok, fail });
+        finish_history(
+            &tx,
+            capture.finish(
+                OperationKind::Cache,
+                label,
+                ok,
+                fail,
+                cancel::is_cancelled(),
+                Vec::new(),
+            ),
+        );
+        let _ = tx.send(AppMsg::UpdateFinished { job_id, ok, fail });
     });
 }
 
@@ -50,8 +83,10 @@ type CacheClear<'a> = dyn FnMut(&str, &mut dyn FnMut(String)) -> Result<bool, St
 /// the GUI reaches the final step when the last manager returns.
 fn clear_cache_entries(
     tx: &Sender<AppMsg>,
+    job_id: u64,
     cache_names: &[String],
     total: usize,
+    capture: &mut history::Capture,
     clear: &mut CacheClear<'_>,
 ) -> (usize, usize) {
     let mut ok = 0usize;
@@ -65,7 +100,10 @@ fn clear_cache_entries(
             i + 1,
             total
         )));
-        let mut log = |line: String| send_output(tx, &line);
+        let mut log = |line: String| {
+            capture.line(&line);
+            send_output(tx, &line);
+        };
         match clear(name, &mut log) {
             Ok(true) => {
                 ok += 1;
@@ -92,10 +130,11 @@ fn clear_cache_entries(
         if cancel::is_cancelled() {
             break;
         }
-        let _ = tx.send(AppMsg::UpdateProgress(format!(
-            "PROGRESS {}/{total}",
-            i + 1
-        )));
+        let _ = tx.send(AppMsg::JobProgress {
+            job_id,
+            done: i + 1,
+            total,
+        });
     }
     (ok, fail)
 }
@@ -122,19 +161,32 @@ mod tests {
             log(format!("clearing {name}"));
             Ok(true)
         };
-        let (ok, fail) = clear_cache_entries(&tx, &names, names.len(), &mut clear);
+        let mut capture = pergo_core::system::history::Capture::new();
+        let (ok, fail) = clear_cache_entries(&tx, 7, &names, names.len(), &mut capture, &mut clear);
         assert_eq!((ok, fail), (6, 0));
-        let lines: Vec<String> = rx
-            .try_iter()
+        let messages: Vec<AppMsg> = rx.try_iter().collect();
+        let progress: Vec<(u64, usize, usize)> = messages
+            .iter()
             .filter_map(|msg| match msg {
-                AppMsg::UpdateProgress(line) => Some(line),
+                AppMsg::JobProgress {
+                    job_id,
+                    done,
+                    total,
+                } => Some((*job_id, *done, *total)),
                 _ => None,
             })
             .collect();
-        assert!(lines.iter().any(|line| line == "PROGRESS 4/6"));
-        assert!(lines.iter().any(|line| line == "PROGRESS 5/6"));
-        assert!(lines.iter().any(|line| line == "PROGRESS 6/6"));
-        assert!(lines.iter().any(|line| line == "[5/6] Clearing cache: pip"));
-        assert!(lines.iter().any(|line| line == "Cleared pnpm cache."));
+        assert!(progress.contains(&(7, 4, 6)));
+        assert!(progress.contains(&(7, 5, 6)));
+        assert!(progress.contains(&(7, 6, 6)));
+        let lines: Vec<&str> = messages
+            .iter()
+            .filter_map(|msg| match msg {
+                AppMsg::UpdateProgress(line) => Some(line.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(lines.contains(&"[5/6] Clearing cache: pip"));
+        assert!(lines.contains(&"Cleared pnpm cache."));
     }
 }

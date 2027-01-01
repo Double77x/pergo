@@ -1,6 +1,6 @@
 //! Worker message handling for `PergoApp::drain`.
 
-use super::super::{JobKind, Modal, PergoApp, Tab, ToastAction, cleaner_label, plural};
+use super::super::{JobItem, JobKind, Modal, PergoApp, Tab, ToastAction, cleaner_label, plural};
 use crate::ui::{icons, themes};
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
@@ -69,8 +69,8 @@ impl PergoApp {
                     self.mark_installed_candidates();
                     self.load_missing_icons();
                 }
-                AppMsg::ScanError(e) => {
-                    self.push_log(format!("ERR: {e}"));
+                AppMsg::ScanError { source, error } => {
+                    self.push_log(format!("ERR: {source}: {error}"));
                 }
                 AppMsg::ScanDone => {
                     let stopped = std::mem::take(&mut self.stop_requested);
@@ -303,23 +303,12 @@ impl PergoApp {
                 }
                 AppMsg::RuntimeActionDone { label, result } => {
                     self.runtime_running = None;
-                    if self.job == JobKind::Runtime {
-                        self.mode = Mode::Ready;
-                    }
-                    let stopped = std::mem::take(&mut self.stop_requested);
-                    cancel::reset();
-                    if stopped {
-                        self.set_status_and_log(format!("{label} stopped."));
+                    if cancel::is_cancelled() {
+                        self.push_log(format!("{label} stopped."));
                     } else {
                         match result {
-                            Ok(()) => {
-                                self.push_log(format!("{label} finished."));
-                                self.status = format!("{label} finished.");
-                            }
-                            Err(e) => {
-                                self.log_error(format!("{label} failed: {e}"));
-                                self.status = format!("{label} failed.");
-                            }
+                            Ok(()) => self.push_log(format!("{label} finished.")),
+                            Err(e) => self.log_error(format!("{label} failed: {e}")),
                         }
                     }
                     self.runtimes_loading = true;
@@ -593,30 +582,136 @@ impl PergoApp {
                         }
                     }
                 }
-                AppMsg::UpdateProgress(line) => {
-                    if let Some(rest) = line.strip_prefix("PROGRESS ")
-                        && let Some((a, b)) = rest.split_once('/')
-                        && let (Ok(x), Ok(y)) = (a.parse::<usize>(), b.parse::<usize>())
-                    {
-                        if (x, y) != self.progress
-                            && let Some(started) = self.step_started.take()
-                        {
-                            let key = self.step_key();
-                            self.record_duration(&key, started.elapsed().as_millis() as u64);
-                        }
-                        self.progress = (x, y);
-                        self.step_started = Some(Instant::now());
+                AppMsg::HistoryRecorded => {
+                    self.history_dirty = true;
+                    self.reload_history_if_open();
+                }
+                AppMsg::ManagerChecked { manager, available } => {
+                    self.reload_manager_health();
+                    if available {
+                        self.push_log(format!("{manager}: available."));
+                    } else {
+                        self.log_error(format!("{manager}: not found."));
                     }
+                    cx.notify();
+                }
+                AppMsg::MaintenanceDone { label, result, .. } => {
+                    self.maintenance_running = None;
+                    match result {
+                        Ok(()) => {
+                            self.set_status_and_log(format!("{label} finished."));
+                        }
+                        Err(error) => {
+                            self.log_error(format!("{label}: {error}"));
+                            self.status = format!("{label} failed.");
+                        }
+                    }
+                    self.reload_manager_health();
+                    cx.notify();
+                }
+                AppMsg::RetryQueued { label } => {
+                    self.reload_retry_store();
+                    self.show_toast(
+                        format!("{label} failed; saved to retry after restart."),
+                        None,
+                        Duration::from_secs(6),
+                        cx,
+                    );
+                    cx.notify();
+                }
+                AppMsg::PackageVersions { source, id, result } => {
+                    if let Some(Modal::PackageOptions(draft)) = &mut self.modal
+                        && draft.source == source
+                        && draft.id == id
+                    {
+                        draft.versions_loading = false;
+                        draft.show_versions = true;
+                        match result {
+                            Ok(versions) => {
+                                draft.versions = versions;
+                                draft.versions_error = None;
+                            }
+                            Err(error) => {
+                                draft.versions_error = Some(error);
+                            }
+                        }
+                        cx.notify();
+                    }
+                }
+                AppMsg::UpdateProgress(line) => {
                     if !line.starts_with("PROGRESS ") {
                         self.push_log(line);
                     }
                 }
-                AppMsg::UpdateItem { source, id, state } => {
-                    if let Some(i) = self
-                        .job_items
+                AppMsg::JobProgress {
+                    job_id,
+                    done,
+                    total,
+                } => {
+                    let single = self.running_jobs.len() == 1;
+                    let kind = self
+                        .running_jobs
                         .iter()
-                        .position(|it| it.source == source && it.id == id)
+                        .find(|job| job.job_id == job_id)
+                        .map(|job| job.kind);
+                    let changed = self
+                        .running_jobs
+                        .iter()
+                        .find(|job| job.job_id == job_id)
+                        .is_some_and(|job| job.progress != (done, total));
+                    if let Some(job) = self
+                        .running_jobs
+                        .iter_mut()
+                        .find(|job| job.job_id == job_id)
                     {
+                        job.progress = (done, total);
+                    }
+                    if changed && let Some(kind) = kind {
+                        let elapsed = self
+                            .step_started
+                            .take()
+                            .map(|started| started.elapsed().as_millis() as u64);
+                        if let Some(ms) = elapsed {
+                            self.record_duration(&format!("step:{kind:?}"), ms);
+                        }
+                    }
+                    if single {
+                        self.progress = (done, total);
+                        self.sync_display_job();
+                    }
+                }
+                AppMsg::UpdateItem {
+                    job_id,
+                    source,
+                    id,
+                    state,
+                } => {
+                    let single = self.running_jobs.len() == 1;
+                    let kind = self.job_kind_for(job_id);
+                    let mut running_status = None;
+                    let mut found = false;
+                    if let Some(job) = self
+                        .running_jobs
+                        .iter_mut()
+                        .find(|job| job.job_id == job_id)
+                        && let Some(i) = job
+                            .items
+                            .iter()
+                            .position(|it| it.source == source && it.id == id)
+                    {
+                        found = true;
+                        job.items[i].state = state;
+                        if single && matches!(state, ItemState::Running(None)) {
+                            running_status = Some(format!(
+                                "{} {} ({}/{})...",
+                                job.kind.present_participle(),
+                                job.items[i].name,
+                                i + 1,
+                                job.items.len()
+                            ));
+                        }
+                    }
+                    if found {
                         match state {
                             ItemState::Running(_) => {
                                 let key = (source.clone(), id.clone());
@@ -633,31 +728,26 @@ impl PergoApp {
                                     && let Some(started) = self.item_started.take()
                                 {
                                     self.item_key = None;
-                                    let key = format!("item:{:?}:{}", self.job, source);
                                     self.record_duration(
-                                        &key,
+                                        &format!("item:{kind:?}:{source}"),
                                         started.elapsed().as_millis() as u64,
                                     );
                                 }
                             }
                             ItemState::Pending => {}
                         }
-                        self.job_items[i].state = state;
-                        if matches!(state, ItemState::Running(None)) {
-                            let verb = self.job.present_participle();
-                            self.status = format!(
-                                "{verb} {} ({}/{})...",
-                                self.job_items[i].name,
-                                i + 1,
-                                self.job_items.len()
-                            );
-                        }
+                    }
+                    if let Some(text) = running_status {
+                        self.status = text;
+                    }
+                    if single {
+                        self.sync_display_job();
                     }
                 }
-                AppMsg::InstallerTypeChanged { pkg } => {
+                AppMsg::InstallerTypeChanged { job_id: _, pkg } => {
                     self.note_installer_type_changed(pkg);
                 }
-                AppMsg::AutoHidePackage { pkg } => {
+                AppMsg::AutoHidePackage { job_id: _, pkg } => {
                     let label = if pkg.name.trim().is_empty() {
                         pkg.id.clone()
                     } else {
@@ -670,7 +760,8 @@ impl PergoApp {
                          Restore it from Hidden anytime."
                     ));
                 }
-                AppMsg::Updated { source, id } => {
+                AppMsg::Updated { job_id, source, id } => {
+                    let kind = self.job_kind_for(job_id);
                     self.packages
                         .retain(|p| !(p.source == source && p.id == id));
                     self.installed_raw
@@ -683,10 +774,10 @@ impl PergoApp {
                     // record its new state on any matching search result
                     // directly: installed after install/upgrade, and
                     // installable again after uninstall.
-                    let installed_now = !matches!(self.job, JobKind::Uninstall);
+                    let installed_now = kind != JobKind::Uninstall;
                     self.mark_candidate_installed(&source, &id, installed_now);
                     if matches!(
-                        self.job,
+                        kind,
                         JobKind::Upgrade
                             | JobKind::ReinstallPnpm
                             | JobKind::Reinstall
@@ -696,11 +787,20 @@ impl PergoApp {
                         self.installed_loaded = false;
                     }
                 }
-                AppMsg::UpdateFinished { ok, fail } => {
-                    self.mode = Mode::Ready;
-                    let stopped = std::mem::take(&mut self.stop_requested);
-                    cancel::reset();
-                    let verb = match self.job {
+                AppMsg::UpdateFinished { job_id, ok, fail } => {
+                    let finished = self
+                        .running_jobs
+                        .iter()
+                        .position(|job| job.job_id == job_id)
+                        .map(|index| self.running_jobs.remove(index));
+                    let kind = finished.as_ref().map_or(self.job, |job| job.kind);
+                    let stopped =
+                        std::mem::take(&mut self.stop_requested) || cancel::is_cancelled();
+                    if self.running_jobs.is_empty() {
+                        self.mode = Mode::Ready;
+                        cancel::reset();
+                    }
+                    let verb = match kind {
                         JobKind::Upgrade => "Update",
                         JobKind::Uninstall => "Uninstall",
                         JobKind::Cache => "Cache clear",
@@ -718,34 +818,50 @@ impl PergoApp {
                         JobKind::DiskDelete => "Disk recycle",
                         JobKind::DiskDeletePermanent => "Disk permanent delete",
                     };
-                    if self.job == JobKind::Tool {
-                        if stopped {
-                            self.set_status_and_log("Windows tool stopped.".to_string());
-                        }
+                    let summary = if kind == JobKind::Tool {
+                        stopped.then(|| "Windows tool stopped.".to_string())
                     } else if stopped {
-                        self.set_status_and_log(format!("{verb} stopped."));
+                        Some(format!("{verb} stopped."))
                     } else {
-                        let summary = format!(
+                        Some(format!(
                             "{verb} finished: {} succeeded, {} failed.",
                             util::format_count(ok),
                             util::format_count(fail)
-                        );
-                        if matches!(
-                            self.job,
+                        ))
+                    };
+                    if let Some(summary) = summary {
+                        let package_kind = matches!(
+                            kind,
                             JobKind::Upgrade
                                 | JobKind::Uninstall
                                 | JobKind::Install
                                 | JobKind::ReinstallPnpm
                                 | JobKind::Reinstall
                                 | JobKind::Swap
-                        ) {
-                            self.set_status_and_log(summary);
+                        );
+                        if self.running_jobs.is_empty() {
+                            if package_kind {
+                                self.set_status_and_log(summary);
+                            } else {
+                                self.status = summary;
+                            }
                         } else {
-                            self.status = summary;
+                            self.push_log(summary);
+                            self.status = format!("Running {} jobs…", self.running_jobs.len());
                         }
                     }
-                    self.job_items.retain(|it| it.state == ItemState::Failed);
-                    if self.job == JobKind::Cache {
+                    let failed_items: Vec<JobItem> = finished.map_or_else(Vec::new, |job| {
+                        job.items
+                            .into_iter()
+                            .filter(|it| it.state == ItemState::Failed)
+                            .collect()
+                    });
+                    self.job_items = failed_items;
+                    if self.running_jobs.is_empty() {
+                        self.job = kind;
+                    }
+                    self.sync_display_job();
+                    if kind == JobKind::Cache {
                         self.cache_selected.clear();
                         for g in &mut self.junk {
                             g.selected = false;
@@ -754,16 +870,16 @@ impl PergoApp {
                         self.start_junk_scan();
                         self.start_cache_stats_scan();
                     }
-                    if self.job == JobKind::Cleaner
-                        && let Some(kind) = self.cleaner_job.take()
+                    if kind == JobKind::Cleaner
+                        && let Some(clean_kind) = self.cleaner_job.take()
                     {
-                        self.set_cleaner_scanned(kind, false);
-                        self.start_cleaner_scan(kind);
+                        self.set_cleaner_scanned(clean_kind, false);
+                        self.start_cleaner_scan(clean_kind);
                     }
                     // A manager installed through winget from the Runtimes
                     // sidebar should appear without a restart or manual
                     // refresh.
-                    if self.tab == Tab::Runtimes {
+                    if self.tab == Tab::Runtimes && kind != JobKind::Runtime {
                         self.runtimes_loading = true;
                         self.runtimes_pending = pergo_core::sources::runtimes::TOOL_IDS.len();
                         super::super::workers::spawn_runtime_scan(&self.tx);
@@ -772,7 +888,7 @@ impl PergoApp {
                     // the same root so sizes match the disk again. The
                     // cancel flag was reset above, so the fresh scan
                     // does not stop at its first directory.
-                    if matches!(self.job, JobKind::DiskDelete | JobKind::DiskDeletePermanent)
+                    if matches!(kind, JobKind::DiskDelete | JobKind::DiskDeletePermanent)
                         && !stopped
                     {
                         self.start_disk_scan(cx, true);
@@ -799,6 +915,7 @@ impl PergoApp {
         // even with no new messages.
         let follow_changed = self.sync_log_follow();
         self.show_next_installer_prompt();
+        self.show_retry_prompt();
         if any {
             self.maybe_start_next_queued(cx);
         }

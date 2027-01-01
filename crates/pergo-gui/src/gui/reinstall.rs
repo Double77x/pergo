@@ -15,28 +15,28 @@ impl PergoApp {
         if matches!(self.mode, Mode::Scanning | Mode::Updating) || pkg.source != "npm" {
             return;
         }
-        self.mode = Mode::Updating;
-        self.job = JobKind::ReinstallPnpm;
-        self.progress = (0, 1);
-        self.status = format!("Reinstalling {} with pnpm...", pkg.name);
-        let mut pkgs = self.begin_job(vec![pkg]);
-        if let Some(pkg) = pkgs.pop() {
-            self.push_log_run(format!(
-                "Reinstalling {} with pnpm",
-                display_name(&pkg.name, &pkg.id)
-            ));
-            spawn_reinstall_pnpm(self.tx.clone(), pkg);
-        }
+        let name = display_name(&pkg.name, &pkg.id).to_string();
+        self.status = format!("Reinstalling {name} with pnpm...");
+        let items = Self::package_job_items(std::slice::from_ref(&pkg));
+        let job_id = self.begin_running_job(
+            JobKind::ReinstallPnpm,
+            format!("Reinstalling {name} with pnpm"),
+            items,
+            1,
+        );
+        self.push_log_run(format!("Reinstalling {name} with pnpm"));
+        spawn_reinstall_pnpm(self.tx.clone(), pkg, job_id);
     }
 }
 
-fn spawn_reinstall_pnpm(tx: Sender<AppMsg>, pkg: Package) {
+fn spawn_reinstall_pnpm(tx: Sender<AppMsg>, pkg: Package, job_id: u64) {
     std::thread::spawn(move || {
         let _ = tx.send(AppMsg::UpdateProgress(format!(
             "[1/1] Reinstalling {} with pnpm",
             display_name(&pkg.name, &pkg.id)
         )));
         let _ = tx.send(AppMsg::UpdateItem {
+            job_id,
             source: pkg.source.clone(),
             id: pkg.id.clone(),
             state: ItemState::Running(None),
@@ -44,6 +44,7 @@ fn spawn_reinstall_pnpm(tx: Sender<AppMsg>, pkg: Package) {
         let mut log = |line: String| {
             if let Some(frac) = managers::parse_progress(&line) {
                 let _ = tx.send(AppMsg::UpdateItem {
+                    job_id,
                     source: pkg.source.clone(),
                     id: pkg.id.clone(),
                     state: ItemState::Running(Some(frac)),
@@ -58,20 +59,31 @@ fn spawn_reinstall_pnpm(tx: Sender<AppMsg>, pkg: Package) {
                     &pkg,
                 )));
                 let _ = tx.send(AppMsg::UpdateItem {
+                    job_id,
                     source: pkg.source.clone(),
                     id: pkg.id.clone(),
                     state: ItemState::Done,
                 });
                 let _ = tx.send(AppMsg::Updated {
+                    job_id,
                     source: "npm".to_string(),
                     id: pkg.id.clone(),
                 });
                 let _ = tx.send(AppMsg::Updated {
+                    job_id,
                     source: "pnpm".to_string(),
                     id: pkg.id.clone(),
                 });
-                let _ = tx.send(AppMsg::UpdateProgress("PROGRESS 1/1".to_string()));
-                let _ = tx.send(AppMsg::UpdateFinished { ok: 1, fail: 0 });
+                let _ = tx.send(AppMsg::JobProgress {
+                    job_id,
+                    done: 1,
+                    total: 1,
+                });
+                let _ = tx.send(AppMsg::UpdateFinished {
+                    job_id,
+                    ok: 1,
+                    fail: 0,
+                });
             }
             Err(e) => {
                 let _ = tx.send(AppMsg::UpdateProgress(fail_message(
@@ -81,12 +93,21 @@ fn spawn_reinstall_pnpm(tx: Sender<AppMsg>, pkg: Package) {
                     &e,
                 )));
                 let _ = tx.send(AppMsg::UpdateItem {
+                    job_id,
                     source: pkg.source.clone(),
                     id: pkg.id.clone(),
                     state: ItemState::Failed,
                 });
-                let _ = tx.send(AppMsg::UpdateProgress("PROGRESS 1/1".to_string()));
-                let _ = tx.send(AppMsg::UpdateFinished { ok: 0, fail: 1 });
+                let _ = tx.send(AppMsg::JobProgress {
+                    job_id,
+                    done: 1,
+                    total: 1,
+                });
+                let _ = tx.send(AppMsg::UpdateFinished {
+                    job_id,
+                    ok: 0,
+                    fail: 1,
+                });
             }
         }
     });

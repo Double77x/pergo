@@ -17,7 +17,7 @@ impl PergoApp {
     /// True when the active tab has a row that can show in the details pane.
     pub(super) fn preview_has_selection(&self) -> bool {
         match self.tab {
-            Tab::Updates if !self.hidden_view => {
+            Tab::Updates if self.updates_extra.is_none() => {
                 self.active().iter().any(|p| self.is_selected_update(p))
             }
             Tab::Installed if !self.leftovers_open => self
@@ -161,7 +161,7 @@ impl PergoApp {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let supported = match self.tab {
-            Tab::Updates if !self.hidden_view => true,
+            Tab::Updates if self.updates_extra.is_none() => true,
             Tab::Installed if !self.leftovers_open => true,
             Tab::Install | Tab::Caches | Tab::DiskUsage => true,
             _ => false,

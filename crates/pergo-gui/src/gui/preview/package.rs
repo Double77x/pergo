@@ -1,10 +1,12 @@
 //! Updates package preview pane.
 
 use super::super::PergoApp;
+use super::super::package_options::saved_options_summary;
 use super::{InfoRow, icon_tile, non_empty, raw_info_row, text_block};
 use crate::ui::icons;
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{icon_button, source_color, source_icon, toolbar_group, truncated_text};
+use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 #[allow(clippy::wildcard_imports)]
@@ -50,7 +52,16 @@ impl PergoApp {
         let ready = self.mode == Mode::Ready;
         let pkg_action = pkg.clone();
         let pkg_hide = pkg.clone();
+        let pkg_skip_version = pkg.clone();
+        let pkg_skip_major = pkg.clone();
+        let pkg_options = pkg.clone();
         let pkg_id = pkg.id.clone();
+        let available = pkg.available.trim().to_string();
+        let skip_version_tip = if available.is_empty() {
+            "Skip this version".to_string()
+        } else {
+            format!("Skip version {available}")
+        };
         let actions = div()
             .flex()
             .flex_wrap()
@@ -75,6 +86,44 @@ impl PergoApp {
                 icon_button("preview-copy-id", IconName::Copy, "Copy ID", true)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.copy_to_clipboard(pkg_id.clone(), "ID", cx);
+                    }))
+                    .into_any_element(),
+                icon_button(
+                    "preview-skip-version",
+                    AssetIconName::SkipForward,
+                    skip_version_tip,
+                    ready && !available.is_empty(),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.mode == Mode::Ready {
+                        this.skip_package_version(&pkg_skip_version, &available);
+                        cx.notify();
+                    }
+                }))
+                .into_any_element(),
+                icon_button(
+                    "preview-skip-major",
+                    AssetIconName::ChevronsUp,
+                    "Skip major versions",
+                    ready,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.mode == Mode::Ready {
+                        this.skip_package_major(&pkg_skip_major);
+                        cx.notify();
+                    }
+                }))
+                .into_any_element(),
+                icon_button("preview-options", IconName::Info, "Update options", true)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let pkg = pkg_options.clone();
+                        this.open_package_options(
+                            pkg.name.clone(),
+                            pkg.source.clone(),
+                            pkg.id.clone(),
+                            window,
+                            cx,
+                        );
                     }))
                     .into_any_element(),
                 icon_button("preview-hide", IconName::EyeOff, "Hide from updates", ready)
@@ -142,6 +191,11 @@ impl PergoApp {
             raw_info_row(IconName::ArrowUp, "Available", &pkg.available, false),
             released_row,
         ];
+        if let Some(summary) =
+            saved_options_summary(self.config.package_options_for(&pkg.source, &pkg.id))
+        {
+            rows.push(InfoRow::plain(IconName::Info, "Options", summary));
+        }
         if let Some(publisher) = info
             .and_then(|i| i.publisher.as_deref())
             .and_then(non_empty)

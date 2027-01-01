@@ -19,7 +19,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use pergo_core::base::model::LeftoverItem;
 use pergo_core::base::util;
-use pergo_core::messages::Mode;
 use std::rc::Rc;
 
 const COLUMNS: [Column; 3] = [Column::Path, Column::Type, Column::Details];
@@ -479,19 +478,27 @@ impl PergoApp {
             return;
         }
         self.modal = None;
-        self.prepare_job();
-        self.mode = Mode::Updating;
-        self.job = super::JobKind::LeftoverDelete;
-        self.progress = (0, items.len());
         self.status = format!(
             "Removing {} leftover items...",
             util::format_count(items.len())
         );
-        self.push_log_run(format!(
+        let heading = format!(
             "Removing {} leftover items",
             util::format_count(items.len())
-        ));
-        workers::spawn_leftover_delete(self.tx.clone(), items, self.config.backup_before_delete);
+        );
+        let job_id = self.begin_running_job(
+            super::JobKind::LeftoverDelete,
+            heading.clone(),
+            Vec::new(),
+            items.len(),
+        );
+        self.push_log_run(heading);
+        workers::spawn_leftover_delete(
+            self.tx.clone(),
+            job_id,
+            items,
+            self.config.backup_before_delete,
+        );
         cx.notify();
     }
 }

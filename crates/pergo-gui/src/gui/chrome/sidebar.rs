@@ -178,7 +178,7 @@ impl PergoApp {
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.source_filter = None;
-                    this.hidden_view = false;
+                    this.updates_extra = None;
                     cx.notify();
                 })),
             );
@@ -198,7 +198,7 @@ impl PergoApp {
                     .hover(|s| s.bg(theme::list_selection()))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.source_filter = None;
-                        this.hidden_view = false;
+                        this.updates_extra = None;
                         cx.notify();
                     }))
                     .child(
@@ -253,7 +253,7 @@ impl PergoApp {
                             } else {
                                 Some(rail_key.clone())
                             };
-                        this.hidden_view = false;
+                        this.updates_extra = None;
                         cx.notify();
                     })),
                 );
@@ -285,7 +285,7 @@ impl PergoApp {
                         } else {
                             Some(key.clone())
                         };
-                        this.hidden_view = false;
+                        this.updates_extra = None;
                         cx.notify();
                     }))
                     .child(source_icon(&source))
@@ -329,7 +329,8 @@ impl PergoApp {
             .child(Self::sidebar_header("Sources", rail, cx))
             .child(list)
             .when(self.tab == Tab::Updates, |s| {
-                s.child(self.render_hidden_sidebar_row(rail, cx))
+                s.child(self.render_history_sidebar_row(rail, cx))
+                    .child(self.render_hidden_sidebar_row(rail, cx))
             })
             .child(Self::render_sidebar_footer(Vec::new(), true, rail, cx))
     }

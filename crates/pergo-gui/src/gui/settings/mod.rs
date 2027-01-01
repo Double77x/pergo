@@ -170,32 +170,38 @@ pub(super) struct DayStepper {
     pub(super) inc_id: &'static str,
 }
 
-/// Settings row with a day stepper: title and hint on the left, `- value +`
-/// on the right.
-pub(super) fn day_stepper_row(
-    stepper: DayStepper,
-    days: u32,
-    max_days: u32,
+/// Labels and element IDs for [`number_stepper_row`].
+#[derive(Clone, Copy)]
+pub(super) struct NumberStepper {
+    pub(super) title: &'static str,
+    pub(super) hint_id: &'static str,
+    pub(super) hint: &'static str,
+    pub(super) dec_id: &'static str,
+    pub(super) inc_id: &'static str,
+}
+
+/// Settings row with a numeric stepper: title and hint on the left,
+/// `- value +` on the right.
+pub(super) fn number_stepper_row(
+    stepper: NumberStepper,
+    value: String,
+    can_dec: bool,
+    can_inc: bool,
     divider: bool,
     cx: &mut Context<PergoApp>,
     on_step: fn(&mut PergoApp, i32, &mut Context<PergoApp>),
 ) -> Div {
-    let value = match days {
-        0 => "Off".to_string(),
-        1 => "1 day".to_string(),
-        n => format!("{n} days"),
-    };
-    let dec_kind = if days > 0 {
+    let dec_kind = if can_dec {
         tokens::ButtonKind::Standard
     } else {
         tokens::ButtonKind::Disabled
     };
-    let inc_kind = if days < max_days {
+    let inc_kind = if can_inc {
         tokens::ButtonKind::Standard
     } else {
         tokens::ButtonKind::Disabled
     };
-    let DayStepper {
+    let NumberStepper {
         title,
         hint_id,
         hint,
@@ -236,11 +242,7 @@ pub(super) fn day_stepper_row(
                         .flex()
                         .justify_center()
                         .text_size(rems(0.8125))
-                        .text_color(if days == 0 {
-                            tokens::text_muted()
-                        } else {
-                            tokens::text()
-                        })
+                        .text_color(tokens::text())
                         .child(value),
                 )
                 .child(tokens::button(inc_id, "+", inc_kind).on_click(cx.listener(
@@ -249,6 +251,40 @@ pub(super) fn day_stepper_row(
                     },
                 ))),
         )
+}
+
+/// Settings row with a day stepper: title and hint on the left, `- value +`
+/// on the right.
+pub(super) fn day_stepper_row(
+    stepper: DayStepper,
+    days: u32,
+    max_days: u32,
+    divider: bool,
+    cx: &mut Context<PergoApp>,
+    on_step: fn(&mut PergoApp, i32, &mut Context<PergoApp>),
+) -> Div {
+    let value = match days {
+        0 => "Off".to_string(),
+        1 => "1 day".to_string(),
+        n => format!("{n} days"),
+    };
+    let mut row = number_stepper_row(
+        NumberStepper {
+            title: stepper.title,
+            hint_id: stepper.hint_id,
+            hint: stepper.hint,
+            dec_id: stepper.dec_id,
+            inc_id: stepper.inc_id,
+        },
+        value,
+        days > 0,
+        days < max_days,
+        divider,
+        cx,
+        on_step,
+    );
+    row = row.text_color(tokens::text_muted());
+    row
 }
 
 impl PergoApp {

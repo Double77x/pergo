@@ -433,7 +433,12 @@ fn item_request_with_drives(
 /// Stable icon cache key for one Updates package row. Installed rows from the
 /// same package manager use the same key, so one icon serves both tables.
 pub fn package_key(pkg: &Package) -> String {
-    format!("{}|{}", pkg.source, pkg.id)
+    package_key_for(&pkg.source, &pkg.id)
+}
+
+/// Stable icon cache key for one package source and id.
+pub fn package_key_for(source: &str, id: &str) -> String {
+    format!("{source}|{id}")
 }
 
 fn find_ci_dir(parent: &Path, name: &str) -> Option<PathBuf> {

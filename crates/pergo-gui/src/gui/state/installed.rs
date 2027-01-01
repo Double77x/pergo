@@ -289,8 +289,24 @@ impl PergoApp {
                 by_name.entry(name_key).or_default().push((order, item));
             }
         }
+        // Hidden and skipped entries can outlive their Updates row (a
+        // package with no newer version, or a fresh app start), so queue
+        // their icons too; the shared key check skips duplicates.
+        let hidden_packages: Vec<Package> = self
+            .config
+            .hidden_packages
+            .iter()
+            .map(|entry| Package {
+                name: entry.name.clone(),
+                id: entry.id.clone(),
+                current: String::new(),
+                available: String::new(),
+                source: entry.source.clone(),
+                selected: false,
+            })
+            .collect();
         let mut packages = Vec::new();
-        for pkg in &self.packages {
+        for pkg in self.packages.iter().chain(hidden_packages.iter()) {
             let key = icons::package_key(pkg);
             if self.icons.contains_key(&key) || self.icons_requested.contains(&key) {
                 continue;

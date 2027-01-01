@@ -1,6 +1,8 @@
 //! Job item setup, start/stop actions, and update/uninstall starts.
 
-use super::super::{JobItem, JobKind, Modal, PergoApp, QueuedAction, QueuedKind, workers};
+use super::super::{
+    JobItem, JobKind, Modal, PergoApp, QueuedAction, QueuedKind, RunningJob, workers,
+};
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
 use pergo_core::base::cancel;
@@ -42,46 +44,108 @@ fn resolve_uninstall_target<'a>(
 }
 
 impl PergoApp {
-    /// Build the per-package job list for a new update or uninstall job.
-    fn start_job_items(&mut self, selected: &[Package]) {
-        self.log_expanded = true;
-        self.job_items = selected
+    /// Build the per-package item list for a package job.
+    pub(in crate::gui) fn package_job_items(selected: &[Package]) -> Vec<JobItem> {
+        selected
             .iter()
             .map(|p| pending_job_item(&p.source, &p.id, &p.name))
-            .collect();
+            .collect()
     }
 
-    /// Build the per-item job list for a new Installed uninstall job.
-    pub(in crate::gui) fn start_installed_job_items(&mut self, selected: &[InstalledItem]) {
-        self.log_expanded = true;
-        self.job_items = selected
+    /// Build the per-item item list for an Installed uninstall job.
+    pub(in crate::gui) fn installed_job_items(selected: &[InstalledItem]) -> Vec<JobItem> {
+        selected
             .iter()
             .map(|p| pending_job_item(&p.source, &p.id, &p.name))
-            .collect();
+            .collect()
     }
 
-    /// State of a package in the running or last job, if it is part of it.
+    /// Register a newly started job, resetting cancel only when it is the
+    /// first running job, and return its id for worker messages.
+    pub(in crate::gui) fn begin_running_job(
+        &mut self,
+        kind: JobKind,
+        label: String,
+        items: Vec<JobItem>,
+        total: usize,
+    ) -> u64 {
+        if self.running_jobs.is_empty() {
+            cancel::reset();
+            self.stop_requested = false;
+        }
+        self.log_expanded = true;
+        self.next_job_id = self.next_job_id.saturating_add(1);
+        let job_id = self.next_job_id;
+        let total = if total == 0 && !items.is_empty() {
+            items.len()
+        } else {
+            total
+        };
+        let resources = self
+            .dispatch_resources
+            .take()
+            .unwrap_or_else(|| super::queue::fallback_resources(kind, &items));
+        self.running_jobs.push(RunningJob {
+            job_id,
+            kind,
+            label,
+            items: items.clone(),
+            progress: (0, total),
+            started: Instant::now(),
+            resources,
+        });
+        self.mode = Mode::Updating;
+        self.job = kind;
+        self.progress = (0, total);
+        self.job_items = items;
+        if self.running_jobs.len() > 1 {
+            self.status = format!("Running {} jobs…", self.running_jobs.len());
+        } else {
+            self.step_started = Some(Instant::now());
+            self.item_started = None;
+            self.item_key = None;
+        }
+        job_id
+    }
+
+    /// Copy the first running job into the display mirror fields.
+    pub(in crate::gui) fn sync_display_job(&mut self) {
+        if let Some(job) = self.running_jobs.first() {
+            self.job = job.kind;
+            self.progress = job.progress;
+            self.job_items = job.items.clone();
+        }
+    }
+
+    /// The job kind for a worker message's job id.
+    pub(in crate::gui) fn job_kind_for(&self, job_id: u64) -> JobKind {
+        self.running_jobs
+            .iter()
+            .find(|job| job.job_id == job_id)
+            .map_or(self.job, |job| job.kind)
+    }
+
+    /// State of a package in any running job or in the last finished job.
     pub(in crate::gui) fn job_item_state(&self, source: &str, id: &str) -> Option<ItemState> {
-        self.job_items
+        self.running_jobs
             .iter()
+            .flat_map(|job| job.items.iter())
+            .chain(self.job_items.iter())
             .find(|it| it.source == source && it.id == id)
             .map(|it| it.state)
     }
 
-    /// The package the job is working on now.
+    /// The package a job is working on now.
     pub(in crate::gui) fn current_job_item(&self) -> Option<&JobItem> {
-        self.job_items
+        self.running_jobs
             .iter()
+            .flat_map(|job| job.items.iter())
             .find(|it| matches!(it.state, ItemState::Running(_)))
-    }
-
-    /// Reset cancellation before a new job starts.
-    pub(in crate::gui) fn prepare_job(&mut self) {
-        cancel::reset();
-        self.stop_requested = false;
-        self.step_started = Some(Instant::now());
-        self.item_started = None;
-        self.item_key = None;
+            .or_else(|| {
+                self.job_items
+                    .iter()
+                    .find(|it| matches!(it.state, ItemState::Running(_)))
+            })
     }
 
     /// Ask the running job or scan to stop and kill its child process tree.
@@ -106,13 +170,6 @@ impl PergoApp {
         self.status = message.to_string();
         self.push_log(message.to_string());
         cx.notify();
-    }
-
-    /// Call `start_job_items` for the packages of a new job and return them.
-    pub(in crate::gui) fn begin_job(&mut self, selected: Vec<Package>) -> Vec<Package> {
-        self.prepare_job();
-        self.start_job_items(&selected);
-        selected
     }
 
     pub(in crate::gui) fn start_update(&mut self, cx: &mut Context<Self>) {
@@ -164,23 +221,20 @@ impl PergoApp {
     }
 
     pub(super) fn start_update_packages(&mut self, selected: Vec<Package>) {
-        self.mode = Mode::Updating;
-        self.job = JobKind::Upgrade;
-        self.progress = (0, selected.len());
-        self.status = if selected.len() == 1 {
+        let count = selected.len();
+        let items = Self::package_job_items(&selected);
+        let status = if count == 1 {
             format!("Updating {}...", selected[0].name)
         } else {
-            format!(
-                "Updating {} packages...",
-                util::format_count(selected.len())
-            )
+            format!("Updating {} packages...", util::format_count(count))
         };
-        let selected = self.begin_job(selected);
-        let label = if selected.len() == 1 {
+        let label = if count == 1 {
             format!("Updating {}", selected[0].name)
         } else {
-            format!("Updating {} packages", util::format_count(selected.len()))
+            format!("Updating {} packages", util::format_count(count))
         };
+        self.status = status;
+        let job_id = self.begin_running_job(JobKind::Upgrade, label.clone(), items, count);
         self.push_log_run(label);
         workers::spawn_job_gui(
             selected,
@@ -188,11 +242,12 @@ impl PergoApp {
             self.tx.clone(),
             self.config.stop_on_error,
             None,
+            job_id,
         );
     }
 
     pub(in crate::gui) fn update_one(&mut self, pkg: Package, cx: &mut Context<Self>) {
-        if self.age_policy_blocked(&pkg) {
+        if !self.is_upgrade_allowed(&pkg) {
             return;
         }
         let label = format!("Update {}", pkg.name);
@@ -220,29 +275,41 @@ impl PergoApp {
     /// Uninstall the old version, then install the new version, as one job.
     /// Used when the new version uses a different install method.
     pub(super) fn start_reinstall_package(&mut self, pkg: Package) {
-        self.mode = Mode::Updating;
-        self.job = JobKind::Reinstall;
-        self.progress = (0, 1);
-        self.status = format!("Reinstalling {}...", pkg.name);
-        let pkgs = self.begin_job(vec![pkg]);
-        self.push_log_run(format!("Reinstalling {}", pkgs[0].name));
+        let name = pkg.name.clone();
+        self.status = format!("Reinstalling {name}...");
+        let items = Self::package_job_items(std::slice::from_ref(&pkg));
+        let job_id =
+            self.begin_running_job(JobKind::Reinstall, format!("Reinstalling {name}"), items, 1);
+        self.push_log_run(format!("Reinstalling {name}"));
         // The ARP row for the fallback when winget cannot uninstall the
         // old version (Microsoft Edge), resolved like a plain uninstall.
-        let cleanup =
-            resolve_uninstall_target(&pkgs[0], &self.installed, &self.installed_raw).cloned();
-        workers::spawn_job_gui(pkgs, JobKind::Reinstall, self.tx.clone(), false, cleanup);
+        let cleanup = resolve_uninstall_target(&pkg, &self.installed, &self.installed_raw).cloned();
+        workers::spawn_job_gui(
+            vec![pkg],
+            JobKind::Reinstall,
+            self.tx.clone(),
+            false,
+            cleanup,
+            job_id,
+        );
     }
 
     pub(super) fn start_uninstall_package(&mut self, pkg: Package) {
-        self.mode = Mode::Updating;
-        self.job = JobKind::Uninstall;
-        self.progress = (0, 1);
-        self.status = format!("Uninstalling {}...", pkg.name);
-        let pkg = self.begin_job(vec![pkg]);
-        self.push_log_run(format!("Uninstalling {}", pkg[0].name));
-        let cleanup =
-            resolve_uninstall_target(&pkg[0], &self.installed, &self.installed_raw).cloned();
-        workers::spawn_job_gui(pkg, JobKind::Uninstall, self.tx.clone(), false, cleanup);
+        let name = pkg.name.clone();
+        self.status = format!("Uninstalling {name}...");
+        let items = Self::package_job_items(std::slice::from_ref(&pkg));
+        let job_id =
+            self.begin_running_job(JobKind::Uninstall, format!("Uninstalling {name}"), items, 1);
+        self.push_log_run(format!("Uninstalling {name}"));
+        let cleanup = resolve_uninstall_target(&pkg, &self.installed, &self.installed_raw).cloned();
+        workers::spawn_job_gui(
+            vec![pkg],
+            JobKind::Uninstall,
+            self.tx.clone(),
+            false,
+            cleanup,
+            job_id,
+        );
     }
 }
 

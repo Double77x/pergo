@@ -73,8 +73,8 @@ impl App {
             AppMsg::Packages(pkgs) => {
                 self.packages.extend(pkgs);
             }
-            AppMsg::ScanError(e) => {
-                self.log.push(format!("ERR: {e}"));
+            AppMsg::ScanError { source, error } => {
+                self.log.push(format!("ERR: {source}: {error}"));
             }
             AppMsg::ScanDone => {
                 if self.config.auto_select == AutoSelect::All {
@@ -100,8 +100,14 @@ impl App {
                 self.log.push(line);
             }
             AppMsg::Updated { .. }
+            | AppMsg::HistoryRecorded
+            | AppMsg::MaintenanceDone { .. }
+            | AppMsg::ManagerChecked { .. }
+            | AppMsg::PackageVersions { .. }
+            | AppMsg::RetryQueued { .. }
             | AppMsg::InstallerTypeChanged { .. }
             | AppMsg::UpdateItem { .. }
+            | AppMsg::JobProgress { .. }
             | AppMsg::ReleaseInfo { .. }
             | AppMsg::InstalledScanning { .. }
             | AppMsg::InstalledSource { .. }
@@ -140,7 +146,11 @@ impl App {
             | AppMsg::DiskScanDone { .. }
             | AppMsg::DiskCacheLoaded { .. }
             | AppMsg::DiskDeleteDone { .. } => {}
-            AppMsg::UpdateFinished { ok, fail } => {
+            AppMsg::UpdateFinished {
+                job_id: _,
+                ok,
+                fail,
+            } => {
                 self.mode = Mode::Done;
                 self.status = format!(
                     "Update finished: {ok} ok, {fail} failed. Press r to refresh or q to quit"
@@ -390,6 +400,7 @@ fn spawn_update(selected: Vec<Package>, tx: Sender<AppMsg>, stop_on_error: bool)
                             if r.ok {
                                 ok += 1;
                                 let _ = tx.send(AppMsg::Updated {
+                                    job_id: 0,
                                     source: r.source.clone(),
                                     id: r.id.clone(),
                                 });
@@ -437,6 +448,7 @@ fn spawn_update(selected: Vec<Package>, tx: Sender<AppMsg>, stop_on_error: bool)
                     ok += 1;
                     let _ = tx.send(AppMsg::UpdateProgress(format!("    ok: {}", pkg.id)));
                     let _ = tx.send(AppMsg::Updated {
+                        job_id: 0,
                         source: pkg.source.clone(),
                         id: pkg.id.clone(),
                     });
@@ -458,6 +470,10 @@ fn spawn_update(selected: Vec<Package>, tx: Sender<AppMsg>, stop_on_error: bool)
                 total
             )));
         }
-        let _ = tx.send(AppMsg::UpdateFinished { ok, fail });
+        let _ = tx.send(AppMsg::UpdateFinished {
+            job_id: 0,
+            ok,
+            fail,
+        });
     });
 }

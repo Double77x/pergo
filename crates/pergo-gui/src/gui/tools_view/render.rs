@@ -125,6 +125,13 @@ impl PergoApp {
             .py(px(8.));
         for page in ToolPage::ALL {
             let count = match page {
+                ToolPage::Managers => {
+                    if self.manager_health_loaded {
+                        util::format_count(self.managers_needing_attention())
+                    } else {
+                        "-".to_string()
+                    }
+                }
                 ToolPage::WindowsTools => util::format_count(TOOLS.len()),
                 ToolPage::Browsers => {
                     if self.browser_scanned {
@@ -164,6 +171,7 @@ impl PergoApp {
                 }
             };
             let icon = match page {
+                ToolPage::Managers => AssetIconName::Boxes,
                 ToolPage::WindowsTools | ToolPage::BrokenEntries => AssetIconName::Wrench,
                 ToolPage::Browsers => AssetIconName::Globe,
                 ToolPage::Office => AssetIconName::FileText,
@@ -190,6 +198,7 @@ impl PergoApp {
 
     pub(in crate::gui) fn render_tools_card(&self, cx: &mut Context<Self>) -> Div {
         match self.tool_page {
+            ToolPage::Managers => self.render_managers(cx),
             ToolPage::WindowsTools => self.render_windows_tools(cx),
             ToolPage::Browsers => self.render_cleaner(
                 cx,

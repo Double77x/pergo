@@ -1,7 +1,8 @@
 //! Install search result preview pane.
 
 use super::super::PergoApp;
-use super::{raw_info_row, source_tile, text_block};
+use super::super::package_options::saved_options_summary;
+use super::{InfoRow, raw_info_row, source_tile, text_block};
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{
     empty_state, icon_button, source_color, source_icon, toolbar_group, truncated_text,
@@ -31,6 +32,9 @@ impl PergoApp {
         let installed = candidate.installed;
         let install_candidate = candidate.clone();
         let copy_id = candidate.id.clone();
+        let options_name = candidate.name.clone();
+        let options_source = candidate.source.clone();
+        let options_id = candidate.id.clone();
         let actions = div()
             .flex()
             .flex_wrap()
@@ -61,6 +65,17 @@ impl PergoApp {
                 icon_button("preview-copy-id", IconName::Copy, "Copy ID", true)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.copy_to_clipboard(copy_id.clone(), "ID", cx);
+                    }))
+                    .into_any_element(),
+                icon_button("preview-options", IconName::Info, "Package options", true)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_package_options(
+                            options_name.clone(),
+                            options_source.clone(),
+                            options_id.clone(),
+                            window,
+                            cx,
+                        );
                     }))
                     .into_any_element(),
             ]));
@@ -104,7 +119,7 @@ impl PergoApp {
                     )
                     .child(subtitle),
             );
-        let rows = vec![
+        let mut rows = vec![
             raw_info_row(IconName::Info, "Version", &candidate.version, pending),
             raw_info_row(IconName::Inbox, "Source", &candidate.source, pending),
             raw_info_row(
@@ -128,6 +143,12 @@ impl PergoApp {
                 pending,
             ),
         ];
+        if let Some(summary) = saved_options_summary(
+            self.config
+                .package_options_for(&candidate.source, &candidate.id),
+        ) {
+            rows.push(InfoRow::plain(IconName::Info, "Options", summary));
+        }
         let mut body = div()
             .flex()
             .flex_col()

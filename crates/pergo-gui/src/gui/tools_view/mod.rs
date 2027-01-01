@@ -8,6 +8,7 @@
 
 mod cleaners;
 mod free_space_page;
+mod managers;
 mod render;
 
 use super::{JobKind, Modal, PergoApp, QueuedAction, QueuedKind, ToolPage, plural, workers};
@@ -22,7 +23,6 @@ use pergo_core::base::util;
 use pergo_core::cleanup::cleaner::CleanKind;
 use pergo_core::cleanup::free_space;
 use pergo_core::cleanup::unrecoverable;
-use pergo_core::messages::Mode;
 use pergo_core::system::tools::TOOLS;
 
 fn card(toolbar: Div, list: impl IntoElement) -> Div {
@@ -167,18 +167,25 @@ impl PergoApp {
         entries: Vec<BrokenEntry>,
         cx: &mut Context<Self>,
     ) {
-        self.prepare_job();
-        self.mode = Mode::Updating;
-        self.job = JobKind::BrokenDelete;
-        self.log_expanded = true;
-        self.progress = (0, entries.len());
         self.status = "Removing broken registry entries...".to_string();
-        self.push_log_run(format!(
+        let heading = format!(
             "Removing {} broken registry {}",
             util::format_count(entries.len()),
             plural(entries.len(), "entry", "entries")
-        ));
-        workers::spawn_broken_delete(self.tx.clone(), entries, self.config.backup_before_delete);
+        );
+        let job_id = self.begin_running_job(
+            JobKind::BrokenDelete,
+            heading.clone(),
+            Vec::new(),
+            entries.len(),
+        );
+        self.push_log_run(heading);
+        workers::spawn_broken_delete(
+            self.tx.clone(),
+            job_id,
+            entries,
+            self.config.backup_before_delete,
+        );
         cx.notify();
     }
 
@@ -216,14 +223,11 @@ impl PergoApp {
         if !tool.run_in_app {
             return;
         }
-        self.prepare_job();
-        self.mode = Mode::Updating;
-        self.job = JobKind::Tool;
-        self.log_expanded = true;
-        self.progress = (0, 1);
         self.status = format!("Running {}...", tool.name);
-        self.push_log_run(format!("Running {} · {}", tool.name, tool.command_line()));
-        workers::spawn_system_tool(self.tx.clone(), index);
+        let heading = format!("Running {} · {}", tool.name, tool.command_line());
+        let job_id = self.begin_running_job(JobKind::Tool, heading.clone(), Vec::new(), 1);
+        self.push_log_run(heading);
+        workers::spawn_system_tool(self.tx.clone(), job_id, index);
         cx.notify();
     }
 
@@ -233,6 +237,11 @@ impl PergoApp {
     pub(super) fn ensure_tool_page(&mut self, page: ToolPage) {
         self.tool_page = page;
         match page {
+            ToolPage::Managers => {
+                if !self.manager_health_loaded {
+                    self.reload_manager_health();
+                }
+            }
             ToolPage::FreeSpace => {
                 if !self.free_space_scanned {
                     self.free_space_drives = free_space::drives();
@@ -258,6 +267,10 @@ impl PergoApp {
     /// Refresh the active Tools page from the shared Refresh action.
     pub(super) fn refresh_tool_page(&mut self) {
         match self.tool_page {
+            ToolPage::Managers => {
+                self.reload_manager_health();
+                self.push_log("Reloaded manager health.".to_string());
+            }
             ToolPage::Browsers => {
                 self.set_cleaner_scanned(CleanKind::Browsers, false);
                 self.start_cleaner_scan(CleanKind::Browsers);
@@ -393,19 +406,16 @@ impl PergoApp {
         items: Vec<CleanItem>,
         cx: &mut Context<Self>,
     ) {
-        self.prepare_job();
-        self.mode = Mode::Updating;
-        self.job = JobKind::Cleaner;
         self.cleaner_job = Some(kind);
-        self.log_expanded = true;
-        self.progress = (0, 1);
         self.status = format!("Cleaning {} traces...", super::cleaner_label(kind));
-        self.push_log_run(format!(
+        let heading = format!(
             "Cleaning {} traces · {} selected items",
             super::cleaner_label(kind),
             util::format_count(items.len())
-        ));
-        workers::spawn_cleaner_clean(self.tx.clone(), kind, items);
+        );
+        let job_id = self.begin_running_job(JobKind::Cleaner, heading.clone(), Vec::new(), 1);
+        self.push_log_run(heading);
+        workers::spawn_cleaner_clean(self.tx.clone(), job_id, kind, items);
         cx.notify();
     }
 
@@ -502,11 +512,6 @@ impl PergoApp {
         if targets.is_empty() {
             return;
         }
-        self.prepare_job();
-        self.mode = Mode::Updating;
-        self.job = JobKind::FreeSpace;
-        self.log_expanded = true;
-        self.progress = (0, targets.len());
         self.status = "Running Zero Write and Trim...".to_string();
         let detail = targets
             .iter()
@@ -520,8 +525,15 @@ impl PergoApp {
             })
             .collect::<Vec<_>>()
             .join(", ");
-        self.push_log_run(format!("Zero Write and Trim: {detail}"));
-        workers::spawn_free_space(self.tx.clone(), targets);
+        let heading = format!("Zero Write and Trim: {detail}");
+        let job_id = self.begin_running_job(
+            JobKind::FreeSpace,
+            heading.clone(),
+            Vec::new(),
+            targets.len(),
+        );
+        self.push_log_run(heading);
+        workers::spawn_free_space(self.tx.clone(), job_id, targets);
         cx.notify();
     }
 
@@ -632,20 +644,22 @@ impl PergoApp {
         cx: &mut Context<Self>,
     ) {
         self.modal = None;
-        self.prepare_job();
-        self.mode = Mode::Updating;
-        self.job = JobKind::Unrecoverable;
-        self.log_expanded = true;
-        self.progress = (0, items.len());
         self.status = format!(
             "Overwriting and deleting {} items...",
             util::format_count(items.len())
         );
-        self.push_log_run(format!(
+        let heading = format!(
             "Deleting {} items permanently",
             util::format_count(items.len())
-        ));
-        workers::spawn_unrecoverable_delete(self.tx.clone(), items);
+        );
+        let job_id = self.begin_running_job(
+            JobKind::Unrecoverable,
+            heading.clone(),
+            Vec::new(),
+            items.len(),
+        );
+        self.push_log_run(heading);
+        workers::spawn_unrecoverable_delete(self.tx.clone(), job_id, items);
         cx.notify();
     }
 }

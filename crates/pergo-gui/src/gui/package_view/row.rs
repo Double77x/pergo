@@ -41,6 +41,16 @@ impl PergoApp {
         let update_pkg = pkg.clone();
         let hide_app = app.clone();
         let hide_pkg = pkg.clone();
+        let skip_version_app = app.clone();
+        let skip_version_pkg = pkg.clone();
+        let skip_major_app = app.clone();
+        let skip_major_pkg = pkg.clone();
+        let skip_version = pkg.available.trim().to_string();
+        let skip_version_label = if skip_version.is_empty() {
+            "Skip version".to_string()
+        } else {
+            format!("Skip version {skip_version}")
+        };
         let reinstall_app = app.clone();
         let reinstall_pkg = pkg.clone();
         let copy_app_name = app.clone();
@@ -49,6 +59,8 @@ impl PergoApp {
         let open_app = app.clone();
         let open_pkg = pkg.clone();
         let website_app = app.clone();
+        let options_app = app.clone();
+        let options_pkg = pkg.clone();
         let uninstall_app = app;
         let uninstall_pkg = pkg.clone();
         let copy_name = pkg.name.clone();
@@ -69,8 +81,15 @@ impl PergoApp {
             .context_menu(move |menu, _, _| {
                 let update_app = update_app.clone();
                 let update_pkg = update_pkg.clone();
+                let options_app = options_app.clone();
+                let options_pkg = options_pkg.clone();
                 let hide_app = hide_app.clone();
                 let hide_pkg = hide_pkg.clone();
+                let skip_version_app = skip_version_app.clone();
+                let skip_version_pkg = skip_version_pkg.clone();
+                let skip_major_app = skip_major_app.clone();
+                let skip_major_pkg = skip_major_pkg.clone();
+                let skip_version = skip_version.clone();
                 let uninstall_app = uninstall_app.clone();
                 let uninstall_pkg = uninstall_pkg.clone();
                 let copy_name = copy_name.clone();
@@ -100,6 +119,46 @@ impl PergoApp {
                                 cx.notify();
                             });
                         }),
+                    )
+                    .item(
+                        menu_item(AssetIconName::SlidersHorizontal, "Update options...").on_click(
+                            move |_, window, cx| {
+                                let pkg = options_pkg.clone();
+                                let _ = options_app.update(cx, |this, cx| {
+                                    this.open_package_options(
+                                        pkg.name.clone(),
+                                        pkg.source.clone(),
+                                        pkg.id.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                    cx.notify();
+                                });
+                            },
+                        ),
+                    )
+                    .item(
+                        menu_item(AssetIconName::SkipForward, skip_version_label.clone())
+                            .disabled(!idle || skip_version.is_empty())
+                            .on_click(move |_, _, cx| {
+                                let pkg = skip_version_pkg.clone();
+                                let version = skip_version.clone();
+                                let _ = skip_version_app.update(cx, |this, cx| {
+                                    this.skip_package_version(&pkg, &version);
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .item(
+                        menu_item(AssetIconName::ChevronsUp, "Skip major versions")
+                            .disabled(!idle)
+                            .on_click(move |_, _, cx| {
+                                let pkg = skip_major_pkg.clone();
+                                let _ = skip_major_app.update(cx, |this, cx| {
+                                    this.skip_package_major(&pkg);
+                                    cx.notify();
+                                });
+                            }),
                     )
                     .item(
                         menu_item(AssetIconName::EyeOff, "Hide from updates")

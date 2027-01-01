@@ -12,6 +12,6 @@ mod installed;
 mod jobs;
 mod messages;
 mod progress;
-mod queue;
+pub(super) mod queue;
 mod shell;
 mod toolbar;

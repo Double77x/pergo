@@ -1,7 +1,7 @@
 //! Disk usage actions: navigation, marking, folder picking, opening
 //! locations, and starting the recycle job through the shared queue.
 
-use super::super::{DiskReviewItem, JobKind, QueuedAction, QueuedKind};
+use super::super::{DiskReviewItem, JobKind, QueuedAction, QueuedKind, Tab};
 use super::{PergoApp, toggle_mark, toggled_category_filter};
 use crate::ui::dialogs;
 #[allow(clippy::wildcard_imports)]
@@ -12,8 +12,7 @@ use pergo_core::base::model::{InstalledItem, Package};
 use pergo_core::base::util;
 use pergo_core::cleanup::disk_usage::layout::TileKind;
 use pergo_core::cleanup::disk_usage::{Category, NodeKind};
-use pergo_core::messages::Mode;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 impl PergoApp {
     /// Show the directory at `crumbs`, recording history.
@@ -147,9 +146,33 @@ impl PergoApp {
         cx.notify();
     }
 
+    /// Show `folder` on the Disk usage tab. When the loaded tree already
+    /// contains the folder, jump to it and select it; otherwise scan the
+    /// folder as the new scan root.
+    pub(in crate::gui) fn explore_in_disk(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        if let Some(tree) = self.disk.tree.clone()
+            && let Some(node) = tree.resolve_path(&folder)
+        {
+            self.tab = Tab::DiskUsage;
+            self.log_fullscreen = false;
+            self.disk.category_filter = None;
+            self.disk.reclaim_only = false;
+            self.disk.match_only = false;
+            self.filter_text.clear();
+            self.disk.focus_pending.set(true);
+            let crumbs = tree.crumbs_of(node);
+            self.disk_go_to(crumbs, cx);
+            self.disk.selected = Some(node);
+            self.disk.hovered = Some(node);
+            cx.notify();
+            return;
+        }
+        self.open_disk_usage(folder, cx);
+    }
+
     /// Context-menu entry point for an Updates package: resolve its
     /// install folder (manager package folder, else the matching
-    /// Installed row) and scan it on the Disk usage tab.
+    /// Installed row) and show it on the Disk usage tab.
     pub(in crate::gui) fn open_disk_for_package(&mut self, pkg: &Package, cx: &mut Context<Self>) {
         let folder = crate::ui::icons::package_location(&pkg.source, &pkg.id)
             .filter(|path| path.is_dir())
@@ -161,7 +184,7 @@ impl PergoApp {
                     .and_then(installed_folder)
             });
         if let Some(dir) = folder {
-            self.open_disk_usage(dir, cx);
+            self.explore_in_disk(dir, cx);
         } else {
             self.log_error(format!("No install folder found for {}.", pkg.name));
             cx.notify();
@@ -175,7 +198,7 @@ impl PergoApp {
         cx: &mut Context<Self>,
     ) {
         if let Some(dir) = installed_folder(item) {
-            self.open_disk_usage(dir, cx);
+            self.explore_in_disk(dir, cx);
         } else {
             self.log_error(format!("No install location is set for {}.", item.name));
             cx.notify();
@@ -230,28 +253,27 @@ impl PergoApp {
         if targets.is_empty() {
             return;
         }
-        self.prepare_job();
         self.disk.free_before = self.disk.meter.as_ref().map(|(_, _, free)| *free);
-        self.mode = Mode::Updating;
-        self.job = if permanent {
+        let kind = if permanent {
             JobKind::DiskDeletePermanent
         } else {
             JobKind::DiskDelete
         };
-        self.log_expanded = true;
-        self.progress = (0, targets.len());
         let total: u64 = targets.iter().map(|(_, bytes)| *bytes).sum();
         let count = util::format_count(targets.len());
         let size = util::format_bytes(total);
-        if permanent {
+        let heading = if permanent {
             self.status = "Deleting marked items permanently...".to_string();
-            self.push_log_run(format!("Delete {count} items permanently · {size}"));
+            format!("Delete {count} items permanently · {size}")
         } else {
             self.status = "Recycling marked items...".to_string();
-            self.push_log_run(format!("Recycle {count} items · {size}"));
-        }
+            format!("Recycle {count} items · {size}")
+        };
+        let job_id = self.begin_running_job(kind, heading.clone(), Vec::new(), targets.len());
+        self.push_log_run(heading);
         super::super::workers::spawn_disk_delete(
             self.tx.clone(),
+            job_id,
             self.disk.root.clone(),
             targets,
             permanent,
@@ -387,13 +409,19 @@ impl PergoApp {
 }
 
 /// The on-disk install folder of an Installed row, when it resolves
-/// to an existing directory (mirroring `open_install_location`).
+/// to an existing directory (mirroring `open_install_location`, with
+/// the same fallback lookup when the ARP entry has no location).
 fn installed_folder(item: &InstalledItem) -> Option<std::path::PathBuf> {
-    let loc = util::expand_env(item.install_location.trim().trim_matches('"'));
+    let program = item.to_program();
+    let mut loc = util::expand_env(program.install_location.trim().trim_matches('"'));
+    if loc.is_empty() {
+        loc = pergo_core::sources::programs::fallback_program_location(&program)
+            .map_or_default(|dir| dir.to_string_lossy().into_owned());
+    }
     if loc.is_empty() {
         return None;
     }
-    let path = std::path::Path::new(&loc);
+    let path = Path::new(&loc);
     let target = util::find_across_drives(path, &util::drive_letters(), Path::is_dir)
         .unwrap_or_else(|| path.to_path_buf());
     target.is_dir().then_some(target)

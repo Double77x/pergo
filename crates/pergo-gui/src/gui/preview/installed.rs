@@ -2,6 +2,7 @@
 
 use super::super::PergoApp;
 use super::super::installed::source_label;
+use super::super::package_options::saved_options_summary;
 use super::{InfoRow, icon_tile, non_empty, text_block};
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{icon_button, source_color, source_icon, toolbar_group, truncated_text};
@@ -64,6 +65,22 @@ impl PergoApp {
             icon_button("preview-copy-id", IconName::Copy, "Copy ID", true)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.copy_to_clipboard(copy_id.clone(), "ID", cx);
+                }))
+                .into_any_element(),
+        );
+        let options_name = item.name.clone();
+        let options_source = item.source.clone();
+        let options_id = item.id.clone();
+        icon_actions.push(
+            icon_button("preview-options", IconName::Info, "Uninstall options", true)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_uninstall_options(
+                        options_name.clone(),
+                        options_source.clone(),
+                        options_id.clone(),
+                        window,
+                        cx,
+                    );
                 }))
                 .into_any_element(),
         );
@@ -213,6 +230,11 @@ impl PergoApp {
                 "Registry key",
                 key.to_string(),
             ));
+        }
+        if let Some(summary) =
+            saved_options_summary(self.config.package_options_for(&item.source, &item.id))
+        {
+            rows.push(InfoRow::plain(IconName::Info, "Options", summary));
         }
         let mut body = div()
             .flex()

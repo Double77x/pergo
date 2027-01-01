@@ -87,7 +87,7 @@ fn list_mode() {
                     );
                 }
             }
-            AppMsg::ScanError(e) => eprintln!("ERR {e}"),
+            AppMsg::ScanError { source, error } => eprintln!("ERR {source}: {error}"),
             AppMsg::ScanDone => break,
             _ => {}
         }

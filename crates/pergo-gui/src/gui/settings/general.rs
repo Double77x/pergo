@@ -2,7 +2,8 @@
 
 use super::super::plural;
 use super::{
-    DayStepper, Modal, PergoApp, day_stepper_row, row_text, section, step_days, toggle_row,
+    DayStepper, Modal, NumberStepper, PergoApp, day_stepper_row, number_stepper_row, row_text,
+    section, step_days, toggle_row,
 };
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::truncated_text;
@@ -11,7 +12,9 @@ use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::*;
-use pergo_core::base::config::{AutoSelect, Config, MAX_LOG_RETENTION_DAYS};
+use pergo_core::base::config::{
+    AutoSelect, Config, MAX_LOG_RETENTION_DAYS, MAX_PARALLEL_OPERATIONS,
+};
 use pergo_core::base::storage;
 use pergo_core::base::util;
 use std::time::Duration;
@@ -132,6 +135,7 @@ impl PergoApp {
                 log_rows.push(self.render_log_retention_row(true, cx).into_any_element());
             }
         }
+        update_rows.push(self.render_parallel_operations_row(cx).into_any_element());
         update_rows.push(self.render_age_policy_row(cx).into_any_element());
         div()
             .flex()
@@ -245,6 +249,40 @@ impl PergoApp {
                     cx.notify();
                 })),
             )
+    }
+
+    fn adjust_parallel_operations(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let current = self.config.max_parallel_operations.max(1);
+        let next = step_days(current, delta, MAX_PARALLEL_OPERATIONS);
+        if next == current || next == 0 {
+            return;
+        }
+        self.config.max_parallel_operations = next;
+        self.config.save();
+        if next > current {
+            self.maybe_start_next_queued(cx);
+        }
+        cx.notify();
+    }
+
+    /// Settings row with the parallel operations stepper.
+    fn render_parallel_operations_row(&self, cx: &mut Context<Self>) -> Div {
+        let current = self.config.max_parallel_operations.max(1);
+        number_stepper_row(
+            NumberStepper {
+                title: "Parallel operations",
+                hint_id: "set-parallel-hint",
+                hint: "How many queued actions can run at once. 1 runs them one at a time.",
+                dec_id: "set-parallel-dec",
+                inc_id: "set-parallel-inc",
+            },
+            current.to_string(),
+            current > 1,
+            current < MAX_PARALLEL_OPERATIONS,
+            true,
+            cx,
+            Self::adjust_parallel_operations,
+        )
     }
 
     fn adjust_log_retention(&mut self, delta: i32, cx: &mut Context<Self>) {

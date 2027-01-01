@@ -8,7 +8,6 @@ use crate::ui::icons;
 use gpui_kit::prelude::*;
 use pergo_core::base::model::{CleanupTarget, InstalledItem};
 use pergo_core::base::util;
-use pergo_core::messages::Mode;
 use pergo_core::sources::cache::UninstallRecord;
 
 impl PergoApp {
@@ -64,10 +63,6 @@ impl PergoApp {
                 row.selected = false;
             }
         }
-        self.prepare_job();
-        self.mode = Mode::Updating;
-        self.job = JobKind::Uninstall;
-        self.progress = (0, targets.len());
         self.status = format!(
             "Uninstalling {} {}...",
             util::format_count(targets.len()),
@@ -78,9 +73,16 @@ impl PergoApp {
         } else {
             format!("Uninstalling {} items", util::format_count(targets.len()))
         };
-        self.start_installed_job_items(&targets);
+        let items = Self::installed_job_items(&targets);
+        let job_id =
+            self.begin_running_job(JobKind::Uninstall, label.clone(), items, targets.len());
         self.push_log_run(label);
-        workers::spawn_uninstall_installed(self.tx.clone(), targets, self.config.stop_on_error);
+        workers::spawn_uninstall_installed(
+            self.tx.clone(),
+            targets,
+            self.config.stop_on_error,
+            job_id,
+        );
         cx.notify();
     }
 
@@ -147,17 +149,18 @@ impl PergoApp {
         {
             row.selected = false;
         }
-        self.prepare_job();
-        self.mode = Mode::Updating;
-        self.job = JobKind::Swap;
-        self.progress = (0, 1);
-        self.status = format!("Moving {} from {} to {target}...", item.name, item.source);
-        self.start_installed_job_items(std::slice::from_ref(&item));
-        self.push_log_run(format!(
-            "Moving {} from {} to {target}",
-            item.name, item.source
-        ));
-        workers::spawn_swap_manager(self.tx.clone(), item, target);
+        let name = item.name.clone();
+        let source = item.source.clone();
+        self.status = format!("Moving {name} from {source} to {target}...");
+        let items = Self::installed_job_items(std::slice::from_ref(&item));
+        let job_id = self.begin_running_job(
+            JobKind::Swap,
+            format!("Moving {name} from {source} to {target}"),
+            items,
+            1,
+        );
+        self.push_log_run(format!("Moving {name} from {source} to {target}"));
+        workers::spawn_swap_manager(self.tx.clone(), item, target, job_id);
         cx.notify();
     }
 

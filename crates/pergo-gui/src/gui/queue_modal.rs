@@ -145,9 +145,23 @@ impl PergoApp {
         // actions: they run in parallel and never block dispatch,
         // but the user should see that work is happening here.
         let scanning = self.disk.pending_scans.len();
-        let tip = if self.queue.is_empty() && scanning == 0 {
+        let running_labels: Vec<(String, String)> = self
+            .running_jobs
+            .iter()
+            .map(|job| {
+                let secs = job.started.elapsed().as_secs();
+                let time = if secs < 60 {
+                    format!("{secs}s")
+                } else {
+                    format!("{}m {}s", secs / 60, secs % 60)
+                };
+                (job.label.clone(), time)
+            })
+            .collect();
+        let running = running_labels.len();
+        let tip = if self.queue.is_empty() && scanning == 0 && running == 0 {
             "Queue".to_string()
-        } else if self.queue.is_empty() {
+        } else if self.queue.is_empty() && running == 0 {
             format!(
                 "Queue · {} scanning",
                 pergo_core::base::util::format_count(scanning)
@@ -155,6 +169,19 @@ impl PergoApp {
         } else if self.queue_paused {
             format!(
                 "Queue paused · {} waiting",
+                pergo_core::base::util::format_count(self.queue.len())
+            )
+        } else if running > 0 && scanning > 0 {
+            format!(
+                "Queue · {} running · {} waiting · {} scanning",
+                pergo_core::base::util::format_count(running),
+                pergo_core::base::util::format_count(self.queue.len()),
+                pergo_core::base::util::format_count(scanning)
+            )
+        } else if running > 0 {
+            format!(
+                "Queue · {} running · {} waiting",
+                pergo_core::base::util::format_count(running),
                 pergo_core::base::util::format_count(self.queue.len())
             )
         } else if scanning > 0 {
@@ -188,7 +215,7 @@ impl PergoApp {
             .anchor(Anchor::TopLeft)
             .trigger(QueueTrigger {
                 tip,
-                count: self.queue.len() + scanning,
+                count: self.queue.len() + scanning + running,
                 paused: self.queue_paused,
                 selected: false,
                 open: false,
@@ -208,6 +235,40 @@ impl PergoApp {
                             .text_color(theme::text_subtle())
                             .child("Paused. The next item starts when you resume."),
                     );
+                }
+                if !running_labels.is_empty() {
+                    content = content.child(section_label("Running"));
+                    let mut rows = Vec::new();
+                    for (idx, (label, time)) in running_labels.iter().enumerate() {
+                        rows.push(
+                            div()
+                                .h(theme::H_ROW)
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(theme::GAP_SM)
+                                .px(theme::GAP_XS)
+                                .rounded(theme::R_8)
+                                .child(div().flex_none().child(loading_spinner(14.0)))
+                                .child(
+                                    truncated_text(("queue-run-label", idx), label.clone())
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(rems(0.8125))
+                                        .text_color(theme::text()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(rems(0.75))
+                                        .text_color(theme::text_subtle())
+                                        .child(time.clone()),
+                                )
+                                .into_any_element(),
+                        );
+                    }
+                    content = content
+                        .child(div().flex().flex_col().children(rows));
                 }
                 if !scan_labels.is_empty() {
                     content = content.child(section_label("Scanning"));
@@ -249,7 +310,7 @@ impl PergoApp {
                         );
                     }
                 }
-                if labels.is_empty() && scan_labels.is_empty() {
+                if labels.is_empty() && scan_labels.is_empty() && running_labels.is_empty() {
                     content = content.child(
                         div()
                             .text_size(rems(0.75))
@@ -259,6 +320,7 @@ impl PergoApp {
                             ),
                     );
                 } else if !labels.is_empty() {
+                    content = content.child(section_label("Waiting"));
                     let mut rows = Vec::new();
                     let last = labels.len().saturating_sub(1);
                     for (idx, label) in labels.iter().enumerate() {
@@ -377,18 +439,19 @@ impl PergoApp {
                             div()
                                 .text_size(rems(0.75))
                                 .text_color(theme::text_subtle())
-                                .child(if scan_labels.is_empty() {
-                                    format!(
-                                        "{} waiting",
-                                        pergo_core::base::util::format_count(labels.len())
-                                    )
-                                } else {
-                                    format!(
-                                        "{} waiting · {} scanning",
-                                        pergo_core::base::util::format_count(labels.len()),
-                                        pergo_core::base::util::format_count(scan_labels.len())
-                                    )
-                                }),
+                                .child(format!(
+                                    "{} running · {} waiting{}",
+                                    pergo_core::base::util::format_count(running_labels.len()),
+                                    pergo_core::base::util::format_count(labels.len()),
+                                    if scan_labels.is_empty() {
+                                        String::new()
+                                    } else {
+                                        format!(
+                                            " · {} scanning",
+                                            pergo_core::base::util::format_count(scan_labels.len())
+                                        )
+                                    }
+                                )),
                         ),
                 )
             })

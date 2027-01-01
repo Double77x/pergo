@@ -79,7 +79,7 @@ impl PergoApp {
         self.tab = tab;
         self.log_fullscreen = false;
         self.source_filter = None;
-        self.hidden_view = false;
+        self.updates_extra = None;
         self.leftovers_open = false;
         self.leftovers = LeftoverState::default();
         self.sort = None;
