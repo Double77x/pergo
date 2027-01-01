@@ -203,10 +203,18 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
       icons.rs        icon extraction and installed size fill
       tools.rs        cleaner, free-space, unrecoverable delete, tool, and shell launch jobs
   managers/
-    mod.rs            `PackageManager` trait, cache metadata, streaming runner, progress parser
-    winget.rs scoop.rs choco.rs npm.rs pnpm.rs pip.rs uv.rs
-                      `winget.rs` filters Installed rows with `is_winget_owned`
-                      so winget keeps only portable, MSIX, and WinGet rows
+    mod.rs            `PackageManager` trait, cache metadata, streaming runner, progress parser,
+                      listing exit-code checks (`listing_output`), CLI value validation,
+                      and source-aware streaming
+    winget.rs         WinGet commands, localized listing parser, exit-code and retry handling;
+                      filters Installed rows with `is_winget_owned` so winget keeps only
+                      portable, MSIX, and WinGet rows
+    winget_state.rs   persistent `winget-upgrades.json` memory: restore `Unknown` versions,
+                      one-scan hide after success, stuck-loop and refused-target hiding
+    scoop.rs choco.rs npm.rs pnpm.rs yarn.rs bun.rs pip.rs pipx.rs uv.rs uvtool.rs
+    dotnet.rs cargo.rs
+                      per-manager listings, parsers, version filtering, and install/upgrade
+                      arguments; failures return manager errors instead of empty lists
     cargo_cache.rs    `cargo` cache row: `registry\cache` and
                       `registry\src` are deleted directly because cargo has
                       no cache clean command
@@ -221,10 +229,13 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    `--elevated-job <plan.json>` for the hidden Chocolatey helper.
 2. The GUI or TUI scans through each enabled manager in `managers/`. Update
    scans check availability and run one thread per manager (`scan.rs`), so each
-   manager's rows arrive as soon as it finishes. Release metadata lookups run
-   on up to 8 worker threads and start as each manager returns rows. Scan and
-   update work run on background threads and send `AppMsg` values to the UI
-   thread.
+   manager's rows arrive as soon as it finishes. WinGet scans include unknown
+   versions and apply `managers/winget_state.rs` to restore `Unknown` rows,
+   suppress just-installed targets once, hide refused targets, and hide stuck
+   targets that failed to advance after repeated successful upgrades. Release
+   metadata lookups run on up to 8 worker threads and start as each manager
+   returns rows. Scan and update work run on background threads and send
+   `AppMsg` values to the UI thread.
 3. An update job groups selected packages by manager. Each package reports
    `UpdateItem` messages (`Pending`, `Running(Option<f32>)`, `Done`, `Failed`).
    `managers::parse_progress` turns pip byte fractions and percent lines into
@@ -617,8 +628,12 @@ disk.
   when Pergo runs unelevated. Maintenance commands run hidden with a
   15-minute cap, stream to the log, and are saved to History and
   `manager-health.json`. Scan and listing failures update health through
-  `sources/scan.rs`, and listing commands use `managers::output_with_timeout`
-  (180 s, 300 s for winget).
+  `sources/scan.rs`. Listing commands run through `managers::listing_output`
+  with a 180 s timeout (300 s for winget) and documented allowed exit codes
+  (npm outdated exit 1, Chocolatey enhanced exit 2, Scoop exit 1 with no apps
+  installed); other nonzero exits become manager errors, not empty update
+  lists. Package ids and versions are checked with `safe_cli_value` before
+  they become command arguments.
 - Per-package options (`base/package_options.rs`) are saved in
   `Config.package_options` and edited from the Install confirmation or preview,
   the Updates row menu or preview, and the Installed preview (uninstall
@@ -626,8 +641,9 @@ disk.
   implement `capabilities()` and `*_with` methods that add the supported
   options as separate command arguments (never one shell string): winget
   supports all fields; choco version and arguments; scoop arguments only; the
-  JS and pip-family managers version and arguments; dotnet version and
-  arguments; cargo location (`--root`) and arguments. Workers load the saved
+  JS and pip-family managers version and arguments; dotnet version,
+  architecture (`--arch`), and arguments; cargo location (`--root`) and
+  arguments. Workers load the saved
   options once per job, the elevated helper reads the same config, and agent
   `apply` uses the same lookup. Custom arguments are split with
   `util::split_args`, and cmd-shim managers reject shell metacharacters.

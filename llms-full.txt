@@ -161,7 +161,7 @@ Registry programs and MS Store apps are also Installed sources, for uninstall an
 
 <table>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/updates-dark.webp"><img src=".github/assets/updates.webp" alt="Updates tab with Oh My Posh selected and its details pane open"></picture><br><b>Updates</b><br>Scans the enabled managers for newer versions. Each row shows the installed version, available version, release age, and source, with a details pane and one-click update. Hide upgrades you do not want to see.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/updates-dark.webp"><img src=".github/assets/updates.webp" alt="Updates tab with Oh My Posh selected and its details pane open"></picture><br><b>Updates</b><br>Scans the enabled managers for newer versions. Each row shows the installed version, available version, release age, and source, with a details pane and one-click update. Hide an update, skip one version, or skip major versions; restore them any time from the Hidden view. History and Hidden rows in the sidebar open finished operations and saved rules.</td>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/install-dark.webp"><img src=".github/assets/install.webp" alt="Install tab with search results for node and the Node.js details pane open"></picture><br><b>Install</b><br>Search the enabled managers at once. Results stream in as each source answers, then fill in downloads, release dates, and creation dates in the background, with a details card and install after confirmation. Installs always pin the exact version shown — no `^` ranges.</td>
   </tr>
   <tr>
@@ -184,8 +184,11 @@ Registry programs and MS Store apps are also Installed sources, for uninstall an
 - **Installed.** One merged list from fifteen sources with app icons, duplicate removal, filters, sorting, and resizable columns. Uninstall, scan leftovers, open the install location, or remove a registry entry from the row menu. Programs you uninstall stay listed in Settings > Uninstalled, so leftovers can be scanned later.
 - **Runtimes.** Installed versions under rustup, the Python Install Manager, uv, pyenv-win, fnm, and nvm-windows in one list, detected on your machine. Install another version (picker grouped by series or channel), uninstall one, or set the default (every manager except the Python Install Manager, which picks its own). Missing managers install from the sidebar (Rustup runs its official installer directly, hidden, so its output streams into the log instead of opening a terminal window). Runs through each tool's own CLI, so PATH and shell setup stay exactly as that tool expects.
 - **Tables and details.** Every table has sortable headers, resizable columns, a Columns menu, a filter box, and a group toggle. Updates, Installed, Caches, and Install add a details pane beside the list. Column layout is saved per view.
-- **Queue and stop.** Start another action while a job runs and it waits in a queue. Pause, reorder, or cancel the queue from the app logo. Stop ends a running command and its child processes. The session log header can copy, save, expand, or clear the log, and auto-scroll pauses while you scroll up through history (a floating Latest button resumes it).
+- **Queue and stop.** Start another action while a job runs and it waits in a queue. Pause, reorder, or cancel the queue from the app logo, which also lists running jobs with elapsed time and scanning roots. Stop ends a running command and its child processes. The session log header can copy, save, expand, or clear the log, and auto-scroll pauses while you scroll up through history (a floating Latest button resumes it).
+- **Parallel operations.** Settings > General > Parallel operations sets how many queued actions run at once (1 by default, up to 8). Actions that share a package manager, package, disk operation, or registry lock wait for each other. Stop cancels all running work.
+- **Retry after restart.** When a package job fails because Windows needs a restart (for example files in use), Pergo saves it to a retry list. After the restart the History tab and a prompt offer to queue those retries again, up to three attempts.
 - **One administrator prompt.** The desktop app asks for administrator rights once at startup, so updates run without more UAC prompts. Turn it off in Settings; Chocolatey updates then start one hidden elevated helper per job.
+- **Per-package options.** Save a version, architecture, scope, install location, or extra arguments for one package from the Install confirmation, the Updates menu, or the preview pane. The next install, update, or uninstall of that package passes them to the manager. Each manager shows only the fields it supports. With no saved options, every command stays the same.
 - **Release age policy.** Set a minimum release age in Settings to hide and block upgrades that are too new. Settings > Sources > Supply chain can apply a per-manager cooldown as each manager's own global setting (npm, pnpm, Yarn, Bun, Deno, uv, pip): set the days per manager, Apply, and it shows whether the setting is active.
 - **Self-update check.** Pergo can check GitHub Releases at startup for a newer version and offer it in a toast and in Settings > Updates, where Update now downloads and installs it. Turn the startup check off in Settings > Updates.
 - **Fast start.** The Installed list is cached in the data folder (`%APPDATA%\pergo\cache.json` by default), while Updates always scan fresh in the background.
@@ -270,6 +273,9 @@ Pergo installs no services. It keeps its files in one data folder, `%APPDATA%\pe
 - `backups/`: registry keys saved before delete. Backups older than 5 days are removed by default; set 0 to keep them.
 - `logs/`: saved session logs, when auto-save logs is on. Logs older than 5 days are removed by default; set 0 to keep them.
 - `cache.json`, `release-cache.json`, `uninstalled.json`, and `icons/`: cache and uninstall history.
+- `history.json`: finished operations with their outcome, items, and output log (last 1000 operations).
+- `manager-health.json`: last success, failures, and maintenance results for each package manager.
+- `retry-after-restart.json`: failed package actions waiting for a restart, with attempt counts (7-day expiry).
 - `agent-plans.json`: pending agent plan/apply tokens (15-minute expiry, only created when agent mutations are enabled).
 - `HKCU\Software\Pergo\DataDir`: the custom data folder path, when you set one in Settings > General.
 - `%TEMP%\pergo-job-*`: short-lived folders for elevated Chocolatey jobs, removed when the job ends.
@@ -433,18 +439,18 @@ Pergo is a verb from classical Latin. *Pergo* (infinitive *pergere*) means "to g
 
 - `crates/pergo/`: thin binary crate. `src/main.rs` handles CLI flags, agent dispatch, update/elevated helper modes, and starts `pergo_gui::gui::run`. `assets/` holds the app icon; `build.rs` embeds it.
 - `crates/pergo-core/`:
-  - `base/`: `config.rs` (settings), `storage.rs` (data folder), `model.rs` (`Package`, `InstalledItem`, `Program`, `CleanupTarget`, feature types), `util.rs` (formatting, env expansion, command parsing), `elevate.rs` (administrator relaunch, UAC helper), `console.rs` (parent console).
-  - `sources/`: `inventory.rs` (fifteen Installed sources), `scan.rs` (update/installed scans), `cache.rs` (Installed cache), `programs.rs`, `store.rs`, `catalog.rs` (Install search), `release.rs`, `update.rs` (self-update/changelog), `runtimes.rs` (rustup/PyManager/fnm), `supply_chain.rs` (cooldowns).
+  - `base/`: `config.rs` (settings), `storage.rs` (data folder), `model.rs` (`Package`, `InstalledItem`, `Program`, `CleanupTarget`, feature types), `package_options.rs` (per-package install options), `util.rs` (formatting, env expansion, command parsing, `split_args`/`join_args`), `elevate.rs` (administrator relaunch, UAC helper), `console.rs` (parent console).
+  - `sources/`: `inventory.rs` (fifteen Installed sources), `scan.rs` (update/installed scans), `cache.rs` (Installed cache), `programs.rs`, `store.rs`, `catalog.rs` (Install search), `release.rs`, `versions.rs` (per-package version lists), `update.rs` (self-update/changelog), `runtimes.rs` (rustup/PyManager/fnm), `supply_chain.rs` (cooldowns).
   - `cleanup/`: `leftover.rs`, `leftover_scan/` (`mod.rs`, `tokens.rs`, `guard.rs`, `scan.rs`, `tests.rs`), `leftover_data.rs`, `junk.rs` + `junk_targets.rs`, `purge.rs` (shared parallel delete), `junk_rules.rs`, `cleaner.rs`, `free_space.rs` (Zero Write and Trim), `unrecoverable.rs`, `disk_usage/` (parallel scan, classification, treemap layout, recycle guards).
-  - `system/`: `registry.rs`, `registry_paths.rs`, `backup.rs`, `logs.rs`, `retention.rs`, `autorun.rs`, `tools.rs`, `hunter.rs`, `dead_registry.rs`.
-  - `managers/`: winget, scoop, choco, npm, pnpm, yarn, bun, pip, uv, pipx, uvtool, dotnet, cargo.
+  - `system/`: `registry.rs`, `registry_paths.rs`, `backup.rs`, `logs.rs`, `retention.rs`, `autorun.rs`, `tools.rs`, `hunter.rs`, `dead_registry.rs`, `history.rs`, `manager_health.rs`, `maintenance.rs`, `reboot.rs` (restart detection and retry-after-restart store).
+  - `managers/`: winget, scoop, choco, npm, pnpm, yarn, bun, pip, uv, pipx, uvtool, dotnet, cargo. Each implements `capabilities()` and the `install_with`/`upgrade_with`/`uninstall_with` methods that add saved package options to separate command arguments.
   - `agent.rs` + `agent/` (`plan.rs` plan/apply tokens and validation, `mcp.rs` JSON-RPC stdio): machine-readable `pergo agent` surface. `messages.rs`: worker messages.
 - `crates/pergo-gui/`:
   - `ui/`: `theme.rs` (palette tokens, `set_palette`/`refresh`), `themes.rs` (theme loading, import, VS Code discovery), `theme_data.rs` (built-in palettes), `widgets.rs` (shared widgets), `dialogs.rs`, `fonts.rs`, `icons.rs`.
-  - `gui/mod.rs`: shell (eight tabs, sidebar, modals, job kinds, window setup). `state/` (`init.rs`, `messages.rs`, `progress.rs`, `queue.rs`, `installed.rs`, `jobs.rs`, `shell.rs`, `toolbar.rs`), `chrome/` (`topbar.rs`, `sidebar.rs`, `log.rs`), `table/` (`columns.rs`, `widths.rs`, `sort.rs`, `header.rs`).
+  - `gui/mod.rs`: shell (eight tabs, sidebar, modals, job kinds, `RunningJob`, window setup). `state/` (`init.rs`, `messages.rs`, `progress.rs`, `queue.rs`, `installed.rs`, `jobs.rs`, `shell.rs`, `toolbar.rs`), `chrome/` (`topbar.rs`, `sidebar.rs`, `log.rs`), `table/` (`columns.rs`, `widths.rs`, `sort.rs`, `header.rs`). `queue.rs` holds resource locks (`ResourceSet`, `resources_of`, `conflicts`, `pick_next_compatible`) for parallel jobs. `retry.rs` holds the retry-after-restart prompt, banner, and action mapping.
   - Tabs: `package_view/` (Updates), `installed/` + `installed_columns.rs`, `leftovers.rs`, `caches/`, `disk_view/` (scan, render, sidebar, canvas, actions), `autorun_view/`, `tools_view/`, `runtimes_view/`, `cleaners.rs`, `free_space_page.rs`, `install/`, `hidden.rs`.
-  - Modals/settings: `modals.rs`, `settings/` (`general.rs`, `supply_chain.rs`, `theme.rs`, `appearance.rs`, `updates.rs`, `help.rs`), `font_picker.rs`, `themes_modal.rs`, `backups_modal.rs`, `hunter_modal.rs`, `help.rs`.
-  - Workers and shared parts: `workers/` (`jobs.rs`, `caches.rs`, `scans.rs`, `icons.rs`, `tools.rs`, `disk.rs`), `scan.rs`, `policy.rs`, `preview/` (details pane).
+  - Modals/settings: `modals.rs`, `package_options.rs` (per-package options modal), `settings/` (`general.rs`, `supply_chain.rs`, `theme.rs`, `appearance.rs`, `updates.rs`, `help.rs`), `font_picker.rs`, `themes_modal.rs`, `backups_modal.rs`, `hunter_modal.rs`, `help.rs`.
+  - Workers and shared parts: `workers/` (`jobs.rs`, `caches.rs`, `scans.rs`, `icons.rs`, `tools.rs`, `disk.rs`), `scan.rs`, `policy.rs`, `preview/` (details pane). Worker start functions take a `job_id`; progress and completion messages (`JobProgress`, `UpdateItem`, `Updated`, `UpdateFinished`) carry it so parallel jobs update only their own state.
 - `crates/pergo-tui/`: `app.rs` (state/messages), `ui.rs` (ratatui rendering).
 - `crates/xtask/`: quality-gate engine (`cargo run -p xtask -- ...`); config in `config/xtask.json`.
 - `.agents/skills/`: executable task knowledge; `.agents/SKILLS.md` is generated (run `bash scripts/generate-skills-md.sh`).
@@ -486,7 +492,8 @@ All agents read `.agents/skills/` directly. The repository has no tool-specific 
   (`pergo.agent.v1`: `ok` plus `data`, or `error {code, message}`) to
   stdout. Exit codes: 0 ok, 2 usage error, 1 other failure. Human
   `--list`/`--tui`/GUI modes are unchanged.
-- Read commands: `pergo agent updates` (available upgrades),
+- Read commands: `pergo agent updates` (available upgrades; saved Hide and
+  skip rules from Updates are left out, the release-age policy is GUI-only),
   `pergo agent installed [query]` (installed inventory, deduped,
   optional case-insensitive filter), `pergo agent search <query>`
   (package catalogs), `pergo agent caches` (manager cache rows plus
@@ -679,7 +686,8 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
     storage.rs        data folder (`%APPDATA%\pergo`, custom path in HKCU) and move
     model.rs          `Package`, `InstalledItem`, `Program`, `CleanupTarget`,
                       leftover, autorun, junk, cleaner, backup, Store, tool types
-    util.rs           formatting, env expansion, command-line parsing
+    package_options.rs per-package install options (`PackageOptions`) and validation
+    util.rs           formatting, env expansion, command-line parsing, `split_args`
     cancel.rs         cooperative job cancel flag, active child pid, process-tree kill
     elevate.rs        administrator relaunch and UAC helper for Chocolatey jobs
     console.rs        attach the parent console for CLI output
@@ -691,6 +699,7 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
     store.rs          Microsoft Store app listing and Remove-AppxPackage
     catalog.rs        Install tab search: winget/scoop/choco, npm registry, PyPI
     release.rs        release date/creation/download metadata lookups
+    versions.rs       available version lists per source (winget, choco, registries)
     update.rs         GitHub Releases update check, self-update, and bundled changelog
   cleanup/
     leftover.rs       cleanup target scans and delete (Recycle Bin, registry backups)
@@ -732,6 +741,10 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
     tools.rs          built-in Windows tools list, console runs, and shell launch
     hunter.rs         visible window list, process end, program matching
     dead_registry.rs  conservative orphaned uninstall registry scanner
+    history.rs        operation history store (finished jobs, items, logs)
+    manager_health.rs saved per-manager listing health and maintenance results
+    maintenance.rs    manager maintenance actions (winget sources, Scoop cleanup)
+    reboot.rs         restart detection, retry-after-restart store (dedupe, 3 attempts, 7-day expiry)
   ui/
     theme.rs          runtime palette tokens, GPUI theme colors, shared widgets
     themes.rs         theme file parsing, import, VS Code theme discovery
@@ -751,9 +764,9 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
       init.rs         startup config, inputs, subscriptions, poll loop
       messages.rs     worker message drain (`PergoApp::drain`)
       progress.rs     progress bars and time estimates
-      queue.rs        action queue, busy and log helpers
+      queue.rs        action queue, resource locks and dispatcher, busy and log helpers
       installed.rs    installed scans, leftovers, icons, folder sizes
-      jobs.rs         job items, update and uninstall starts
+      jobs.rs         running job registry, job items, item lookups, start/stop helpers
       shell.rs        tabs, refresh, toggles, palette, clipboard, toast, log
       toolbar.rs      list filters, selection, toolbar search fields
     chrome/           window chrome
@@ -784,7 +797,8 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
       install.rs      Install result preview
       caches.rs       Caches row preview
       disk.rs         Disk usage tile preview
-    hidden.rs         hidden upgrades view
+    history.rs        operation history view (finished jobs, items, log)
+    hidden.rs         hidden and skipped upgrades view
     installed/        Installed tab: source checkboxes, rows, uninstall and
                       leftover actions, row menu
       mod.rs          shared column text and source labels
@@ -814,6 +828,7 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
       actions.rs      run, remove, service toggle, open folder
     tools_view/       Tools tab
       mod.rs          actions, scanning, cleaning, deletion handlers
+      managers.rs     Managers page: health rows, checks, maintenance actions
       render.rs       sidebar, Windows tools, Broken entries view
       cleaners.rs     cleaner pages, Unrecoverable delete
       free_space_page.rs  Zero Write and Trim page, pass stepper, time estimate
@@ -822,11 +837,13 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
       columns.rs      columns, widths, sorting, resize, column menu
       render.rs       sidebar, results card, and rows
     modals.rs         modal overlay, confirmations for every destructive action
+    package_options.rs per-package options modal: fields per manager capability,
+                      version picker, validation, save/reset to Config.package_options
     settings/         Settings modal (General / Sources / Appearance /
                       Updates / Uninstalled / Help)
       mod.rs          page navigation, shared rows and page switch
       theme.rs        colour scheme, backdrop, theme apply/import/delete
-      general.rs      General/Sources pages and cache settings row
+      general.rs      General/Sources pages, cache settings row, parallel operations stepper
       appearance.rs   colour scheme, theme picker grid, glass, font
       updates.rs      update check, Update now, changelog panel
       help.rs         fixed help topics and search filter
@@ -834,7 +851,8 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
     backups_modal.rs  backup list modal
     hunter_modal.rs   Hunter mode window picker
     policy.rs         age policy checks
-    queue_modal.rs    action queue popover from the logo (pause, reorder, cancel)
+    retry.rs          retry-after-restart prompt, History banner, retry-all actions
+    queue_modal.rs    action queue popover from the logo (running, waiting, scanning, pause, reorder, cancel)
     scan.rs           background update and installed scan workers
     workers/          background workers
       mod.rs          re-exports for the worker API
@@ -844,10 +862,18 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
       icons.rs        icon extraction and installed size fill
       tools.rs        cleaner, free-space, unrecoverable delete, tool, and shell launch jobs
   managers/
-    mod.rs            `PackageManager` trait, cache metadata, streaming runner, progress parser
-    winget.rs scoop.rs choco.rs npm.rs pnpm.rs pip.rs uv.rs
-                      `winget.rs` filters Installed rows with `is_winget_owned`
-                      so winget keeps only portable, MSIX, and WinGet rows
+    mod.rs            `PackageManager` trait, cache metadata, streaming runner, progress parser,
+                      listing exit-code checks (`listing_output`), CLI value validation,
+                      and source-aware streaming
+    winget.rs         WinGet commands, localized listing parser, exit-code and retry handling;
+                      filters Installed rows with `is_winget_owned` so winget keeps only
+                      portable, MSIX, and WinGet rows
+    winget_state.rs   persistent `winget-upgrades.json` memory: restore `Unknown` versions,
+                      one-scan hide after success, stuck-loop and refused-target hiding
+    scoop.rs choco.rs npm.rs pnpm.rs yarn.rs bun.rs pip.rs pipx.rs uv.rs uvtool.rs
+    dotnet.rs cargo.rs
+                      per-manager listings, parsers, version filtering, and install/upgrade
+                      arguments; failures return manager errors instead of empty lists
     cargo_cache.rs    `cargo` cache row: `registry\cache` and
                       `registry\src` are deleted directly because cargo has
                       no cache clean command
@@ -862,10 +888,13 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    `--elevated-job <plan.json>` for the hidden Chocolatey helper.
 2. The GUI or TUI scans through each enabled manager in `managers/`. Update
    scans check availability and run one thread per manager (`scan.rs`), so each
-   manager's rows arrive as soon as it finishes. Release metadata lookups run
-   on up to 8 worker threads and start as each manager returns rows. Scan and
-   update work run on background threads and send `AppMsg` values to the UI
-   thread.
+   manager's rows arrive as soon as it finishes. WinGet scans include unknown
+   versions and apply `managers/winget_state.rs` to restore `Unknown` rows,
+   suppress just-installed targets once, hide refused targets, and hide stuck
+   targets that failed to advance after repeated successful upgrades. Release
+   metadata lookups run on up to 8 worker threads and start as each manager
+   returns rows. Scan and update work run on background threads and send
+   `AppMsg` values to the UI thread.
 3. An update job groups selected packages by manager. Each package reports
    `UpdateItem` messages (`Pending`, `Running(Option<f32>)`, `Done`, `Failed`).
    `managers::parse_progress` turns pip byte fractions and percent lines into
@@ -890,11 +919,24 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    their selection clears as they enter the queue
    (`deselect_queued_targets`). When the
    current job finishes, `drain` dispatches the next queued action through
-   the same start paths. The app logo is a popover trigger (`queue_modal.rs`):
-   its badge shows waiting actions plus running Disk usage scans (with a hover
-   tooltip naming the counts), running scans get a Scanning section with
-   per-scan stop, and the flyout offers pause/resume, reorder, and cancel. The queue is
-   in-memory only. Winget install/upgrade/uninstall attempts that fail
+   the same start paths. Each started job gets an id from `begin_running_job`
+   and registers a `RunningJob` (`kind`, `label`, `items`, `progress`,
+   `resources`); worker messages include that `job_id`, and `UpdateFinished`
+   removes only that job. `Config.max_parallel_operations` (1 to 8, default 1)
+   caps how many jobs run at once. The dispatcher picks the first queued action
+   whose `ResourceSet` does not conflict with a running job's locks: package
+   actions lock their package and manager, cache clear and runtime actions
+   lock the manager or tool, disk jobs lock `disk`, autorun and broken-entry
+   jobs lock `registry`, and Windows tools lock both. With `1` this picks the
+   head of the queue exactly as before. The app logo is a popover trigger
+   (`queue_modal.rs`): its badge counts running jobs, waiting actions, and
+   running Disk usage scans; the flyout lists Running jobs with elapsed time,
+   Waiting actions with reorder and cancel, and Scanning roots with per-scan
+   stop, plus pause/resume. Stop cancels all running jobs. The queue is
+   in-memory only. Failed package jobs that need a restart are saved in
+   `retry-after-restart.json` (`system/reboot.rs`); after the next boot the
+   History tab banner and startup prompt queue them again through the normal
+   action paths (`retry.rs`). Winget install/upgrade/uninstall attempts that fail
    with the administrator-context refusal (user-scope packages while
    Pergo runs elevated, exit `0x8A150011`) retry once unelevated with a
    duplicated Explorer token, spawned via `CreateProcessWithTokenW`
@@ -1235,6 +1277,37 @@ disk.
 - Autorun runs `autorun::scan` and filters Runs, RunOnce, Startup folder
   items, and services. The table switches to the services column set and
   `services.*` keys when the Services filter is active.
+- Tools > Managers shows one row per enabled manager: saved health
+  (`system/manager_health.rs`: status badge, last success, last failure,
+  duration and package count tooltip), Check and Check all (`--version`
+  re-probe), Refresh (reload health), and maintenance actions
+  (`system/maintenance.rs`: winget source update/reset, Scoop cleanup, and
+  `clear-cache:<manager>` for managers with a cache command). Destructive
+  actions ask for confirmation; admin actions are blocked with a tooltip
+  when Pergo runs unelevated. Maintenance commands run hidden with a
+  15-minute cap, stream to the log, and are saved to History and
+  `manager-health.json`. Scan and listing failures update health through
+  `sources/scan.rs`. Listing commands run through `managers::listing_output`
+  with a 180 s timeout (300 s for winget) and documented allowed exit codes
+  (npm outdated exit 1, Chocolatey enhanced exit 2, Scoop exit 1 with no apps
+  installed); other nonzero exits become manager errors, not empty update
+  lists. Package ids and versions are checked with `safe_cli_value` before
+  they become command arguments.
+- Per-package options (`base/package_options.rs`) are saved in
+  `Config.package_options` and edited from the Install confirmation or preview,
+  the Updates row menu or preview, and the Installed preview (uninstall
+  arguments only). The modal hides fields a manager does not support. Managers
+  implement `capabilities()` and `*_with` methods that add the supported
+  options as separate command arguments (never one shell string): winget
+  supports all fields; choco version and arguments; scoop arguments only; the
+  JS and pip-family managers version and arguments; dotnet version,
+  architecture (`--arch`), and arguments; cargo location (`--root`) and
+  arguments. Workers load the saved
+  options once per job, the elevated helper reads the same config, and agent
+  `apply` uses the same lookup. Custom arguments are split with
+  `util::split_args`, and cmd-shim managers reject shell metacharacters.
+  `sources/versions.rs::list_versions` fills the version picker on a worker
+  thread (`AppMsg::PackageVersions`).
 - Tools hosts Windows tools (`tools::TOOLS`), Browsers/Office/Windows cleaners
   (`cleaner.rs`, whose folder deletion uses the shared parallel `purge.rs`),
   Zero Write and Trim (`free_space.rs`), Unrecoverable delete
@@ -1370,7 +1443,8 @@ the data folder: `%APPDATA%\pergo` by default, or the custom folder saved in
 back to the default folder. Settings > General > Storage shows the data folder
 with Open folder, Change folder, and Use default actions. `storage::move_to`
 moves `pergo.config.json`, `backups/`, `logs/`, `themes/`, `cache.json`,
-`release-cache.json`, `uninstalled.json`, and `icons/`, updates the registry
+`release-cache.json`, `uninstalled.json`, `history.json`, `manager-health.json`,
+and `icons/`, updates the registry
 setting, and rewrites saved theme paths with `Config::relocate_theme_paths`.
 Table keys are namespaced per view (`updates.name`, `installed.name`).
 
@@ -1606,11 +1680,17 @@ action itself, and a popover on Maximise would break the snap-layouts flyout.
 
 Every modal uses the same structure:
 
-- Panel width `MODAL_W` (440), padding `MODAL_PAD` (20), panel gap
-  `GAP_MD` (12), radius `R_12`, background `theme::overlay()`. Panels cap
+- Panel width `MODAL_W` (27.5 rem, 440 px at 100%), padding `MODAL_PAD` (20),
+  panel gap `GAP_MD` (12), radius `R_12`, background `theme::overlay()`.
+  Widths are in rems, so modals scale with the Appearance font size setting.
+  Option forms that pair inputs with buttons use `MODAL_W_WIDE` (30 rem,
+  480 px at 100%). Panels cap
   at the window size minus `MODAL_MARGIN` (48) on each side, so they keep
   a margin on small laptop windows; list boxes shrink first
   (`modal_list_height`) and scroll.
+- A button beside an input field uses `theme::field_button` at `H_FIELD`
+  (2 rem), the same height as the input, and shares its rem padding so both
+  controls scale together.
 - Title at 15 px, then the body at 13 px.
 - A list box is `MODAL_LIST_H` (300) high, bordered and rounded `R_8`.
   Rows are `H_ROW` (32) high: inset `LIST_INSET`, padding `LIST_ROW_PAD`,
