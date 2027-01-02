@@ -271,6 +271,7 @@ pub mod pnpm;
 pub mod scoop;
 pub mod uv;
 pub mod uvtool;
+pub mod vscode;
 pub mod winget;
 pub mod winget_state;
 pub mod yarn;
@@ -291,7 +292,7 @@ pub(super) fn js_capabilities() -> Capabilities {
 /// Package manager names in scan and display order.
 pub const MANAGER_NAMES: &[&str] = &[
     "winget", "scoop", "choco", "npm", "pnpm", "yarn", "bun", "pip", "uv", "pipx", "uvtool",
-    "dotnet", "cargo",
+    "dotnet", "cargo", "vscode",
 ];
 
 pub fn all_managers() -> Vec<Box<dyn PackageManager>> {
@@ -309,6 +310,7 @@ pub fn all_managers() -> Vec<Box<dyn PackageManager>> {
         Box::new(uvtool::UvTool),
         Box::new(dotnet::Dotnet),
         Box::new(cargo::Cargo),
+        Box::new(vscode::VsCode::new("code")),
     ]
 }
 
@@ -1188,7 +1190,7 @@ pub fn run_checked(cmd: &mut Command, out: &mut dyn FnMut(String)) -> Result<(),
 /// using the `crate::managers::curl_*` paths.
 pub mod http;
 
-pub use http::{curl_bytes, curl_fetch, curl_json, curl_text};
+pub use http::{curl_bytes, curl_fetch, curl_json, curl_text, post_json};
 
 /// Maximum number of items [`map_parallel`] runs at the same time. Each item
 /// typically spawns a child process (a registry lookup curl), so an unbounded

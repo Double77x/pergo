@@ -73,6 +73,8 @@ pub fn list_versions(source: &str, id: &str) -> Result<Vec<String>, String> {
                 .ok_or_else(|| "Could not load versions from crates.io.".to_string())?;
             crate_versions(&value)
         }
+        "vscode" => managers::vscode::marketplace_versions(id)
+            .ok_or_else(|| "Could not load versions from the VS Code Marketplace.".to_string())?,
         "scoop" => Vec::new(),
         other => return Err(format!("Version list is not available for {other}.")),
     };

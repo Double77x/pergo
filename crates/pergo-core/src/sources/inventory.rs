@@ -16,14 +16,14 @@ use std::collections::{HashMap, HashSet};
 /// Source names in sidebar order.
 pub const SOURCES: &[&str] = &[
     "winget", "scoop", "choco", "npm", "pnpm", "yarn", "bun", "pip", "uv", "pipx", "uvtool",
-    "dotnet", "cargo", "programs", "ms_store",
+    "dotnet", "cargo", "vscode", "programs", "ms_store",
 ];
 
 /// Sources that list through a package manager (same names as the managers
 /// registered in `managers::all_managers`).
 const MANAGER_SOURCES: &[&str] = &[
     "winget", "scoop", "choco", "npm", "pnpm", "yarn", "bun", "pip", "uv", "pipx", "uvtool",
-    "dotnet", "cargo",
+    "dotnet", "cargo", "vscode",
 ];
 
 /// True when a source lists through a package manager.
@@ -444,6 +444,7 @@ mod tests {
                 ("uvtool", 0),
                 ("dotnet", 0),
                 ("cargo", 0),
+                ("vscode", 0),
                 ("programs", 1),
                 ("ms_store", 0),
             ]

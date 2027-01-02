@@ -673,6 +673,8 @@ static SOURCE_RUST: LazyLock<Arc<Image>> =
     LazyLock::new(|| source_svg(include_bytes!("../../assets/sources/rust.svg")));
 static SOURCE_NODEJS: LazyLock<Arc<Image>> =
     LazyLock::new(|| source_svg(include_bytes!("../../assets/sources/nodejs.svg")));
+static SOURCE_VSCODE: LazyLock<Arc<Image>> =
+    LazyLock::new(|| source_svg(include_bytes!("../../assets/sources/vscode.svg")));
 
 /// Source icon at `size` px: the package manager or install source favicon.
 /// Unknown sources and junk rows fall back to the shared Lucide icons.
@@ -698,6 +700,7 @@ pub fn source_icon_sized(src: &str, size: f32) -> AnyElement {
         "bun" => Some(&*SOURCE_BUN),
         "dotnet" => Some(&*SOURCE_DOTNET),
         "cargo" => Some(&*SOURCE_CARGO),
+        "vscode" => Some(&*SOURCE_VSCODE),
         "programs" => Some(&*SOURCE_PROGRAMS),
         "ms_store" => Some(&*SOURCE_STORE),
         _ => None,
@@ -752,6 +755,7 @@ pub fn source_color(src: &str) -> Rgba {
         "bun" => 0x00fb_f0df,
         "dotnet" => 0x0051_2bd4,
         "cargo" | "rustup" => 0x00f7_4c00,
+        "vscode" => 0x0000_7acc,
         "programs" => 0x0094_a3b8,
         "ms_store" => 0x0050_c8ff,
         "junk" => 0x00c9_a227,

@@ -598,66 +598,9 @@ fn localize<'a>(text: &'a str, nls: &'a Map<String, Value>) -> &'a str {
 }
 
 fn vscode_extension_roots() -> Vec<PathBuf> {
-    let mut roots = Vec::new();
-    let mut add = |path: PathBuf| {
-        if path.is_dir() && !roots.contains(&path) {
-            roots.push(path);
-        }
-    };
-    if let Some(home) = std::env::var_os("USERPROFILE") {
-        let home = PathBuf::from(home);
-        for dir in [
-            ".vscode/extensions",
-            ".vscode-insiders/extensions",
-            ".cursor/extensions",
-            ".windsurf/extensions",
-            ".vscode-oss/extensions",
-        ] {
-            add(home.join(dir));
-        }
-    }
-    let install_names = [
-        "Microsoft VS Code",
-        "Microsoft VS Code Insiders",
-        "Cursor",
-        "Windsurf",
-        "VSCodium",
-    ];
-    for base_env in ["LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)"] {
-        let Some(base) = std::env::var_os(base_env) else {
-            continue;
-        };
-        let base = PathBuf::from(base);
-        let parent = if base_env == "LOCALAPPDATA" {
-            base.join("Programs")
-        } else {
-            base
-        };
-        for name in install_names {
-            let install = parent.join(name);
-            let direct = install.join("resources").join("app").join("extensions");
-            if direct.is_dir() {
-                add(direct);
-                continue;
-            }
-            // Newer VS Code builds keep the app in a version folder.
-            let Ok(entries) = fs::read_dir(&install) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let candidate = entry
-                    .path()
-                    .join("resources")
-                    .join("app")
-                    .join("extensions");
-                if candidate.is_dir() {
-                    add(candidate);
-                    break;
-                }
-            }
-        }
-    }
-    roots
+    // Shared with the VS Code extension manager in pergo-core, which owns
+    // editor discovery for both features.
+    pergo_core::managers::vscode::editor_extension_roots()
 }
 
 fn resolve_vscode_raw(path: &Path, probe: &ThemeProbe, depth: usize) -> Result<RawTheme, String> {

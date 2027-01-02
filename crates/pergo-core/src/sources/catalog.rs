@@ -108,9 +108,9 @@ fn merge_field(slot: &mut String, value: Option<&str>) {
 }
 
 /// Sources the Install tab searches, in display order.
-const SEARCH_SOURCES: [&str; 13] = [
+const SEARCH_SOURCES: [&str; 14] = [
     "winget", "scoop", "choco", "npm", "pnpm", "yarn", "bun", "pip", "uv", "pipx", "uvtool",
-    "dotnet", "cargo",
+    "dotnet", "cargo", "vscode",
 ];
 
 /// How long a search waits for slow sources before it shows what it has.
@@ -212,6 +212,7 @@ fn search_source(source: &str, query: &str) -> Result<Vec<InstallCandidate>, Str
         "pip" | "uv" | "pipx" | "uvtool" => pypi_search(query, source),
         "dotnet" => nuget_search(query),
         "cargo" => cargo_search(query),
+        "vscode" => vscode_search(query),
         _ => Ok(Vec::new()),
     }
 }
@@ -624,6 +625,26 @@ fn parse_crates_search(text: &str) -> Vec<InstallCandidate> {
         });
     }
     out
+}
+
+/// VS Code extensions from the Marketplace gallery query API.
+fn vscode_search(query: &str) -> Result<Vec<InstallCandidate>, String> {
+    let hits = managers::vscode::search_marketplace(query)
+        .ok_or_else(|| "Could not reach the VS Code Marketplace.".to_string())?;
+    Ok(hits
+        .into_iter()
+        .map(|hit| InstallCandidate {
+            name: hit.name,
+            id: hit.id,
+            version: hit.version,
+            source: "vscode".to_string(),
+            description: hit.description,
+            publisher: hit.publisher,
+            release_date: hit.release_date,
+            downloads: hit.downloads,
+            ..Default::default()
+        })
+        .collect())
 }
 
 fn nuget_search(query: &str) -> Result<Vec<InstallCandidate>, String> {

@@ -102,6 +102,55 @@ pub fn curl_json(url: &str) -> Option<serde_json::Value> {
     serde_json::from_str(&curl_text(url)?).ok()
 }
 
+/// POST `body` to `url` as JSON with extra `headers`, parsing the response
+/// as JSON. Used by the VS Code Marketplace gallery query, which has no GET
+/// equivalent. Falls back to `curl.exe` when ureq fails, like [`curl_text`].
+pub fn post_json(url: &str, body: &str, headers: &[(&str, &str)]) -> Option<serde_json::Value> {
+    let mut request = text_agent()
+        .post(url)
+        .header("User-Agent", user_agent())
+        .header("Content-Type", "application/json");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    if let Ok(mut response) = request.send(body.as_bytes())
+        && let Ok(bytes) = response
+            .body_mut()
+            .with_config()
+            .limit(TEXT_BODY_LIMIT)
+            .read_to_vec()
+        && let Ok(value) = serde_json::from_slice(&bytes)
+    {
+        return Some(value);
+    }
+    post_json_curl(url, body, headers)
+}
+
+fn post_json_curl(url: &str, body: &str, headers: &[(&str, &str)]) -> Option<serde_json::Value> {
+    let mut cmd = command("curl.exe");
+    cmd.args([
+        "-s",
+        "-L",
+        "--compressed",
+        "--max-time",
+        "15",
+        "-X",
+        "POST",
+        "-H",
+        &format!("User-Agent: {}", user_agent()),
+        "-H",
+        "Content-Type: application/json",
+    ]);
+    for (name, value) in headers {
+        cmd.arg("-H").arg(format!("{name}: {value}"));
+    }
+    let out = cmd.arg("--data-binary").arg(body).arg(url).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    serde_json::from_slice(&out.stdout).ok()
+}
+
 /// Fetch a URL with its HTTP status code. Used by search endpoints that
 /// report failures in the status line instead of the body.
 pub fn curl_fetch(url: &str) -> Result<(u16, String), String> {

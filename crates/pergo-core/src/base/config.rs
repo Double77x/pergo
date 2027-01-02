@@ -97,6 +97,11 @@ pub struct Config {
     /// existing installs keep their row until they untick it.
     #[serde(default)]
     pub cargo_source_migrated: bool,
+    /// One-time migration marker like `cargo_source_migrated`: `vscode`
+    /// (editor extensions) joined the sources later, so configs without
+    /// the marker gain it in `enabled_managers` once.
+    #[serde(default)]
+    pub vscode_source_migrated: bool,
     pub auto_select: AutoSelect,
     pub confirm_before_update: bool,
     pub stop_on_error: bool,
@@ -298,10 +303,12 @@ impl Default for Config {
                 "uvtool".to_string(),
                 "dotnet".to_string(),
                 "cargo".to_string(),
+                "vscode".to_string(),
                 "programs".to_string(),
                 "ms_store".to_string(),
             ],
             cargo_source_migrated: true,
+            vscode_source_migrated: true,
             auto_select: AutoSelect::None,
             confirm_before_update: true,
             stop_on_error: false,
@@ -475,6 +482,12 @@ impl Config {
                 self.enabled_managers.push("cargo".to_string());
             }
             self.cargo_source_migrated = true;
+        }
+        if !self.vscode_source_migrated {
+            if !self.enabled_managers.iter().any(|m| m == "vscode") {
+                self.enabled_managers.push("vscode".to_string());
+            }
+            self.vscode_source_migrated = true;
         }
     }
 
@@ -1150,6 +1163,27 @@ mod tests {
         let fresh = Config::default();
         assert!(fresh.cargo_source_migrated);
         assert!(fresh.is_manager_enabled("cargo"));
+    }
+
+    #[test]
+    fn vscode_source_migrates_once_for_old_configs() {
+        // Config saved before editor extensions had a checkbox: gains it,
+        // enabled, exactly once (same pattern as the cargo migration).
+        let old: Config = serde_json::from_str(
+            r#"{"enabled_managers":["winget"],"auto_select":"none","confirm_before_update":true,"stop_on_error":false}"#,
+        )
+        .unwrap_or_default();
+        assert!(!old.vscode_source_migrated);
+        let mut migrated = old;
+        migrated.normalize();
+        assert!(migrated.vscode_source_migrated);
+        assert!(migrated.is_manager_enabled("vscode"));
+        migrated.enabled_managers.retain(|name| name != "vscode");
+        migrated.normalize();
+        assert!(!migrated.is_manager_enabled("vscode"));
+        let fresh = Config::default();
+        assert!(fresh.vscode_source_migrated);
+        assert!(fresh.is_manager_enabled("vscode"));
     }
 
     #[test]

@@ -511,6 +511,22 @@ fn package_dirs(source: &str, id: &str, env: &dyn Fn(&str) -> Option<PathBuf>) -
                 out.push(dir);
             }
         }
+        "vscode" => {
+            // Extension folders are `<publisher.name>-<version>` under the
+            // editor's user extensions root (`code` today).
+            if let Some(profile) = env("USERPROFILE") {
+                let root = profile.join(".vscode").join("extensions");
+                let prefix = format!("{}-", id.to_ascii_lowercase());
+                if let Ok(entries) = std::fs::read_dir(&root) {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                        if name.starts_with(&prefix) && entry.path().is_dir() {
+                            out.push(entry.path());
+                        }
+                    }
+                }
+            }
+        }
         "pnpm" => {
             for base in ["LOCALAPPDATA", "APPDATA"] {
                 let Some(global) = env(base).map(|root| root.join("pnpm").join("global")) else {

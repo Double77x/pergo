@@ -218,6 +218,104 @@ pub(super) fn enrich_node(item: &mut InstalledItem, dir: &Path) {
     }
 }
 
+/// The fields of an editor extension's `package.json` this loader needs.
+#[derive(serde::Deserialize)]
+struct EditorPackageJson {
+    publisher: Option<String>,
+    name: Option<String>,
+    #[serde(rename = "displayName")]
+    display_name: Option<String>,
+    description: Option<String>,
+    homepage: Option<String>,
+    repository: Option<PackageRepository>,
+}
+
+/// Localized strings from an extension's `package.nls.json`, keyed by the
+/// `%key%` an extension may use for its name and description.
+fn editor_nls(dir: &Path) -> HashMap<String, String> {
+    let Ok(text) = std::fs::read_to_string(dir.join("package.nls.json")) else {
+        return HashMap::new();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return HashMap::new();
+    };
+    value.as_object().map_or_else(HashMap::new, |obj| {
+        obj.iter()
+            .filter_map(|(key, value)| value.as_str().map(|text| (key.clone(), text.to_string())))
+            .collect()
+    })
+}
+
+fn localize_editor<'a>(text: &'a str, nls: &'a HashMap<String, String>) -> &'a str {
+    let Some(key) = text
+        .strip_prefix('%')
+        .and_then(|rest| rest.strip_suffix('%'))
+    else {
+        return text;
+    };
+    nls.get(key).map_or(text, String::as_str)
+}
+
+/// Fill details for one editor extension folder (VS Code family): display
+/// name, publisher, website and description from its `package.json`.
+pub(super) fn enrich_editor(item: &mut InstalledItem, dir: &Path) {
+    if !dir.is_dir() {
+        return;
+    }
+    apply_folder(item, dir);
+    let Ok(text) = std::fs::read_to_string(dir.join("package.json")) else {
+        return;
+    };
+    let Ok(value) = serde_json::from_str::<EditorPackageJson>(&text) else {
+        return;
+    };
+    let nls = editor_nls(dir);
+    let display = value
+        .display_name
+        .as_deref()
+        .map(|text| localize_editor(text, &nls))
+        .or_else(|| {
+            value
+                .name
+                .as_deref()
+                .map(|text| localize_editor(text, &nls))
+        });
+    if let Some(display) = display.map(clean_text).filter(|s| !s.is_empty()) {
+        item.name = display;
+    }
+    if let Some(publisher) = value
+        .publisher
+        .as_deref()
+        .map(clean_text)
+        .filter(|s| !s.is_empty())
+    {
+        item.publisher = publisher;
+    }
+    let mut website = value
+        .homepage
+        .as_deref()
+        .map_or_else(String::new, clean_url);
+    if website.is_empty() {
+        website = match value.repository {
+            Some(PackageRepository::Text(text)) => clean_url(&text),
+            Some(PackageRepository::Obj { url }) => url.map_or_else(String::new, |u| clean_url(&u)),
+            None => String::new(),
+        };
+    }
+    if !website.is_empty() {
+        item.website = website;
+    }
+    if let Some(comment) = value
+        .description
+        .as_deref()
+        .map(|text| localize_editor(text, &nls))
+        .map(clean_text)
+        .filter(|s| !s.is_empty())
+    {
+        item.comment = comment;
+    }
+}
+
 /// Global `node_modules` folder for npm or pnpm.
 pub(super) fn node_global_root(manager: &str) -> Option<PathBuf> {
     let out = super::command(manager).args(["root", "-g"]).output().ok()?;
@@ -761,6 +859,42 @@ mod tests {
         assert_eq!(publisher, "Jane");
         assert_eq!(website, "https://example.com");
         assert_eq!(comment, "Tool");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fills_editor_extension_details_with_localized_name() {
+        let dir = std::env::temp_dir().join(format!("pergo-editor-meta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        assert!(
+            std::fs::write(
+                dir.join("package.json"),
+                r#"{"publisher":"esbenp","name":"prettier-vscode","displayName":"%displayName%","description":"%description%","repository":{"url":"https://github.com/prettier/prettier-vscode"}}"#
+            )
+            .is_ok()
+        );
+        assert!(
+            std::fs::write(
+                dir.join("package.nls.json"),
+                r#"{"displayName":"Prettier - Code formatter","description":"Code formatter using prettier"}"#
+            )
+            .is_ok()
+        );
+        let mut item = InstalledItem {
+            source: "vscode".to_string(),
+            id: "esbenp.prettier-vscode".to_string(),
+            name: "esbenp.prettier-vscode".to_string(),
+            version: "12.4.0".to_string(),
+            installer: "VS Code".to_string(),
+            ..InstalledItem::default()
+        };
+        enrich_editor(&mut item, &dir);
+        assert_eq!(item.name, "Prettier - Code formatter");
+        assert_eq!(item.publisher, "esbenp");
+        assert_eq!(item.website, "https://github.com/prettier/prettier-vscode");
+        assert_eq!(item.comment, "Code formatter using prettier");
+        assert!(item.install_location.contains("pergo-editor-meta"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

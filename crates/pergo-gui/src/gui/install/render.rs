@@ -112,7 +112,7 @@ impl PergoApp {
         }
         for name in [
             "winget", "scoop", "choco", "npm", "pnpm", "yarn", "bun", "pip", "uv", "pipx",
-            "uvtool", "dotnet", "cargo",
+            "uvtool", "dotnet", "cargo", "vscode",
         ] {
             let count = self
                 .install

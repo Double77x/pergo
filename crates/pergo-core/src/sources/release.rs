@@ -188,6 +188,7 @@ pub fn lookup(source: &str, id: &str, available: &str) -> ReleaseInfo {
         "pip" | "uv" | "pipx" | "uvtool" => lookup_pypi(id, available),
         "dotnet" => lookup_nuget(id, available),
         "cargo" => lookup_cargo(id, available),
+        "vscode" => crate::managers::vscode::extension_info(id, available),
         _ => ReleaseInfo::default(),
     }
 }
