@@ -406,6 +406,73 @@ pub(in crate::gui) fn spawn_autorun_service(
     });
 }
 
+/// Enable or disable scheduled tasks on a background thread.
+pub(in crate::gui) fn spawn_autorun_task(
+    tx: Sender<AppMsg>,
+    job_id: u64,
+    entries: Vec<AutorunEntry>,
+    enable: bool,
+) {
+    std::thread::spawn(move || {
+        let verb = if enable { "Enable" } else { "Disable" };
+        let label = if entries.len() == 1 {
+            format!("{verb} {}", entries[0].name)
+        } else {
+            format!("{verb} {} tasks", entries.len())
+        };
+        let mut capture = history::Capture::new();
+        let mut history_items: Vec<OperationItem> = entries
+            .iter()
+            .map(|entry| OperationItem {
+                source: "autorun".to_string(),
+                id: entry.id.clone(),
+                name: entry.name.clone(),
+                ok: false,
+                error: None,
+            })
+            .collect();
+        let mut log = |line: String| {
+            capture.line(&line);
+            send_output(&tx, &line);
+        };
+        let (mut ok, mut fail) = (0usize, 0usize);
+        for (idx, entry) in entries.iter().enumerate() {
+            if cancel::is_cancelled() {
+                break;
+            }
+            match autorun::set_task_enabled(entry, enable, &mut log) {
+                Ok(()) => {
+                    ok += 1;
+                    history_items[idx].ok = true;
+                }
+                Err(e) => {
+                    fail += 1;
+                    history_items[idx].error = Some(e.clone());
+                    log(format!("FAIL {}: {e}", entry.name));
+                }
+            }
+        }
+        drop(log);
+        let _ = tx.send(AppMsg::AutorunActionDone {
+            refresh: true,
+            ok,
+            fail,
+        });
+        finish_history(
+            &tx,
+            capture.finish(
+                OperationKind::Autorun,
+                label,
+                ok,
+                fail,
+                cancel::is_cancelled(),
+                history_items,
+            ),
+        );
+        let _ = tx.send(AppMsg::UpdateFinished { job_id, ok, fail });
+    });
+}
+
 /// Scan autorun items on a background thread.
 pub(in crate::gui) fn spawn_autorun_scan(tx: Sender<AppMsg>) {
     std::thread::spawn(move || {

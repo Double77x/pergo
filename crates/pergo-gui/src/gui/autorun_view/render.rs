@@ -19,6 +19,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use pergo_core::base::model::{AutorunEntry, AutorunKind};
 use pergo_core::base::util;
+use pergo_core::system::autorun;
 use std::rc::Rc;
 
 impl PergoApp {
@@ -34,20 +35,57 @@ impl PergoApp {
             .iter()
             .filter(|&&i| self.autorun.get(i).is_some_and(|e| e.selected))
             .count();
-        let services: Vec<&AutorunEntry> = idxs
+        let toggleable: Vec<&AutorunEntry> = idxs
             .iter()
             .filter_map(|&i| self.autorun.get(i))
-            .filter(|e| e.selected && e.kind == AutorunKind::Service)
+            .filter(|e| {
+                e.selected && matches!(e.kind, AutorunKind::Service | AutorunKind::ScheduledTask)
+            })
             .collect();
-        let all_disabled = !services.is_empty() && services.iter().all(|e| e.start == Some(4));
-        let (toggle_icon, toggle_label) = if all_disabled {
-            (AssetIconName::Power, "Enable service")
-        } else {
-            (AssetIconName::PowerOff, "Disable service")
+        let all_disabled = !toggleable.is_empty()
+            && toggleable.iter().all(|e| match e.kind {
+                AutorunKind::Service => e.start == Some(4),
+                AutorunKind::ScheduledTask => !e.enabled,
+                _ => false,
+            });
+        let has_service = toggleable.iter().any(|e| e.kind == AutorunKind::Service);
+        let has_task = toggleable
+            .iter()
+            .any(|e| e.kind == AutorunKind::ScheduledTask);
+        let toggle_noun = match (has_service, has_task) {
+            (true, true) => "items",
+            (_, true) => "task",
+            _ => "service",
         };
+        let (toggle_icon, toggle_label) = if all_disabled {
+            (
+                AssetIconName::Power,
+                match toggle_noun {
+                    "task" => "Enable task",
+                    "service" => "Enable service",
+                    _ => "Enable",
+                },
+            )
+        } else {
+            (
+                AssetIconName::PowerOff,
+                match toggle_noun {
+                    "task" => "Disable task",
+                    "service" => "Disable service",
+                    _ => "Disable",
+                },
+            )
+        };
+        let removable_count = idxs
+            .iter()
+            .filter_map(|&i| self.autorun.get(i))
+            .filter(|e| e.selected && !autorun::is_system_task(e))
+            .count();
         let busy = self.progress_active();
         let title = if self.is_services_view() {
             "Services"
+        } else if self.is_tasks_view() {
+            "Scheduled tasks"
         } else {
             "Autorun"
         };
@@ -78,6 +116,30 @@ impl PergoApp {
                 .into_any_element(),
             );
         }
+        let tasks_view = self.is_tasks_view();
+        if tasks_view {
+            actions.push(
+                group_segment_start(
+                    adaptive_button(
+                        "auto-task-scheduler",
+                        AssetIconName::Clock,
+                        "Open Task Scheduler",
+                        ButtonKind::JoinedStandard,
+                        !compact,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        workers::spawn_shell_open(
+                            this.tx.clone(),
+                            "Task Scheduler".to_string(),
+                            "taskschd.msc".to_string(),
+                            String::new(),
+                        );
+                        cx.notify();
+                    })),
+                )
+                .into_any_element(),
+            );
+        }
         let run_button = adaptive_button(
             "auto-run",
             if busy {
@@ -96,8 +158,8 @@ impl PergoApp {
         .on_click(cx.listener(|this, _, _, cx| {
             this.run_selected_autorun(cx);
         }));
-        // Run leads the group unless Open Services took the first segment.
-        let run_button = if services_view {
+        // Run leads the group unless an opener button took the first segment.
+        let run_button = if services_view || tasks_view {
             run_button
         } else {
             group_segment_start(run_button)
@@ -120,7 +182,7 @@ impl PergoApp {
                 } else {
                     toggle_label
                 },
-                if services.is_empty() {
+                if toggleable.is_empty() {
                     ButtonKind::JoinedDisabled
                 } else {
                     ButtonKind::JoinedStandard
@@ -128,7 +190,7 @@ impl PergoApp {
                 !compact,
             )
             .on_click(cx.listener(|this, _, _, cx| {
-                this.toggle_selected_services(cx);
+                this.toggle_selected_autorun(cx);
             }))
             .into_any_element(),
         );
@@ -162,7 +224,7 @@ impl PergoApp {
                         AssetIconName::Trash
                     },
                     if busy { "Queue remove" } else { "Remove" },
-                    if selected_count == 0 {
+                    if removable_count == 0 {
                         ButtonKind::JoinedDisabled
                     } else if busy {
                         ButtonKind::JoinedStandard
@@ -259,7 +321,7 @@ impl PergoApp {
                 empty_list.child(crate::ui::widgets::empty_state(
                     AssetIconName::Rocket,
                     "No autorun items found",
-                    "No startup entries, files, or services were detected.",
+                    "No startup entries, files, services, or scheduled tasks were detected.",
                 ))
             } else {
                 empty_list.child(crate::ui::widgets::empty_state(
@@ -295,6 +357,7 @@ impl PergoApp {
                         let icon = match label {
                             "Startup file" => AssetIconName::FolderOpen,
                             "Service" => AssetIconName::Cog,
+                            "Scheduled task" => AssetIconName::Clock,
                             "Run once" => AssetIconName::FileText,
                             _ => AssetIconName::Boxes,
                         };
@@ -443,10 +506,17 @@ impl PergoApp {
                         .text_size(rems(0.8125))
                         .text_color(theme::text_subtle())
                         .into_any_element(),
-                    Column::Start => truncated_text(("auto-start", i), e.start_label())
-                        .text_size(rems(0.8125))
-                        .text_color(theme::text_muted())
-                        .into_any_element(),
+                    Column::Start => truncated_text(
+                        ("auto-start", i),
+                        if e.kind == AutorunKind::ScheduledTask && !e.trigger.is_empty() {
+                            e.trigger.clone()
+                        } else {
+                            e.start_label()
+                        },
+                    )
+                    .text_size(rems(0.8125))
+                    .text_color(theme::text_muted())
+                    .into_any_element(),
                     _ => Empty.into_any_element(),
                 },
             ))

@@ -3,7 +3,9 @@
 use super::super::PergoApp;
 use super::super::table::{Column, GroupedRow, autorun_matches_kind};
 use super::super::{AutorunFilter, workers};
-use super::{AUTORUN_COLUMNS, AUTORUN_EXTRAS, SERVICE_COLUMNS, SERVICE_EXTRAS};
+use super::{
+    AUTORUN_COLUMNS, AUTORUN_EXTRAS, SERVICE_COLUMNS, SERVICE_EXTRAS, TASK_COLUMNS, TASK_EXTRAS,
+};
 use crate::ui::theme;
 use pergo_core::base::model::{AutorunEntry, AutorunKind};
 
@@ -12,9 +14,15 @@ impl PergoApp {
         self.autorun_filter == AutorunFilter::Services
     }
 
+    pub(super) fn is_tasks_view(&self) -> bool {
+        self.autorun_filter == AutorunFilter::Tasks
+    }
+
     pub(super) fn autorun_scope(&self) -> &'static str {
         if self.is_services_view() {
             "services"
+        } else if self.is_tasks_view() {
+            "tasks"
         } else {
             "autorun"
         }
@@ -23,6 +31,8 @@ impl PergoApp {
     pub(super) fn autorun_extras(&self) -> &'static [Column] {
         if self.is_services_view() {
             &SERVICE_EXTRAS
+        } else if self.is_tasks_view() {
+            &TASK_EXTRAS
         } else {
             &AUTORUN_EXTRAS
         }
@@ -31,6 +41,8 @@ impl PergoApp {
     pub(super) fn autorun_defaults(&self) -> &'static [Column] {
         if self.is_services_view() {
             &SERVICE_COLUMNS
+        } else if self.is_tasks_view() {
+            &TASK_COLUMNS
         } else {
             &AUTORUN_COLUMNS
         }
@@ -124,8 +136,9 @@ impl PergoApp {
     }
 
     /// Flatten sorted indices into kind-grouped virtual rows (Registry run,
-    /// Run once, Startup file, Service). Collapsed groups contribute only
-    /// their header. Header keys are namespaced `autorun:<label>`.
+    /// Run once, Startup file, Service, Scheduled task). Collapsed groups
+    /// contribute only their header. Header keys are namespaced
+    /// `autorun:<label>`.
     pub(super) fn grouped_autorun_rows(&self, idxs: &[usize]) -> Vec<GroupedRow> {
         let mut rows = Vec::new();
         for kind in [
@@ -133,6 +146,7 @@ impl PergoApp {
             AutorunKind::RunOnce,
             AutorunKind::StartupFile,
             AutorunKind::Service,
+            AutorunKind::ScheduledTask,
         ] {
             let indices: Vec<usize> = idxs
                 .iter()

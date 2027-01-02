@@ -1292,7 +1292,10 @@ pub fn junk_request(group: &JunkGroup) -> Option<IconRequest> {
 pub fn autorun_request(entry: &AutorunEntry) -> Option<IconRequest> {
     let mut path = match entry.kind {
         AutorunKind::StartupFile => entry.command.clone(),
-        AutorunKind::Run | AutorunKind::RunOnce | AutorunKind::Service => {
+        AutorunKind::Run
+        | AutorunKind::RunOnce
+        | AutorunKind::Service
+        | AutorunKind::ScheduledTask => {
             let (exe, _) = util::parse_command_line(&entry.command);
             util::expand_env(exe.trim_matches('"'))
         }

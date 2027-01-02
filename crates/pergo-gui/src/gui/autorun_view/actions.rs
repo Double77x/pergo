@@ -35,9 +35,28 @@ impl PergoApp {
     }
 
     pub(super) fn start_autorun_remove(&mut self, cx: &mut Context<Self>) {
-        let entries = self.selected_autorun();
-        if entries.is_empty() {
+        let selected = self.selected_autorun();
+        if selected.is_empty() {
             self.push_log("Select a startup item first.".to_string());
+            cx.notify();
+            return;
+        }
+        // Windows-provided scheduled tasks are listed but never removed.
+        let skipped = selected
+            .iter()
+            .filter(|e| autorun::is_system_task(e))
+            .count();
+        let entries: Vec<AutorunEntry> = selected
+            .into_iter()
+            .filter(|e| !autorun::is_system_task(e))
+            .collect();
+        if skipped > 0 {
+            self.push_log(format!(
+                "Skipped {skipped} Windows-provided scheduled {} (cannot be removed from Pergo).",
+                if skipped == 1 { "task" } else { "tasks" }
+            ));
+        }
+        if entries.is_empty() {
             cx.notify();
             return;
         }
@@ -79,37 +98,70 @@ impl PergoApp {
         );
     }
 
-    pub(super) fn toggle_selected_services(&mut self, cx: &mut Context<Self>) {
-        let services: Vec<AutorunEntry> = self
-            .selected_autorun()
-            .into_iter()
+    /// Enable/disable toggle for the selected services and scheduled
+    /// tasks. In the All view a mixed selection queues one action per
+    /// kind; in the Services/Tasks views only that kind is selected.
+    pub(super) fn toggle_selected_autorun(&mut self, cx: &mut Context<Self>) {
+        let selected = self.selected_autorun();
+        let services: Vec<AutorunEntry> = selected
+            .iter()
             .filter(|e| e.kind == AutorunKind::Service)
+            .cloned()
             .collect();
-        if services.is_empty() {
-            self.push_log("Select a service first.".to_string());
+        let tasks: Vec<AutorunEntry> = selected
+            .iter()
+            .filter(|e| e.kind == AutorunKind::ScheduledTask)
+            .cloned()
+            .collect();
+        if services.is_empty() && tasks.is_empty() {
+            self.push_log("Select a service or scheduled task first.".to_string());
             cx.notify();
             return;
         }
-        let enable = services.iter().all(|e| e.start == Some(4));
-        let verb = if enable { "Enable" } else { "Disable" };
-        let label = if services.len() == 1 {
-            format!("{verb} service {}", services[0].name)
-        } else {
-            format!(
-                "{verb} {} services",
-                pergo_core::base::util::format_count(services.len())
-            )
-        };
-        self.queue_or_run(
-            QueuedAction {
-                label,
-                kind: QueuedKind::AutorunService {
-                    entries: services,
-                    enable,
+        if !services.is_empty() {
+            let enable = services.iter().all(|e| e.start == Some(4));
+            let verb = if enable { "Enable" } else { "Disable" };
+            let label = if services.len() == 1 {
+                format!("{verb} service {}", services[0].name)
+            } else {
+                format!(
+                    "{verb} {} services",
+                    pergo_core::base::util::format_count(services.len())
+                )
+            };
+            self.queue_or_run(
+                QueuedAction {
+                    label,
+                    kind: QueuedKind::AutorunService {
+                        entries: services,
+                        enable,
+                    },
                 },
-            },
-            cx,
-        );
+                cx,
+            );
+        }
+        if !tasks.is_empty() {
+            let enable = tasks.iter().all(|e| !e.enabled);
+            let verb = if enable { "Enable" } else { "Disable" };
+            let label = if tasks.len() == 1 {
+                format!("{verb} task {}", tasks[0].name)
+            } else {
+                format!(
+                    "{verb} {} tasks",
+                    pergo_core::base::util::format_count(tasks.len())
+                )
+            };
+            self.queue_or_run(
+                QueuedAction {
+                    label,
+                    kind: QueuedKind::AutorunTask {
+                        entries: tasks,
+                        enable,
+                    },
+                },
+                cx,
+            );
+        }
     }
 
     /// Shared dispatch setup for one queued autorun batch.
@@ -202,6 +254,34 @@ impl PergoApp {
             cx,
         );
         workers::spawn_autorun_service(self.tx.clone(), job_id, entries, enable);
+    }
+
+    pub(in crate::gui) fn start_autorun_task_items(
+        &mut self,
+        entries: Vec<AutorunEntry>,
+        enable: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let verb = if enable { "Enable" } else { "Disable" };
+        let heading = if entries.len() == 1 {
+            format!("{verb} task {}", entries[0].name)
+        } else {
+            format!(
+                "{verb} {} tasks",
+                pergo_core::base::util::format_count(entries.len())
+            )
+        };
+        let job_id = self.begin_autorun_job(
+            entries.len(),
+            if enable {
+                "Enabling tasks...".to_string()
+            } else {
+                "Disabling tasks...".to_string()
+            },
+            heading,
+            cx,
+        );
+        workers::spawn_autorun_task(self.tx.clone(), job_id, entries, enable);
     }
 
     pub(super) fn open_selected_autorun_folder(&mut self) {

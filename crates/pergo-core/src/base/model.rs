@@ -384,6 +384,8 @@ pub enum AutorunKind {
     StartupFile,
     /// Windows service.
     Service,
+    /// Scheduled task (Task Scheduler).
+    ScheduledTask,
 }
 
 impl AutorunKind {
@@ -394,6 +396,7 @@ impl AutorunKind {
             Self::RunOnce => "Run once",
             Self::StartupFile => "Startup file",
             Self::Service => "Service",
+            Self::ScheduledTask => "Scheduled task",
         }
     }
 }
@@ -433,6 +436,14 @@ pub struct AutorunEntry {
     pub service_name: String,
     /// Service start type: 0 boot, 1 system, 2 auto, 3 manual, 4 disabled.
     pub start: Option<u32>,
+    /// Scheduled tasks: whether the task is enabled. Unused (`true`) else.
+    pub enabled: bool,
+    /// Scheduled tasks: short trigger summary (for example `Daily 08:00`).
+    pub trigger: String,
+    /// Scheduled tasks: next run time label, empty when none is known.
+    pub next_run: String,
+    /// Scheduled tasks: full task path (`\Folder\Name`) used by `schtasks`.
+    pub task_path: String,
     /// Selected for batch actions.
     pub selected: bool,
 }

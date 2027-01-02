@@ -300,6 +300,10 @@ pub(super) enum QueuedKind {
         entries: Vec<AutorunEntry>,
         enable: bool,
     },
+    AutorunTask {
+        entries: Vec<AutorunEntry>,
+        enable: bool,
+    },
     BrokenDelete(Vec<BrokenEntry>),
     /// Remove marked Disk usage items: `(path, allocated bytes)` each.
     /// Recycled to the Recycle Bin by default, permanently when
@@ -431,6 +435,7 @@ pub(super) enum AutorunFilter {
     Registry,
     Startup,
     Services,
+    Tasks,
 }
 
 impl AutorunFilter {
@@ -440,6 +445,7 @@ impl AutorunFilter {
             Self::Registry => "registry",
             Self::Startup => "startup",
             Self::Services => "services",
+            Self::Tasks => "tasks",
         }
     }
 }

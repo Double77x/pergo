@@ -34,9 +34,9 @@ pub(super) use jobs::{spawn_job_gui, spawn_swap_manager, spawn_uninstall_install
 pub(super) use runtimes::{spawn_runtime_action, spawn_runtime_available, spawn_runtime_scan};
 pub(super) use scans::{
     spawn_autorun_remove, spawn_autorun_run, spawn_autorun_scan, spawn_autorun_service,
-    spawn_broken_delete, spawn_broken_scan, spawn_cache_stats, spawn_font_scan, spawn_junk_scan,
-    spawn_leftover_delete, spawn_leftover_scan, spawn_leftover_scan_items, spawn_supply_probe,
-    spawn_theme_scan,
+    spawn_autorun_task, spawn_broken_delete, spawn_broken_scan, spawn_cache_stats, spawn_font_scan,
+    spawn_junk_scan, spawn_leftover_delete, spawn_leftover_scan, spawn_leftover_scan_items,
+    spawn_supply_probe, spawn_theme_scan,
 };
 pub(super) use tools::{
     spawn_cleaner_clean, spawn_cleaner_scan, spawn_free_space, spawn_launch_tool,

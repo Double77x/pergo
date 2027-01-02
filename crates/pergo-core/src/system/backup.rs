@@ -97,8 +97,43 @@ pub fn create_registry_backup(key: &str, label: &str) -> Result<BackupEntry, Str
     Ok(entry)
 }
 
+/// Save a text backup (for example a scheduled task's XML) into the
+/// backups folder and add it to the backup index, mirroring
+/// [`create_registry_backup`]. `source` names where the text came from;
+/// stores `text` verbatim as `{now}-{label}.{extension}`.
+pub fn create_text_backup(
+    label: &str,
+    source: &str,
+    extension: &str,
+    text: &str,
+) -> Result<BackupEntry, String> {
+    let dir = backups_dir();
+    fs::create_dir_all(&dir).map_err(|e| format!("could not create the backup folder: {e}"))?;
+    let now = util::now_secs();
+    let file = format!("{now}-{}.{}", util::sanitize_file_name(label), extension);
+    let path = dir.join(&file);
+    fs::write(&path, text).map_err(|e| format!("could not write the backup file: {e}"))?;
+    let entry = BackupEntry {
+        name: label.to_string(),
+        source: source.to_string(),
+        file,
+        created_at: now,
+    };
+    let mut entries = list();
+    entries.retain(|e| e.file != entry.file);
+    entries.push(entry.clone());
+    save_index(&entries);
+    Ok(entry)
+}
+
 /// Restore a `.reg` backup.
 pub fn restore(entry: &BackupEntry) -> Result<(), String> {
+    if entry.file.to_ascii_lowercase().ends_with(".xml") {
+        return Err(
+            "Scheduled-task backups cannot be restored from here. Import the XML with Task Scheduler."
+                .to_string(),
+        );
+    }
     let path = backups_dir().join(&entry.file);
     if !path.is_file() {
         return Err("The backup file is missing.".to_string());

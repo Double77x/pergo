@@ -29,6 +29,7 @@ impl PergoApp {
                 AutorunFilter::Registry => AssetIconName::Boxes,
                 AutorunFilter::Startup => AssetIconName::FolderOpen,
                 AutorunFilter::Services => AssetIconName::Cog,
+                AutorunFilter::Tasks => AssetIconName::Clock,
             };
             return rail_row(
                 SharedString::from(format!("auto-side-{}", filter.label())),
@@ -103,6 +104,7 @@ impl PergoApp {
             (AutorunFilter::Registry, "Registry"),
             (AutorunFilter::Startup, "Startup folder"),
             (AutorunFilter::Services, "Services"),
+            (AutorunFilter::Tasks, "Scheduled tasks"),
         ];
         let mut list = div()
             .id("autorun-side-list")

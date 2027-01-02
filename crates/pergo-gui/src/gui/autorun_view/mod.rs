@@ -31,6 +31,15 @@ const SERVICE_COLUMNS: [Column; 6] = [
     Column::Command,
 ];
 
+const TASK_COLUMNS: [Column; 6] = [
+    Column::Name,
+    Column::Description,
+    Column::Status,
+    Column::Account,
+    Column::Command,
+    Column::Location,
+];
+
 /// Display text of one Autorun field, for column autofit sampling.
 pub(super) fn autorun_column_text(entry: &AutorunEntry, col: Column) -> String {
     match col {
@@ -40,7 +49,17 @@ pub(super) fn autorun_column_text(entry: &AutorunEntry, col: Column) -> String {
         Column::Status => entry.status.clone(),
         Column::Account => entry.account.clone(),
         Column::Type => entry.kind.label().to_string(),
-        Column::Start => entry.start_label(),
+        // Tasks have no service start type; the Start column shows their
+        // trigger summary when one is known.
+        Column::Start => {
+            if entry.kind == pergo_core::base::model::AutorunKind::ScheduledTask
+                && !entry.trigger.is_empty()
+            {
+                entry.trigger.clone()
+            } else {
+                entry.start_label()
+            }
+        }
         Column::Location => entry.location.clone(),
         Column::Scope => entry.user.clone(),
         Column::Publisher => entry.publisher.clone(),
@@ -50,6 +69,7 @@ pub(super) fn autorun_column_text(entry: &AutorunEntry, col: Column) -> String {
 
 const AUTORUN_EXTRAS: [Column; 2] = [Column::Scope, Column::Type];
 const SERVICE_EXTRAS: [Column; 2] = [Column::Scope, Column::Type];
+const TASK_EXTRAS: [Column; 2] = [Column::Scope, Column::Type];
 
 fn non_empty(text: &str) -> String {
     if text.trim().is_empty() {

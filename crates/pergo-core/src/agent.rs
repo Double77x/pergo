@@ -542,6 +542,12 @@ pub struct AgentAutorunEntry {
     pub status: String,
     /// Service start type label, or empty for non-services.
     pub start: String,
+    /// Scheduled tasks: whether the task is enabled.
+    pub enabled: bool,
+    /// Scheduled tasks: trigger summary, empty for other kinds.
+    pub trigger: String,
+    /// Scheduled tasks: next run time label, empty when none is known.
+    pub next_run: String,
 }
 
 fn autorun_rows() -> Vec<AgentAutorunEntry> {
@@ -558,6 +564,9 @@ fn autorun_rows() -> Vec<AgentAutorunEntry> {
             publisher: entry.publisher.clone(),
             status: entry.status.clone(),
             start: entry.start_label(),
+            enabled: entry.enabled,
+            trigger: entry.trigger.clone(),
+            next_run: entry.next_run.clone(),
         })
         .collect()
 }

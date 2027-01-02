@@ -69,6 +69,7 @@ pub(crate) fn resources_of(kind: &QueuedKind) -> ResourceSet {
         QueuedKind::AutorunRun(_)
         | QueuedKind::AutorunRemove(_)
         | QueuedKind::AutorunService { .. }
+        | QueuedKind::AutorunTask { .. }
         | QueuedKind::BrokenDelete(_) => set.registry = true,
         QueuedKind::Tool(_) => {
             set.disk = true;
@@ -197,6 +198,10 @@ fn queued_actions_overlap(a: &QueuedAction, b: &QueuedAction) -> bool {
         (
             QueuedKind::AutorunService { entries: x, .. },
             QueuedKind::AutorunService { entries: y, .. },
+        )
+        | (
+            QueuedKind::AutorunTask { entries: x, .. },
+            QueuedKind::AutorunTask { entries: y, .. },
         ) => x.iter().any(|e| y.iter().any(|other| e.id == other.id)),
         (QueuedKind::BrokenDelete(x), QueuedKind::BrokenDelete(y)) => x.iter().any(|e| {
             y.iter()
@@ -459,7 +464,8 @@ impl PergoApp {
             }
             QueuedKind::AutorunRun(entries)
             | QueuedKind::AutorunRemove(entries)
-            | QueuedKind::AutorunService { entries, .. } => {
+            | QueuedKind::AutorunService { entries, .. }
+            | QueuedKind::AutorunTask { entries, .. } => {
                 for entry in &mut self.autorun {
                     if entries.iter().any(|queued| queued.id == entry.id) {
                         entry.selected = false;
@@ -578,7 +584,8 @@ impl PergoApp {
                 QueuedKind::AutorunRun(entries) | QueuedKind::AutorunRemove(entries) => {
                     contains(entries)
                 }
-                QueuedKind::AutorunService { entries, .. } => contains(entries),
+                QueuedKind::AutorunService { entries, .. }
+                | QueuedKind::AutorunTask { entries, .. } => contains(entries),
                 _ => false,
             })
             .map(|idx| idx + 1)
@@ -706,7 +713,8 @@ impl PergoApp {
             }
             QueuedKind::AutorunRun(entries)
             | QueuedKind::AutorunRemove(entries)
-            | QueuedKind::AutorunService { entries, .. } => entries
+            | QueuedKind::AutorunService { entries, .. }
+            | QueuedKind::AutorunTask { entries, .. } => entries
                 .iter()
                 .any(|entry| self.queue_position_autorun(&entry.id).is_some()),
             QueuedKind::BrokenDelete(entries) => entries
@@ -860,6 +868,9 @@ impl PergoApp {
             }
             QueuedKind::AutorunService { entries, enable } => {
                 self.start_autorun_service_items(entries, enable, cx);
+            }
+            QueuedKind::AutorunTask { entries, enable } => {
+                self.start_autorun_task_items(entries, enable, cx);
             }
             QueuedKind::BrokenDelete(entries) => {
                 self.start_broken_delete_items(entries, cx);

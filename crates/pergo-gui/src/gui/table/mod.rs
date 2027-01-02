@@ -605,6 +605,7 @@ pub(super) fn autorun_matches_kind(entry: &AutorunEntry, filter: super::AutorunF
         AutorunFilter::Registry => matches!(entry.kind, AutorunKind::Run | AutorunKind::RunOnce),
         AutorunFilter::Startup => entry.kind == AutorunKind::StartupFile,
         AutorunFilter::Services => entry.kind == AutorunKind::Service,
+        AutorunFilter::Tasks => entry.kind == AutorunKind::ScheduledTask,
     }
 }
 
