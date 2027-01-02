@@ -247,15 +247,22 @@ impl PergoApp {
                             checked,
                         ))
                         .child(
+                            // Content-sized badge: a fixed width wraps
+                            // "Duplicate" mid-word at larger font scales.
                             div()
-                                .w(px(84.))
                                 .flex_none()
                                 .px(px(8.))
                                 .py(px(2.))
                                 .rounded(theme::R_8)
                                 .border_1()
                                 .border_color(theme::line())
-                                .child(div().text_size(rems(0.75)).text_color(color).child(badge)),
+                                .child(
+                                    div()
+                                        .whitespace_nowrap()
+                                        .text_size(rems(0.75))
+                                        .text_color(color)
+                                        .child(badge),
+                                ),
                         )
                         .child(
                             truncated_text(
