@@ -14,6 +14,7 @@ Small SVG icons shown beside package sources in the GUI.
 | `cargo.svg` | [vscode-icons: Cargo](https://github.com/vscode-icons/vscode-icons/blob/master/icons/file_type_cargo.svg) (MIT), based on the [Cargo logo](https://github.com/rust-lang/cargo/blob/master/doc/book/src/images/Cargo-Logo-Small.png) by the Rust Foundation (CC-BY 4.0) |
 | `store.svg` | [Microsoft Store logo light](https://commons.wikimedia.org/wiki/File:Microsoft_Store_logo_light.svg), Wikimedia Commons |
 | `programs.svg` | Microsoft four-square logo, drawn in the brand colors |
+| `vscode.svg` | [Simple Icons: Visual Studio Code](https://simpleicons.org/?q=visualstudiocode) (CC0), recoloured to the brand blue |
 
 Each root `<svg>` has explicit 64x64 dimensions so GPUI decodes a small
 bitmap and scales it down for the 14 px row slot.

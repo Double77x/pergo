@@ -20,8 +20,8 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
 
 <table align="center">
   <tr>
-    <td align="center" width="25%"><h3>13</h3>package managers<br><sub>winget, scoop, choco, npm, pnpm, yarn, bun, pip, uv, pipx, uv tool, .NET tools, Cargo</sub></td>
-    <td align="center" width="25%"><h3>15</h3>installed sources<br><sub>the 13 managers plus Registry programs and Store apps</sub></td>
+    <td align="center" width="25%"><h3>14</h3>package managers<br><sub>winget, scoop, choco, npm, pnpm, yarn, bun, pip, uv, pipx, uv tool, .NET tools, Cargo, VS Code extensions</sub></td>
+    <td align="center" width="25%"><h3>16</h3>installed sources<br><sub>the 14 managers plus Registry programs and Store apps</sub></td>
     <td align="center" width="25%"><h3>8</h3>tabs in one window<br><sub>Updates, Installed, Install, Caches, Disk usage, Autorun, Tools, Runtimes</sub></td>
     <td align="center" width="25%"><h3>1</h3>portable exe<br><sub>no installer, no console windows</sub></td>
   </tr>
@@ -31,7 +31,7 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
 
 ## Why Pergo
 
-- **Everything in one window.** Winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, and Cargo updates sit beside installed programs, new installs, caches, startup items, and cleanup tools.
+- **Everything in one window.** Winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, Cargo, and VS Code extension updates sit beside installed programs, new installs, caches, startup items, and cleanup tools.
 - **Uninstall without leftovers.** Every uninstall runs through the right manager, built-in uninstaller, MSI, or `Remove-AppxPackage`. Pergo then finds the folders, shortcuts, and registry keys that were left behind.
 - **Clean up what builds up.** Package caches, junk files, browser and developer caches, startup entries, and broken uninstall registry keys are in the same window, with a confirmation before anything is removed.
 - **See where the space went.** The Disk usage tab draws any folder or whole drive as a treemap, coloured by what kind of data it is (code, caches, system, media), with reclaimable space hatched, a details pane for any tile, and mark-and-recycle from the map itself. Row menus in Updates, Installed, and Caches open the folder straight in Disk usage.
@@ -58,6 +58,7 @@ Pergo drives each manager through its own CLI and installs exact versions only. 
 | uv tool | ✓ | ✓ | ✓ | — | Isolated CLI applications installed with `uv tool`. Shares uv's cache |
 | .NET tools | ✓ | ✓ | ✓ | ✓ | Global tools installed with `dotnet tool install -g` |
 | Cargo | ✓ | ✓ | ✓ | ✓ | Binaries installed with `cargo install`. Cargo has no cache-clean command, so Pergo deletes the crate cache folders directly |
+| VS Code extensions | ✓ | ✓ | ✓ | — | Extensions installed with `code --install-extension`. Latest versions and search come from the Marketplace gallery API, since the editor CLI has no update lookup |
 
 Registry programs and MS Store apps are also Installed sources, for uninstall and leftover cleanup; they have no manager updates or installs. Enable or disable any source in Settings > Sources.
 
@@ -67,18 +68,18 @@ Registry programs and MS Store apps are also Installed sources, for uninstall an
 
 <table>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/updates-dark.webp"><img src=".github/assets/updates.webp" alt="Updates tab with Oh My Posh selected and its details pane open"></picture><br><b>Updates</b><br>Scans the enabled managers for newer versions. Each row shows the installed version, available version, release age, and source, with a details pane and one-click update. Hide an update, skip one version, or skip major versions; restore them any time from the Hidden view. History and Hidden rows in the sidebar open finished operations and saved rules.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/updates-dark.webp"><img src=".github/assets/updates.webp" alt="Updates tab with Oh My Posh selected and its details pane open"></picture><br><b>Updates</b><br>Scans the enabled managers for newer versions. Each row shows the installed version, available version, release age, and source, with a details pane and one-click update. Hide an update, skip one version, or skip major versions; restore them any time from the Hidden view. Deprecated or yanked available versions (npm, PyPI, NuGet, crates.io) carry a badge. History and Hidden rows in the sidebar open finished operations and saved rules. Expanding a History record shows what the installers changed in startup items, and offers Roll back to the previous versions.</td>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/install-dark.webp"><img src=".github/assets/install.webp" alt="Install tab with search results for node and the Node.js details pane open"></picture><br><b>Install</b><br>Search the enabled managers at once. Results stream in as each source answers, then fill in downloads, release dates, and creation dates in the background, with a details card and install after confirmation. Installs always pin the exact version shown — no `^` ranges.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/caches-dark.webp"><img src=".github/assets/caches.webp" alt="Caches tab with package manager caches and junk files"></picture><br><b>Caches</b><br>Package caches and junk files in one table with one selection and one <b>Clear selected</b> job. Junk covers temp files, browser and developer caches (your <code>.cache</code> folder, Go, Gradle, Maven, NuGet, Playwright, JetBrains, and more), crash dumps, Windows Update cache, Windows setup temp files, thumbnails, prefetch, the Recycle Bin, and loose junk files. Previous Windows installations (`Windows.old`) are listed too, unselected by default so the rollback copy stays until you choose it.</td>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/autorun-dark.webp"><img src=".github/assets/autorun.webp" alt="Autorun tab with registry entries, startup files, and services"></picture><br><b>Autorun</b><br>Registry Run and RunOnce keys, Startup folder items, and services, with sidebar filters. Run an entry, remove it, open its folder, or enable and disable a service.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/autorun-dark.webp"><img src=".github/assets/autorun.webp" alt="Autorun tab with registry entries, startup files, and services"></picture><br><b>Autorun</b><br>Registry Run and RunOnce keys, Startup folder items, services, and scheduled tasks, with sidebar filters. Run an entry, remove it, open its folder, or enable and disable a service or task. Windows-provided tasks are listed but cannot be removed from Pergo.</td>
   </tr>
   <tr>
     <td colspan="2" valign="top"><b>Disk usage</b><br>Any folder or whole drive as a treemap: tiles sized by allocated bytes, apparent size, or file count, coloured by data kind (code, toolchains, apps, system, synced, Git, media, documents, caches, agent scratch), with reclaimable space hatched and a legend you can filter by. Scans run in parallel per root (whole-drive NTFS scans read the Master File Table directly when elevated), a revisited root paints instantly from cache while it revalidates, and the details pane follows the hovered tile with sizes, path, and its largest children. Mark tiles and recycle them in one reviewed job; protected locations are refused.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/tools-dark.webp"><img src=".github/assets/tools.webp" alt="Tools tab showing the Browsers cleaner list"></picture><br><b>Tools</b><br>Windows tools, browser, Office, and Windows cleaners, Zero Write and Trim, Unrecoverable delete, and Broken entries. Hunter mode and Backups open from the Installed sidebar.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/tools-dark.webp"><img src=".github/assets/tools.webp" alt="Tools tab showing the Browsers cleaner list"></picture><br><b>Tools</b><br>Windows tools, browser, Office, and Windows cleaners, Zero Write and Trim, Unrecoverable delete (drag files onto the page from Explorer to queue them), Broken entries, and the PATH Doctor (dead, duplicate, and shadowed PATH entries). Hunter mode and Backups open from the Installed sidebar.</td>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/appearance-dark.webp"><img src=".github/assets/appearance.webp" alt="Settings Appearance page with light and dark scheme cards and theme tiles"></picture><br><b>Appearance</b><br>Follow Windows or pick Light or Dark. Use a built-in theme (Nord, Catppuccin, Dracula, Gruvbox, Solarized, Tokyo Night, Rosé Pine, One Dark), add a theme file, or pick a VS Code theme already on the PC, set the glass backdrop material and opacity, pick any installed font, and scale interface text from 80% to 130%.</td>
   </tr>
 </table>
@@ -87,9 +88,9 @@ Registry programs and MS Store apps are also Installed sources, for uninstall an
 
 ### Across the app
 
-- **Installed.** One merged list from fifteen sources with app icons, duplicate removal, filters, sorting, and resizable columns. Uninstall, scan leftovers, open the install location, or remove a registry entry from the row menu. Programs you uninstall stay listed in Settings > Uninstalled, so leftovers can be scanned later.
+- **Installed.** One merged list from sixteen sources with app icons, duplicate removal, filters, sorting, and resizable columns. Uninstall, repair (Windows Installer programs), scan leftovers, open the install location, or remove a registry entry from the row menu. The sidebar's Duplicates filter shows apps installed more than once across sources. Export bundle saves the installed set (with saved per-package options) as one portable JSON file; import it on another machine to reinstall everything pinned, in one queued job behind one confirmation. Programs you uninstall stay listed in Settings > Uninstalled, so leftovers can be scanned later.
 - **Runtimes.** Installed versions under rustup, the Python Install Manager, uv, pyenv-win, fnm, and nvm-windows in one list, detected on your machine. Install another version (picker grouped by series or channel), uninstall one, or set the default (every manager except the Python Install Manager, which picks its own). Missing managers install from the sidebar (Rustup runs its official installer directly, hidden, so its output streams into the log instead of opening a terminal window). Runs through each tool's own CLI, so PATH and shell setup stay exactly as that tool expects.
-- **Tables and details.** Every table has sortable headers, resizable columns, a Columns menu, a filter box, and a group toggle. Updates, Installed, Caches, and Install add a details pane beside the list. Column layout is saved per view.
+- **Tables and details.** Every table has sortable headers, resizable columns, a Columns menu, a filter box, and a group toggle. `Ctrl+K` opens a command palette to jump to any tab, setting, Tools page, or loaded package row. Updates, Installed, Caches, and Install add a details pane beside the list. Column layout is saved per view.
 - **Queue and stop.** Start another action while a job runs and it waits in a queue. Pause, reorder, or cancel the queue from the app logo, which also lists running jobs with elapsed time and scanning roots. Stop ends a running command and its child processes. The session log header can copy, save, expand, or clear the log, and auto-scroll pauses while you scroll up through history (a floating Latest button resumes it).
 - **Parallel operations.** Settings > General > Parallel operations sets how many queued actions run at once (1 by default, up to 8). Actions that share a package manager, package, disk operation, or registry lock wait for each other. Stop cancels all running work.
 - **Retry after restart.** When a package job fails because Windows needs a restart (for example files in use), Pergo saves it to a retry list. After the restart the History tab and a prompt offer to queue those retries again, up to three attempts.
@@ -122,6 +123,8 @@ pergo agent plan <kind> ...       Plan a mutation (caches|updates|installed|disk
 pergo agent apply <token>         Apply a planned mutation (revalidates first)
 pergo agent plans                 List pending plans
 pergo agent mcp                   MCP server on stdio (pergo_<command> tools)
+pergo --data-dir <folder> …       Use <folder> as the data folder for this run
+                                  (see also the PERGO_DATA_DIR environment variable)
 ```
 
 Agent mutations need `"agent_allow_mutations": true` in `pergo.config.json` (off by default). Plans are stored in `<data folder>/agent-plans.json` and are single-use.
@@ -172,7 +175,7 @@ Only for work that needs it. The desktop app asks for administrator rights once 
 <details>
 <summary><b>What does Pergo change on my system?</b></summary>
 
-Pergo installs no services. It keeps its files in one data folder, `%APPDATA%\pergo` by default, and writes one registry value when you pick a custom folder:
+Pergo installs no services. It keeps its files in one data folder, `%APPDATA%\pergo` by default, and writes one registry value when you pick a custom folder. For one run only, `--data-dir <folder>` (or the `PERGO_DATA_DIR` environment variable) overrides the saved folder without writing the registry value — handy for portable use and for isolated agent/CLI runs:
 
 - `pergo.config.json`: your settings.
 - `themes/`: imported theme files.

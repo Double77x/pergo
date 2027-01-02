@@ -33,7 +33,7 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
     elevate.rs        administrator relaunch and UAC helper for Chocolatey jobs
     console.rs        attach the parent console for CLI output
   sources/
-    inventory.rs      fifteen Installed sources, dedupe, registry matching, counts
+    inventory.rs      sixteen Installed sources, dedupe, registry matching, counts
     scan.rs           parallel update and installed scans (one thread per source)
     cache.rs          data folder cache (`cache.json`, release info, icons)
     programs.rs       Registry uninstall entries and MSI/built-in uninstaller
@@ -83,7 +83,8 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
     tools.rs          built-in Windows tools list, console runs, and shell launch
     hunter.rs         visible window list, process end, program matching
     dead_registry.rs  conservative orphaned uninstall registry scanner
-    history.rs        operation history store (finished jobs, items, logs)
+    history.rs        operation history store (finished jobs, items with
+                      from/to versions for rollback, logs)
     manager_health.rs saved per-manager listing health and maintenance results
     maintenance.rs    manager maintenance actions (winget sources, Scoop cleanup)
     reboot.rs         restart detection, retry-after-restart store (dedupe, 3 attempts, 7-day expiry)
@@ -139,7 +140,8 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
       install.rs      Install result preview
       caches.rs       Caches row preview
       disk.rs         Disk usage tile preview
-    history.rs        operation history view (finished jobs, items, log)
+    history.rs        operation history view (finished jobs, items, log,
+                      Roll back action)
     hidden.rs         hidden and skipped upgrades view
     installed/        Installed tab: source checkboxes, rows, uninstall and
                       leftover actions, row menu
@@ -213,7 +215,8 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
     winget_state.rs   persistent `winget-upgrades.json` memory: restore `Unknown` versions,
                       one-scan hide after success, stuck-loop and refused-target hiding
     scoop.rs choco.rs npm.rs pnpm.rs yarn.rs bun.rs pip.rs pipx.rs uv.rs uvtool.rs
-    dotnet.rs cargo.rs
+    dotnet.rs cargo.rs vscode.rs (VS Code extensions: `code` CLI listing plus
+    the Marketplace gallery query for latest versions/search)
                       per-manager listings, parsers, version filtering, and install/upgrade
                       arguments; failures return manager errors instead of empty lists
     cargo_cache.rs    `cargo` cache row: `registry\cache` and
@@ -293,7 +296,14 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    and to installing over the existing version when removal is blocked
    entirely (sticky Edge, exit 93 from both uninstallers); if that
    also fails, the package is auto-hidden from updates (restorable
-   from the Hidden view).
+   from the Hidden view). Package jobs snapshot the autorun set before
+   and after (`autorun::scan_light` + `diff_snapshots`) and log what the
+   installers changed. History items carry from/to versions, so an
+   expanded History record offers Roll back: succeeded update items
+   reinstall their previous version with a transient pin (through the
+   elevated helper plan when needed; dotnet rolls back via reinstall),
+   install records uninstall again, and the worker verifies each result
+   by re-reading the manager's installed list.
 4. The GUI asks for administrator rights once at startup with
    `elevate::relaunch_elevated()` when `run_as_admin` is on. That process
    restarts itself elevated and exits; updates in the elevated GUI need no more
@@ -464,9 +474,9 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
 
 ## Installed flow
 
-1. The Installed tab lists fifteen sources: the thirteen managers (`winget`,
+1. The Installed tab lists sixteen sources: the fourteen managers (`winget`,
    `scoop`, `choco`, `npm`, `pnpm`, `yarn`, `bun`, `pip`, `uv`, `pipx`,
-   `uvtool`, `dotnet`, `cargo`), plus `programs` (Registry uninstall entries)
+   `uvtool`, `dotnet`, `cargo`, `vscode`), plus `programs` (Registry uninstall entries)
    and `ms_store` (Microsoft Store apps). `inventory::SOURCES` is the canonical
    order and `inventory::scan_source` scans one source.
    Source scanners own the classification rules:
@@ -503,7 +513,10 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    absorbs the first unused matching registry row (`matches_registry`), then
    the first unused matching Store row by package family (`matches_store`);
    unmatched Store rows share one row per package family; unmatched registry
-   rows stay. Each manager's `list_installed_details` fills what it can
+   rows stay. `inventory::duplicate_groups` over the raw rows feeds the
+   sidebar Duplicates filter: absorbed manager+registry/Store pairs plus
+   cross-manager copies (same id with compatible versions, or same name at
+   the same install location). Each manager's `list_installed_details` fills what it can
    for Installed details: installer and uninstall command for all managers,
    plus package-folder metadata (location, install date, publisher,
    website, comment, scope and arch) from `managers/metadata.rs` for pip and
@@ -531,6 +544,16 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    target's own install paths; manager ids themselves are refused
    (`managers::swap_targets`, `is_swap_self_id`). Moves use the shared queue
    and a confirmation modal when `Config.confirm_before_uninstall` is on.
+   MSI-backed rows also offer Repair (`programs::repair_program`:
+   `msiexec.exe /f {product}` through the queue with package + registry
+   locks; 3010/1641 count as success with a restart note and 1618 waits out
+   the running installer transaction, then retries once). Winget has no
+   repair verb; winget rows repair through their absorbed registry entry
+   when one exists. Bundle export/import lives in `gui/bundle.rs` over
+   `base::bundle` (Settings > General > Bundles, plus an Installed sidebar
+   export action): import persists each entry's options first, then queues
+   one `InstallBundle` job with the missing packages at their pinned
+   versions.
 5. Before an uninstall starts, one `CleanupTarget` per row is captured with
    `leftover::target_for`. After the uninstall succeeds, `leftover::scan_targets`
    scans registry keys, values, source path roots (with source-specific rules),
@@ -625,8 +648,12 @@ disk.
   drive-wide search and drive-root `file*.chk` scan are intentionally not
   used. Rule research notes live in `docs/plans/todo.md`.
 - Autorun runs `autorun::scan` and filters Runs, RunOnce, Startup folder
-  items, and services. The table switches to the services column set and
-  `services.*` keys when the Services filter is active.
+  items, services, and scheduled tasks. The table switches to the services
+  column set and `services.*` keys when the Services filter is active, and
+  to the tasks column set and `tasks.*` keys for Scheduled tasks. Tasks are
+  enumerated read-only through COM (`ITaskService`, including hidden tasks;
+  mutations go through `schtasks.exe`, removals back up the task XML first,
+  and `\Microsoft\...` tasks cannot be removed).
 - Tools > Managers shows one row per enabled manager: saved health
   (`system/manager_health.rs`: status badge, last success, last failure,
   duration and package count tooltip), Check and Check all (`--version`
@@ -661,7 +688,11 @@ disk.
 - Tools hosts Windows tools (`tools::TOOLS`), Browsers/Office/Windows cleaners
   (`cleaner.rs`, whose folder deletion uses the shared parallel `purge.rs`),
   Zero Write and Trim (`free_space.rs`), Unrecoverable delete
-  (`unrecoverable.rs`), and Broken entries (`system/dead_registry.rs`). Broken
+  (`unrecoverable.rs`), Broken entries (`system/dead_registry.rs`), and the
+  PATH Doctor (`system/path_doctor.rs`: system+user PATH audit for missing,
+  duplicate, empty, and shadowed entries; removal backs up the Environment
+  key, preserves `REG_EXPAND_SZ`, and broadcasts the environment change).
+  Broken
   entries removal uses the shared queue (`queue_busy` counts running work such
   as an install search), rows show queue badges, and a row menu opens no data
   folder. Hunter
