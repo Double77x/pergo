@@ -20,7 +20,7 @@ use pergo_core::cleanup::disk_usage::{
     hit, layout, layout::LayoutOptions, layout_filtered, reclaim_of,
 };
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -808,6 +808,25 @@ fn paint_mosaic(
     );
 }
 
+/// Nodes that appear as a parent in the tile list (their label would
+/// land exactly where their first child's label lands when the tile
+/// has no header band). Pure over the tile set.
+fn parent_nodes_of(tiles: &[Tile], parent_of: impl Fn(u32) -> Option<u32>) -> HashSet<u32> {
+    tiles
+        .iter()
+        .filter_map(|tile| match tile.kind {
+            TileKind::Node(node) => parent_of(node),
+            TileKind::Others { parent, .. } => Some(parent),
+        })
+        .collect()
+}
+
+/// Whether a tile's label is suppressed because its children speak for
+/// the space: no header band, but child tiles are drawn inside it.
+fn label_suppressed(has_header: bool, node: Option<u32>, parents: &HashSet<u32>) -> bool {
+    !has_header && node.is_some_and(|node| parents.contains(&node))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_labels<F>(
     tree: &DiskTree,
@@ -871,6 +890,7 @@ fn paint_labels<F>(
         shaped
     };
 
+    let parents = parent_nodes_of(tiles, |node| tree.parent(node));
     for tile in tiles {
         // Size gate first: most tiles are too small to label, and
         // they should cost nothing beyond the mask arithmetic (no
@@ -883,6 +903,17 @@ fn paint_labels<F>(
             name_size * 2.2
         };
         if mask.size.width < name_size * 5.0 || mask.size.height < min_height {
+            continue;
+        }
+        // A directory tile without a header band shares its top edge
+        // with its first child tile; drawing both labels superimposes
+        // them. The children's labels win (the parent stays reachable
+        // via hover and the details pane).
+        let node_id = match tile.kind {
+            TileKind::Node(node) => Some(node),
+            TileKind::Others { .. } => None,
+        };
+        if label_suppressed(tile.header.is_some(), node_id, &parents) {
             continue;
         }
         let facts = tile_facts(tree, tile, filter);
@@ -945,6 +976,11 @@ fn paint_labels<F>(
             name_size,
             run,
         );
+        // A name wider than its tile would only clip mid-word (with the
+        // size sub-label behind it); hide the label instead.
+        if line.width() > mask.size.width - padding * 2.0 {
+            continue;
+        }
         let origin_pt = point(origin.x, origin.y);
         // Size sub-label, shaped (or fetched) before the mask: the
         // room check runs first because shaping is the expensive
@@ -998,5 +1034,55 @@ fn paint_labels<F>(
                     size_line.paint(*size_origin, line_height, TextAlign::Left, None, window, cx);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{label_suppressed, parent_nodes_of};
+    use pergo_core::cleanup::disk_usage::{Rect, Tile, TileKind};
+    use std::collections::HashSet;
+
+    fn tile(kind: TileKind, header: Option<Rect>) -> Tile {
+        Tile {
+            kind,
+            rect: Rect::new(0.0, 0.0, 100.0, 40.0),
+            depth: 0,
+            header,
+        }
+    }
+
+    #[test]
+    fn parent_set_includes_parents_of_nodes_and_others_tiles() {
+        let tiles = vec![
+            tile(TileKind::Node(1), None),
+            tile(TileKind::Node(2), None),
+            tile(TileKind::Node(3), None),
+            tile(
+                TileKind::Others {
+                    parent: 1,
+                    count: 4,
+                },
+                None,
+            ),
+        ];
+        let parents = parent_nodes_of(&tiles, |node| match node {
+            2 | 3 => Some(1),
+            _ => None,
+        });
+        assert_eq!(parents, HashSet::from([1]));
+    }
+
+    #[test]
+    fn suppression_needs_no_header_and_shown_children() {
+        let parents: HashSet<u32> = HashSet::from([7]);
+        // Directory tile without a header band, children shown: suppressed.
+        assert!(label_suppressed(false, Some(7), &parents));
+        // With a header band the label lives in the band: shown.
+        assert!(!label_suppressed(true, Some(7), &parents));
+        // Leaf tile: shown.
+        assert!(!label_suppressed(false, Some(9), &parents));
+        // Others tiles have no node label of their own here.
+        assert!(!label_suppressed(false, None, &parents));
     }
 }
