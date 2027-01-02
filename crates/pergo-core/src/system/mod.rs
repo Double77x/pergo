@@ -8,6 +8,7 @@ pub mod hunter;
 pub mod logs;
 pub mod maintenance;
 pub mod manager_health;
+pub mod path_doctor;
 pub mod reboot;
 pub mod registry;
 pub mod registry_paths;

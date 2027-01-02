@@ -37,6 +37,7 @@ pub enum OperationKind {
     Tool,
     Maintenance,
     Retry,
+    PathFix,
 }
 
 impl OperationKind {
@@ -60,6 +61,7 @@ impl OperationKind {
             Self::FreeSpace => "Free space",
             Self::Tool => "Tool",
             Self::Maintenance => "Maintenance",
+            Self::PathFix => "PATH Doctor",
             Self::Retry => "Retry",
         }
     }

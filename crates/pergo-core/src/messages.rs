@@ -117,6 +117,8 @@ pub enum AppMsg {
     BrokenEntries(Vec<BrokenEntry>),
     /// Autorun scan finished.
     AutorunLoaded(Vec<AutorunEntry>),
+    /// PATH Doctor scan finished.
+    PathDoctorLoaded(Vec<crate::system::path_doctor::Finding>),
     /// Lazily computed installed sizes: ((source, id), size in KB) per row.
     InstalledSizes(Vec<((String, String), u64)>),
     /// Byte and file count plus cache folders for one package manager cache.

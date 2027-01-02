@@ -204,11 +204,19 @@ fn utf16_string(data: &[u8]) -> String {
 
 /// Read a string value. Returns `None` when missing or not a string.
 pub fn get_string(key: &RegKey, name: &str) -> Option<String> {
+    get_string_typed(key, name).map(|(text, _)| text)
+}
+
+/// Read a string value with its registry type code (`REG_SZ` = 1,
+/// `REG_EXPAND_SZ` = 2), so a rewrite can preserve the original type.
+/// PATH values are `REG_EXPAND_SZ`; rewriting them as `REG_SZ` would
+/// break `%VAR%` expansion.
+pub fn get_string_typed(key: &RegKey, name: &str) -> Option<(String, u32)> {
     let (ty, data) = query_raw(key, name)?;
     if ty != REG_SZ && ty != REG_EXPAND_SZ {
         return None;
     }
-    Some(utf16_string(&data))
+    Some((utf16_string(&data), ty.0))
 }
 
 /// Write a string value, creating the key when it does not exist.
@@ -218,6 +226,19 @@ pub fn set_string(
     name: &str,
     value: &str,
     view: View,
+) -> Result<(), String> {
+    set_string_typed(root, path, name, value, view, REG_SZ.0)
+}
+
+/// Write a string value with an explicit registry type code (see
+/// [`get_string_typed`]), creating the key when it does not exist.
+pub fn set_string_typed(
+    root: Root,
+    path: &str,
+    name: &str,
+    value: &str,
+    view: View,
+    value_type: u32,
 ) -> Result<(), String> {
     let path_w = wide(path);
     let mut hkey = HKEY::default();
@@ -251,7 +272,7 @@ pub fn set_string(
                 key.handle,
                 PCWSTR(name_w.as_ptr()),
                 None,
-                REG_SZ,
+                REG_VALUE_TYPE(value_type),
                 Some(value_bytes.as_slice()),
             )
         }
@@ -260,6 +281,30 @@ pub fn set_string(
         Ok(())
     } else {
         Err(registry_error("Could not write the registry value", err.0))
+    }
+}
+
+/// Tell running applications that environment variables changed
+/// (`WM_SETTINGCHANGE` with lParam `Environment`), so PATH edits apply
+/// without a restart.
+pub fn broadcast_environment_change() {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
+    };
+    let env = wide("Environment");
+    let mut result = usize::default();
+    #[allow(unsafe_code)]
+    unsafe {
+        let _ = SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            WPARAM(0),
+            LPARAM(env.as_ptr() as isize),
+            SMTO_ABORTIFHUNG,
+            5000,
+            Some(&raw mut result),
+        );
     }
 }
 

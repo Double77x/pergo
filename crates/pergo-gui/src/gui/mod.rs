@@ -122,6 +122,8 @@ pub(super) enum Modal {
     BundleImport(Box<pergo_core::base::bundle::Bundle>),
     /// Roll back one History operation to its recorded versions.
     RollbackConfirm(Box<pergo_core::system::history::OperationRecord>),
+    /// Remove the selected PATH Doctor findings.
+    PathFixConfirm(Vec<pergo_core::system::path_doctor::Finding>),
     LeftoverDelete,
     AutorunRemove(Vec<AutorunEntry>),
     Backups,
@@ -282,6 +284,8 @@ pub(super) enum QueuedKind {
     UninstallInstalled(Vec<InstalledItem>),
     RepairInstalled(Vec<InstalledItem>),
     InstallBundle(Vec<Package>),
+    /// PATH Doctor removal of the selected findings.
+    PathFix(Vec<pergo_core::system::path_doctor::Finding>),
     /// History rollback: downgrade packages with transient version pins.
     Rollback {
         packages: Vec<Package>,
@@ -353,6 +357,7 @@ pub(super) enum JobKind {
     DiskDelete,
     DiskDeletePermanent,
     Swap,
+    PathFix,
 }
 
 impl JobKind {
@@ -372,7 +377,9 @@ impl JobKind {
             | Self::Unrecoverable
             | Self::BrokenDelete => "Deleting",
             Self::Swap => "Moving",
-            Self::FreeSpace | Self::Tool | Self::Runtime | Self::Autorun => "Running",
+            Self::FreeSpace | Self::Tool | Self::Runtime | Self::Autorun | Self::PathFix => {
+                "Running"
+            }
         }
     }
 }
@@ -477,10 +484,11 @@ pub(super) enum ToolPage {
     FreeSpace,
     Unrecoverable,
     BrokenEntries,
+    PathDoctor,
 }
 
 impl ToolPage {
-    pub(super) const ALL: [Self; 8] = [
+    pub(super) const ALL: [Self; 9] = [
         Self::Managers,
         Self::WindowsTools,
         Self::Browsers,
@@ -489,6 +497,7 @@ impl ToolPage {
         Self::FreeSpace,
         Self::Unrecoverable,
         Self::BrokenEntries,
+        Self::PathDoctor,
     ];
 
     pub(super) fn key(self) -> &'static str {
@@ -501,6 +510,7 @@ impl ToolPage {
             Self::FreeSpace => "tool-free-space",
             Self::Unrecoverable => "tool-unrecoverable",
             Self::BrokenEntries => "tool-broken-entries",
+            Self::PathDoctor => "tool-path-doctor",
         }
     }
 
@@ -514,6 +524,7 @@ impl ToolPage {
             Self::FreeSpace => "Zero Write and Trim",
             Self::Unrecoverable => "Unrecoverable delete",
             Self::BrokenEntries => "Broken entries",
+            Self::PathDoctor => "PATH Doctor",
         }
     }
 }
@@ -768,6 +779,11 @@ pub struct PergoApp {
     unrecoverable: Vec<UnrecoverableItem>,
     broken_entries: Vec<BrokenEntry>,
     broken_scanned: bool,
+    /// PATH Doctor findings from the last scan.
+    path_findings: Vec<pergo_core::system::path_doctor::Finding>,
+    /// PATH Doctor findings checked for removal.
+    path_selected: std::collections::HashSet<pergo_core::system::path_doctor::Finding>,
+    path_loaded: bool,
     broken_scanning: bool,
     /// Saved manager health shown on Tools > Managers.
     manager_health: pergo_core::system::manager_health::ManagerHealth,

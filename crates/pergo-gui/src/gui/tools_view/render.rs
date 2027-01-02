@@ -169,6 +169,13 @@ impl PergoApp {
                         "-".to_string()
                     }
                 }
+                ToolPage::PathDoctor => {
+                    if self.path_loaded {
+                        util::format_count(self.path_findings.len())
+                    } else {
+                        "-".to_string()
+                    }
+                }
             };
             let icon = match page {
                 ToolPage::Managers => AssetIconName::Boxes,
@@ -178,6 +185,7 @@ impl PergoApp {
                 ToolPage::Windows => AssetIconName::Monitor,
                 ToolPage::FreeSpace => AssetIconName::Eraser,
                 ToolPage::Unrecoverable => AssetIconName::Trash,
+                ToolPage::PathDoctor => AssetIconName::Activity,
             };
             list = list.child(self.tool_sidebar_row(page, icon, count, rail, cx));
         }
@@ -221,6 +229,7 @@ impl PergoApp {
             ToolPage::FreeSpace => self.render_free_space(cx),
             ToolPage::Unrecoverable => self.render_unrecoverable(cx),
             ToolPage::BrokenEntries => self.render_broken_entries(cx),
+            ToolPage::PathDoctor => self.render_path_doctor(cx),
         }
     }
 

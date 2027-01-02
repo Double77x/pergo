@@ -9,6 +9,7 @@
 mod cleaners;
 mod free_space_page;
 mod managers;
+mod path_doctor;
 mod render;
 
 use super::{JobKind, Modal, PergoApp, QueuedAction, QueuedKind, ToolPage, plural, workers};
@@ -251,6 +252,9 @@ impl PergoApp {
             ToolPage::BrokenEntries if !self.broken_scanned && !self.broken_scanning => {
                 self.start_broken_scan();
             }
+            ToolPage::PathDoctor if !self.path_loaded => {
+                self.start_path_scan();
+            }
             ToolPage::Browsers if !self.browser_scanned => {
                 self.start_cleaner_scan(CleanKind::Browsers);
             }
@@ -289,6 +293,9 @@ impl PergoApp {
             }
             ToolPage::BrokenEntries => {
                 self.start_broken_scan();
+            }
+            ToolPage::PathDoctor => {
+                self.start_path_scan();
             }
             _ => self.push_log("Windows tools are always available.".to_string()),
         }

@@ -122,6 +122,7 @@ impl App {
             | AppMsg::JunkGroups(_)
             | AppMsg::BrokenEntries(_)
             | AppMsg::AutorunLoaded(_)
+            | AppMsg::PathDoctorLoaded(_)
             | AppMsg::InstalledSizes(_)
             | AppMsg::CacheStat { .. }
             | AppMsg::Themes(_)

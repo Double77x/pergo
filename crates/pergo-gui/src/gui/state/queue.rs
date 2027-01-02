@@ -79,6 +79,7 @@ pub(crate) fn resources_of(kind: &QueuedKind) -> ResourceSet {
         | QueuedKind::AutorunRemove(_)
         | QueuedKind::AutorunService { .. }
         | QueuedKind::AutorunTask { .. }
+        | QueuedKind::PathFix(_)
         | QueuedKind::BrokenDelete(_) => set.registry = true,
         QueuedKind::Tool(_) => {
             set.disk = true;
@@ -234,6 +235,10 @@ fn queued_actions_overlap(a: &QueuedAction, b: &QueuedAction) -> bool {
             QueuedKind::AutorunTask { entries: x, .. },
             QueuedKind::AutorunTask { entries: y, .. },
         ) => x.iter().any(|e| y.iter().any(|other| e.id == other.id)),
+        (QueuedKind::PathFix(x), QueuedKind::PathFix(y)) => x.iter().any(|e| {
+            y.iter()
+                .any(|other| e.hive == other.hive && e.index == other.index)
+        }),
         (QueuedKind::BrokenDelete(x), QueuedKind::BrokenDelete(y)) => x.iter().any(|e| {
             y.iter()
                 .any(|other| e.registry_key.eq_ignore_ascii_case(&other.registry_key))
@@ -503,6 +508,11 @@ impl PergoApp {
                     if entries.iter().any(|queued| queued.id == entry.id) {
                         entry.selected = false;
                     }
+                }
+            }
+            QueuedKind::PathFix(findings) => {
+                for finding in findings {
+                    self.path_selected.remove(finding);
                 }
             }
             QueuedKind::BrokenDelete(entries) => {
@@ -926,6 +936,9 @@ impl PergoApp {
             }
             QueuedKind::BrokenDelete(entries) => {
                 self.start_broken_delete_items(entries, cx);
+            }
+            QueuedKind::PathFix(findings) => {
+                self.start_path_fix_items(findings, cx);
             }
             QueuedKind::DiskDelete { targets, permanent } => {
                 self.start_disk_delete_items(targets, permanent, cx);

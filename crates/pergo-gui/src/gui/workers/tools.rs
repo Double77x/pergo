@@ -7,8 +7,86 @@ use pergo_core::cleanup::cleaner::{self, CleanKind};
 use pergo_core::cleanup::{free_space, unrecoverable};
 use pergo_core::messages::AppMsg;
 use pergo_core::system::history::{self, OperationItem, OperationKind};
+use pergo_core::system::path_doctor::{self, Finding};
 use pergo_core::system::tools::{self, TOOLS};
 use std::sync::mpsc::Sender;
+
+/// Scan the PATH for dead, duplicate, and shadowed entries.
+pub(in crate::gui) fn spawn_path_scan(tx: Sender<AppMsg>) {
+    std::thread::spawn(move || {
+        let findings = path_doctor::scan();
+        let _ = tx.send(AppMsg::PathDoctorLoaded(findings));
+    });
+}
+
+/// Remove the selected PATH findings' entries on a background thread.
+pub(in crate::gui) fn spawn_path_fix(
+    tx: Sender<AppMsg>,
+    job_id: u64,
+    findings: Vec<Finding>,
+    backup_enabled: bool,
+) {
+    std::thread::spawn(move || {
+        let count = findings.len();
+        let label = format!(
+            "Remove {count} PATH {}",
+            if count == 1 { "entry" } else { "entries" }
+        );
+        let mut capture = history::Capture::new();
+        let mut items: Vec<OperationItem> = findings
+            .iter()
+            .map(|f| OperationItem {
+                source: "path".to_string(),
+                id: format!("{}:{}", f.hive.label(), f.index),
+                name: f.entry.clone(),
+                ok: false,
+                error: None,
+                from_version: None,
+                to_version: None,
+            })
+            .collect();
+        let mut line = |text: String| {
+            capture.line(&text);
+            send_output(&tx, &text);
+        };
+        let (mut ok, mut fail) = (0usize, 0usize);
+        match path_doctor::remove_findings(&findings, backup_enabled, &mut line) {
+            Ok(outcomes) => {
+                for (idx, outcome) in outcomes.iter().enumerate() {
+                    if outcome.removed {
+                        ok += 1;
+                        items[idx].ok = true;
+                    } else {
+                        fail += 1;
+                        items[idx].error =
+                            Some("PATH changed since the scan; entry left alone.".to_string());
+                    }
+                }
+            }
+            Err(e) => {
+                fail = findings.len();
+                line(format!("PATH fix failed: {e}"));
+                for item in &mut items {
+                    item.error = Some(e.clone());
+                }
+            }
+        }
+        drop(line);
+        finish_history(
+            &tx,
+            capture.finish(
+                OperationKind::PathFix,
+                label,
+                ok,
+                fail,
+                cancel::is_cancelled(),
+                items,
+            ),
+        );
+        let _ = tx.send(AppMsg::PathDoctorLoaded(path_doctor::scan()));
+        let _ = tx.send(AppMsg::UpdateFinished { job_id, ok, fail });
+    });
+}
 
 /// Scan a cleaner on a background thread.
 pub(in crate::gui) fn spawn_cleaner_scan(tx: Sender<AppMsg>, kind: CleanKind) {

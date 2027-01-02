@@ -42,6 +42,6 @@ pub(super) use scans::{
 };
 pub(super) use tools::{
     spawn_cleaner_clean, spawn_cleaner_scan, spawn_free_space, spawn_launch_tool,
-    spawn_maintenance, spawn_manager_check, spawn_shell_open, spawn_system_tool,
-    spawn_unrecoverable_delete, spawn_versions_lookup,
+    spawn_maintenance, spawn_manager_check, spawn_path_fix, spawn_path_scan, spawn_shell_open,
+    spawn_system_tool, spawn_unrecoverable_delete, spawn_versions_lookup,
 };

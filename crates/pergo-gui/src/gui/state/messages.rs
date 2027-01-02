@@ -348,6 +348,16 @@ impl PergoApp {
                     );
                     self.set_status_and_log(summary);
                 }
+                AppMsg::PathDoctorLoaded(findings) => {
+                    let count = findings.len();
+                    self.path_selected.retain(|f| findings.contains(f));
+                    self.path_findings = findings;
+                    self.path_loaded = true;
+                    self.set_status_and_log(format!(
+                        "{count} PATH {} found.",
+                        if count == 1 { "finding" } else { "findings" }
+                    ));
+                }
                 AppMsg::AutorunLoaded(entries) => {
                     let count = entries.len();
                     self.autorun = entries;
@@ -804,6 +814,7 @@ impl PergoApp {
                         JobKind::Upgrade => "Update",
                         JobKind::Uninstall => "Uninstall",
                         JobKind::Repair => "Repair",
+                        JobKind::PathFix => "PATH Doctor",
                         JobKind::Cache => "Cache clear",
                         JobKind::ReinstallPnpm | JobKind::Reinstall => "Reinstall",
                         JobKind::Swap => "Move",
