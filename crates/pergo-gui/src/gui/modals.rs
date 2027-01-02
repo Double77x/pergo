@@ -14,7 +14,7 @@ use pergo_core::cleanup::free_space;
 /// Rounded modal panel chrome with a title and one-line heading. The panel
 /// never grows past the window: on a short window the cap binds and list
 /// modals shrink their list box instead (see [`modal_list_height`]).
-pub(super) fn modal_panel(title: &'static str) -> Div {
+pub(super) fn modal_panel(title: impl Into<SharedString>) -> Div {
     modal_panel_at(title, theme::MODAL_W)
 }
 
@@ -25,7 +25,8 @@ pub(super) fn modal_panel_wide(title: &'static str) -> Div {
 }
 
 /// Rounded modal panel chrome at a given width, capped at the window.
-fn modal_panel_at(title: &'static str, width: Rems) -> Div {
+fn modal_panel_at(title: impl Into<SharedString>, width: Rems) -> Div {
+    let title: SharedString = title.into();
     div()
         .flex()
         .flex_col()
@@ -112,6 +113,7 @@ impl PergoApp {
             Modal::Install(candidate) => self.render_install_confirm(&candidate, cx),
             Modal::UninstallInstalled(list) => Self::render_uninstall_installed_confirm(&list, cx),
             Modal::RepairInstalled(list) => Self::render_repair_installed_confirm(&list, cx),
+            Modal::BundleImport(bundle) => self.render_bundle_import_confirm(&bundle, cx),
             Modal::LeftoverDelete => self.render_leftover_confirm(cx),
             Modal::AutorunRemove(list) => Self::render_autorun_remove_confirm(&list, cx),
             Modal::Backups => self.render_backups(cx),

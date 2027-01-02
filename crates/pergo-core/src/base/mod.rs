@@ -1,5 +1,6 @@
 //! Core types, settings, elevation, and shared helpers.
 
+pub mod bundle;
 pub mod cancel;
 pub mod config;
 pub mod console;

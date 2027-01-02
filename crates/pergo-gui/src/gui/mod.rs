@@ -40,6 +40,7 @@ use std::time::Instant;
 
 mod autorun_view;
 mod backups_modal;
+mod bundle;
 mod caches;
 mod chrome;
 mod column_menu;
@@ -117,6 +118,8 @@ pub(super) enum Modal {
     Install(InstallCandidate),
     UninstallInstalled(Vec<InstalledItem>),
     RepairInstalled(Vec<InstalledItem>),
+    /// Import a parsed package bundle, after confirmation.
+    BundleImport(Box<pergo_core::base::bundle::Bundle>),
     LeftoverDelete,
     AutorunRemove(Vec<AutorunEntry>),
     Backups,
@@ -276,6 +279,7 @@ pub(super) enum QueuedKind {
     UninstallPackage(Package),
     UninstallInstalled(Vec<InstalledItem>),
     RepairInstalled(Vec<InstalledItem>),
+    InstallBundle(Vec<Package>),
     ClearCaches {
         names: Vec<String>,
         groups: Vec<JunkGroup>,

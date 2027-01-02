@@ -109,6 +109,95 @@ pub fn open_theme_dialog(_hwnd: isize) -> Option<PathBuf> {
     None
 }
 
+/// Native Save dialog for a package bundle file. Returns `None` when
+/// cancelled.
+#[cfg(windows)]
+pub fn save_bundle_dialog(hwnd: isize) -> Option<PathBuf> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Controls::Dialogs::{
+        GetSaveFileNameW, OFN_EXPLORER, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST,
+        OPENFILENAMEW,
+    };
+    use windows::core::{PCWSTR, PWSTR};
+
+    let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+    let mut file = vec![0u16; 1024];
+    let default_name: Vec<u16> = "pergo-bundle.json\0".encode_utf16().collect();
+    file[..default_name.len()].copy_from_slice(&default_name);
+    let filter: Vec<u16> = "Bundle files (*.json)\0*.json\0All files (*.*)\0*.*\0\0"
+        .encode_utf16()
+        .collect();
+    let title: Vec<u16> = "Export bundle\0".encode_utf16().collect();
+    let def_ext: Vec<u16> = "json\0".encode_utf16().collect();
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: hwnd,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        nFilterIndex: 1,
+        lpstrFile: PWSTR(file.as_mut_ptr()),
+        nMaxFile: file.len() as u32,
+        lpstrTitle: PCWSTR(title.as_ptr()),
+        Flags: OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST,
+        lpstrDefExt: PCWSTR(def_ext.as_ptr()),
+        ..Default::default()
+    };
+    #[allow(unsafe_code)]
+    let ok = unsafe { GetSaveFileNameW(&raw mut ofn).as_bool() };
+    if !ok {
+        return None;
+    }
+    path_from_buffer(&file)
+}
+
+#[cfg(not(windows))]
+pub fn save_bundle_dialog(_hwnd: isize) -> Option<PathBuf> {
+    None
+}
+
+/// Native Open dialog for a package bundle file. Returns `None` when
+/// cancelled.
+#[cfg(windows)]
+pub fn open_bundle_dialog(hwnd: isize) -> Option<PathBuf> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Controls::Dialogs::{
+        GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST,
+        OPENFILENAMEW,
+    };
+    use windows::core::{PCWSTR, PWSTR};
+
+    let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+    let mut file = vec![0u16; 1024];
+    let filter: Vec<u16> =
+        "Bundle files (*.json)\0*.json\0JSON files (*.json)\0*.json\0All files (*.*)\0*.*\0\0"
+            .encode_utf16()
+            .collect();
+    let title: Vec<u16> = "Import bundle\0".encode_utf16().collect();
+    let def_ext: Vec<u16> = "json\0".encode_utf16().collect();
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: hwnd,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        nFilterIndex: 1,
+        lpstrFile: PWSTR(file.as_mut_ptr()),
+        nMaxFile: file.len() as u32,
+        lpstrTitle: PCWSTR(title.as_ptr()),
+        Flags: OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST,
+        lpstrDefExt: PCWSTR(def_ext.as_ptr()),
+        ..Default::default()
+    };
+    #[allow(unsafe_code)]
+    let ok = unsafe { GetOpenFileNameW(&raw mut ofn).as_bool() };
+    if !ok {
+        return None;
+    }
+    path_from_buffer(&file)
+}
+
+#[cfg(not(windows))]
+pub fn open_bundle_dialog(_hwnd: isize) -> Option<PathBuf> {
+    None
+}
+
 #[cfg(windows)]
 fn path_from_buffer(file: &[u16]) -> Option<PathBuf> {
     let len = file.iter().position(|&c| c == 0).unwrap_or(file.len());

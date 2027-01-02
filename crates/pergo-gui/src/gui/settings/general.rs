@@ -153,6 +153,13 @@ impl PergoApp {
                     Self::render_cache_settings_row(cx).into_any_element(),
                 ],
             ))
+            .child(section(
+                "Bundles",
+                vec![
+                    Self::render_bundle_export_row(cx).into_any_element(),
+                    Self::render_bundle_import_row(cx).into_any_element(),
+                ],
+            ))
     }
 
     /// Settings row for the data folder: where settings, backups, themes,
@@ -239,6 +246,71 @@ impl PergoApp {
         } else {
             row
         }
+    }
+
+    /// Settings row to export every installed package as a bundle file.
+    fn render_bundle_export_row(cx: &mut Context<Self>) -> Div {
+        div()
+            .h(theme::H_ROW_TALL)
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(theme::GAP_SM)
+            .px(theme::LIST_ROW_PAD)
+            .py(theme::GAP_SM)
+            .border_b_1()
+            .border_color(theme::line())
+            .child(row_text(
+                "Export bundle",
+                div()
+                    .line_height(rems(1.125))
+                    .text_size(rems(0.75))
+                    .text_color(theme::text_subtle())
+                    .child("Save installed packages and saved options as one portable JSON file."),
+            ))
+            .child(
+                theme::button_with_icon(
+                    "set-bundle-export",
+                    AssetIconName::Download,
+                    "Export…",
+                    ButtonKind::Standard,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let items = this.installed.clone();
+                    this.export_bundle(items, window, cx);
+                })),
+            )
+    }
+
+    /// Settings row to import a bundle file.
+    fn render_bundle_import_row(cx: &mut Context<Self>) -> Div {
+        div()
+            .h(theme::H_ROW_TALL)
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(theme::GAP_SM)
+            .px(theme::LIST_ROW_PAD)
+            .py(theme::GAP_SM)
+            .child(row_text(
+                "Import bundle",
+                div()
+                    .line_height(rems(1.125))
+                    .text_size(rems(0.75))
+                    .text_color(theme::text_subtle())
+                    .child("Install every missing package from a Pergo bundle file."),
+            ))
+            .child(
+                theme::button_with_icon(
+                    "set-bundle-import",
+                    AssetIconName::FolderOpen,
+                    "Import…",
+                    ButtonKind::Standard,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.import_bundle(window, cx);
+                })),
+            )
     }
 
     /// Settings row for Pergo's own caches, with a button to clear them.

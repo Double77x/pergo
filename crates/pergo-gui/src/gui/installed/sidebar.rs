@@ -280,6 +280,23 @@ impl PergoApp {
                             cx.notify();
                         }))
                         .into_any_element(),
+                    sidebar_row_action(
+                        "side-bundle-export",
+                        AssetIconName::Download,
+                        "Export bundle",
+                        rail,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let selected = this.selected_installed();
+                        let items = if selected.is_empty() {
+                            this.installed.clone()
+                        } else {
+                            selected
+                        };
+                        this.export_bundle(items, window, cx);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
                 ],
                 true,
                 rail,

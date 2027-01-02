@@ -37,7 +37,7 @@ fn lock_manager(set: &mut ResourceSet, manager: &str) {
 pub(crate) fn resources_of(kind: &QueuedKind) -> ResourceSet {
     let mut set = ResourceSet::default();
     match kind {
-        QueuedKind::Update(pkgs) => {
+        QueuedKind::Update(pkgs) | QueuedKind::InstallBundle(pkgs) => {
             for pkg in pkgs {
                 lock_package(&mut set, &pkg.source, &pkg.id);
             }
@@ -184,6 +184,21 @@ fn queued_actions_overlap(a: &QueuedAction, b: &QueuedAction) -> bool {
         }
         (QueuedKind::InstallOne(x), QueuedKind::InstallOne(y)) => {
             x.source == y.source && x.id == y.id
+        }
+        (QueuedKind::InstallBundle(x), QueuedKind::InstallBundle(y)) => x
+            .iter()
+            .any(|p| y.iter().any(|q| p.source == q.source && p.id == q.id)),
+        (QueuedKind::InstallBundle(x), QueuedKind::Update(y))
+        | (QueuedKind::Update(y), QueuedKind::InstallBundle(x)) => x
+            .iter()
+            .any(|p| y.iter().any(|q| p.source == q.source && p.id == q.id)),
+        (QueuedKind::InstallBundle(x), QueuedKind::InstallOne(y))
+        | (QueuedKind::InstallOne(y), QueuedKind::InstallBundle(x)) => {
+            x.iter().any(|p| p.source == y.source && p.id == y.id)
+        }
+        (QueuedKind::InstallBundle(x), QueuedKind::UninstallPackage(y))
+        | (QueuedKind::UninstallPackage(y), QueuedKind::InstallBundle(x)) => {
+            x.iter().any(|p| p.source == y.source && p.id == y.id)
         }
         (QueuedKind::ClearCaches { names: x, .. }, QueuedKind::ClearCaches { names: y, .. }) => {
             x.iter().any(|name| y.contains(name))
@@ -421,7 +436,7 @@ impl PergoApp {
     /// cannot be queued twice by accident.
     fn deselect_queued_targets(&mut self, kind: &QueuedKind) {
         match kind {
-            QueuedKind::Update(pkgs) => {
+            QueuedKind::Update(pkgs) | QueuedKind::InstallBundle(pkgs) => {
                 for pkg in pkgs {
                     if let Some(row) = self
                         .packages
@@ -516,7 +531,7 @@ impl PergoApp {
         self.queue
             .iter()
             .position(|action| match &action.kind {
-                QueuedKind::Update(pkgs) => {
+                QueuedKind::Update(pkgs) | QueuedKind::InstallBundle(pkgs) => {
                     pkgs.iter().any(|pkg| pkg.source == source && pkg.id == id)
                 }
                 QueuedKind::UninstallPackage(pkg) => pkg.source == source && pkg.id == id,
@@ -682,7 +697,7 @@ impl PergoApp {
                 })
         };
         match &action.kind {
-            QueuedKind::Update(pkgs) => pkgs.iter().any(|pkg| {
+            QueuedKind::Update(pkgs) | QueuedKind::InstallBundle(pkgs) => pkgs.iter().any(|pkg| {
                 running(&pkg.source, &pkg.id)
                     || self.queue_position_package(&pkg.source, &pkg.id).is_some()
             }),
@@ -859,6 +874,9 @@ impl PergoApp {
                 self.start_clear_caches(names, groups, cx);
             }
             QueuedKind::InstallOne(candidate) => self.start_install_candidate(&candidate, cx),
+            QueuedKind::InstallBundle(packages) => {
+                self.start_install_bundle(packages, cx);
+            }
             QueuedKind::CleanerClean { kind, items } => {
                 self.start_cleaner_clean_items(kind, items, cx);
             }
