@@ -260,10 +260,12 @@ impl PergoApp {
             list = list.child(crate::ui::widgets::empty_state(
                 AssetIconName::Trash,
                 "No files queued",
-                "Add files or folders to delete permanently.",
+                "Drop files or folders here, or use Add files to delete permanently.",
             ));
         }
         for (i, item) in self.unrecoverable.iter().enumerate() {
+            let drag_path = std::path::PathBuf::from(item.path.clone());
+            let drag_is_dir = item.is_dir;
             list = list.child(
                 div()
                     .id(("unrec-row", i))
@@ -273,6 +275,14 @@ impl PergoApp {
                     .items_center()
                     .gap(theme::GAP_SM)
                     .px(theme::ROW_PAD_L)
+                    // Drag a row out to Explorer (or any app accepting
+                    // files); the platform renders the file icon.
+                    .on_drag(drag_path, |_, _, _, cx| cx.new(|_| Empty))
+                    .external_drag_payload(move |path: &std::path::PathBuf, _, _| {
+                        Some(gpui::ExternalDragPayload::Files(gpui::FileDragPaths::new(
+                            [(path.clone(), drag_is_dir)],
+                        )))
+                    })
                     .child(
                         truncated_text(("unrec-path", i), item.path.clone())
                             .flex_1()
@@ -299,6 +309,22 @@ impl PergoApp {
                     ),
             );
         }
+        // Drop files from Explorer onto the list to queue them for
+        // permanent deletion (same validation as the Add buttons).
+        let drop_app = cx.entity().downgrade();
+        list = list.on_drop::<gpui::ExternalPaths>(move |dropped: &gpui::ExternalPaths, _, cx| {
+            let paths = dropped.paths().to_vec();
+            let _ = drop_app.update(cx, |this, cx| {
+                let before = this.unrecoverable.len();
+                for path in &paths {
+                    this.add_unrecoverable(path, "That file is already in the list.");
+                }
+                if this.unrecoverable.len() == before && !paths.is_empty() {
+                    this.push_log("No new files added.".to_string());
+                }
+                cx.notify();
+            });
+        });
         card(toolbar, list)
     }
 }
