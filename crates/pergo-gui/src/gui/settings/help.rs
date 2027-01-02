@@ -8,7 +8,7 @@ use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::*;
 
-const HELP_SECTIONS: [(&str, &[(&str, &str)]); 11] = [
+const HELP_SECTIONS: [(&str, &[(&str, &str)]); 13] = [
     (
         "Updates",
         &[
@@ -36,6 +36,14 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 11] = [
                 "Hidden",
                 "Right click a package to hide it from updates. Open Hidden in the sidebar to restore it.",
             ),
+            (
+                "Deprecated and yanked",
+                "A badge on the available version marks a release that its registry has deprecated or yanked (npm, PyPI, NuGet, crates.io). Check the details pane before you update to it.",
+            ),
+            (
+                "Roll back",
+                "Open History and expand a finished update or install to roll its packages back to the versions they had before. See the History section.",
+            ),
         ],
     ),
     (
@@ -60,6 +68,18 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 11] = [
             (
                 "Leftovers later",
                 "Programs you uninstall with Pergo stay in Settings under Uninstalled. Scan leftovers later for one program or all of them.",
+            ),
+            (
+                "Repair",
+                "For Windows Installer (MSI) programs, Repair in the row menu runs the installer's own repair. Confirm first; a repair that asks for a restart is recorded in History like any other job.",
+            ),
+            (
+                "Duplicates",
+                "The sidebar Duplicates filter shows programs that are installed more than once across sources, so you can remove the copy you do not need.",
+            ),
+            (
+                "Bundle",
+                "Export bundle (Settings > General, or the Installed sidebar) saves the installed set with saved per-package options as one portable JSON file. Import bundle on another machine reinstalls every missing package pinned to its saved version, in one queued job behind one confirmation.",
             ),
         ],
     ),
@@ -127,7 +147,7 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 11] = [
         &[
             (
                 "Filters",
-                "Autorun lists Runs and RunOnce registry entries, Startup folder items, and services. Pick a filter on the left.",
+                "Autorun lists Runs and RunOnce registry entries, Startup folder items, services, and scheduled tasks. Pick a filter on the left.",
             ),
             (
                 "Actions",
@@ -136,6 +156,10 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 11] = [
             (
                 "Services",
                 "In the Services view, toggle a service between enabled and disabled, or open Windows Services.",
+            ),
+            (
+                "Scheduled tasks",
+                "The Scheduled tasks view lists Task Scheduler tasks with their trigger and account. Run one now, or enable or disable it. Tasks that Windows itself provides are listed but cannot be removed from Pergo.",
             ),
         ],
     ),
@@ -168,6 +192,14 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 11] = [
                 "Browsers, Office, and Windows cleaners scan and clear history and trace items. Press Scan, then Clear selected.",
             ),
             (
+                "System Doctor",
+                "One page for dangling references, with PATH entries and Broken entries sections. Each section scans on its own, so opening the page only runs the PATH scan.",
+            ),
+            (
+                "PATH Doctor",
+                "Audits the system and user PATH for entries that are missing, duplicated, empty, or shadowed by an earlier folder. Select findings and press Remove selected. Pergo backs up the Environment key first, keeps expandable (REG_EXPAND_SZ) entries intact, and tells running apps about the change.",
+            ),
+            (
                 "Broken entries",
                 "Scans uninstall registry entries for missing programs and MSI products. Select entries and press Remove selected. Pergo backs up each key first and removes it from the Installed list. Removal queues behind running work.",
             ),
@@ -177,7 +209,7 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 11] = [
             ),
             (
                 "Unrecoverable delete",
-                "Overwrites files with zeros before deleting them. Files cannot be recovered.",
+                "Overwrites files with zeros before deleting them. Files cannot be recovered. Drag files onto the page from Explorer to queue them, and drag a row out to Explorer to copy the file path there instead of deleting it.",
             ),
             (
                 "Hunter mode",
@@ -189,7 +221,7 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 11] = [
             ),
             (
                 "Data folder",
-                "Settings > General shows the folder for settings, backups, logs, themes, and cache. It is %APPDATA%\\pergo by default. Change folder moves all files to the new folder.",
+                "Settings > General shows the folder for settings, backups, logs, themes, and cache. It is %APPDATA%\\pergo by default. Change folder moves all files to the new folder. For one run only, pergo --data-dir <folder> (or the PERGO_DATA_DIR environment variable) overrides the saved folder without writing the registry value.",
             ),
             (
                 "Administrator",
@@ -197,7 +229,7 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 11] = [
             ),
             (
                 "Command line",
-                "pergo --list-programs prints installed programs and Store apps as tab separated lines. pergo --help shows all options.",
+                "pergo --list-programs prints installed programs and Store apps as tab separated lines. pergo --help shows all options. pergo agent <command> prints one JSON envelope for scripts and coding agents, and pergo agent mcp serves the same commands as MCP tools.",
             ),
             (
                 "Self update",
@@ -206,11 +238,45 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 11] = [
         ],
     ),
     (
+        "History",
+        &[
+            (
+                "Records",
+                "The History tab lists the last 1,000 finished operations with their outcome and captured log. Filter the list, sort by a column, or expand a record to see its items and output. Clear history asks before it removes the records.",
+            ),
+            (
+                "Roll back",
+                "Expand a finished update or install and press Roll back to return its packages to the versions recorded for that operation. Pergo pins those versions for this run only, leaves saved per-package options unchanged, then rescans each manager to verify the result.",
+            ),
+            (
+                "Installer changes",
+                "Pergo snapshots startup items before and after installs, updates, and uninstalls. Expanding a History record shows what the installer added, changed, or removed, so a new startup item does not go unnoticed.",
+            ),
+            (
+                "Retry after restart",
+                "When a job fails because Windows needs a restart, Pergo saves it and offers to queue it again after the restart, up to three tries. The offer appears at startup and in History.",
+            ),
+        ],
+    ),
+    (
+        "Disk usage",
+        &[
+            (
+                "Treemap",
+                "Pick a drive or folder to draw it as a treemap, sized by allocated bytes, apparent size, or file count and coloured by what kind of data it is. Reclaimable space is hatched, and the legend filters by kind.",
+            ),
+            (
+                "Details and recycle",
+                "Hover or select a tile for its sizes, path, and largest children in the details pane. Mark tiles to recycle them in one reviewed job. Protected locations are refused. Row menus in Updates, Installed, and Caches open the folder straight in Disk usage.",
+            ),
+        ],
+    ),
+    (
         "Sources",
         &[
             (
                 "Managers",
-                "Settings > Sources enables each source: winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, and Cargo, plus Registry programs and MS Store for the Installed list. Disabled sources are not scanned.",
+                "Settings > Sources enables each source: winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, Cargo, and VS Code extensions, plus Registry programs and MS Store for the Installed list. Disabled sources are not scanned.",
             ),
             (
                 "Supply chain",
@@ -245,6 +311,10 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 11] = [
             (
                 "Close a dialog",
                 "Press Esc to close Settings or the open dialog.",
+            ),
+            (
+                "Command palette",
+                "Press Ctrl+K to open the command palette and jump to any tab, setting, Tools page, or loaded package row. The palette only navigates and selects rows; it never starts a job.",
             ),
         ],
     ),
@@ -326,7 +396,7 @@ impl PergoApp {
                                     .text_size(rems(0.75))
                                     .text_color(theme::text_muted())
                                     .child(
-                                        "Native Windows package updater and cleanup tool for thirteen package managers, installed programs, caches, autorun, and tools.",
+                                        "Native Windows package updater and cleanup tool for fourteen package managers, installed programs, caches, disk usage, history, autorun, and tools.",
                                     ),
                             )
                             .into_any_element(),
@@ -370,7 +440,7 @@ mod tests {
     #[test]
     fn help_search_filters_by_title_detail_and_section() {
         let all = filtered_help_sections("");
-        assert_eq!(all.len(), 11);
+        assert_eq!(all.len(), 13);
         let mica = filtered_help_sections("mica");
         assert_eq!(mica.len(), 1);
         assert_eq!(mica[0].0, "Appearance");
@@ -384,7 +454,7 @@ mod tests {
         let section = filtered_help_sections("autorun");
         assert_eq!(section.len(), 1);
         assert_eq!(section[0].0, "Autorun");
-        assert_eq!(section[0].1.len(), 3);
+        assert_eq!(section[0].1.len(), 4);
         let refresh = filtered_help_sections("ctrl+r");
         assert_eq!(refresh.len(), 1);
         assert_eq!(refresh[0].0, "Shortcuts");
