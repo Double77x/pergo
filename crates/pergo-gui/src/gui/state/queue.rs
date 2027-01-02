@@ -203,6 +203,33 @@ fn queued_actions_overlap(a: &QueuedAction, b: &QueuedAction) -> bool {
         | (QueuedKind::UninstallPackage(y), QueuedKind::InstallBundle(x)) => {
             x.iter().any(|p| p.source == y.source && p.id == y.id)
         }
+        (QueuedKind::Rollback { packages: x, .. }, QueuedKind::Rollback { packages: y, .. }) => x
+            .iter()
+            .any(|p| y.iter().any(|q| p.source == q.source && p.id == q.id)),
+        (QueuedKind::Rollback { packages: x, .. }, QueuedKind::Update(y))
+        | (QueuedKind::Update(y), QueuedKind::Rollback { packages: x, .. }) => x
+            .iter()
+            .any(|p| y.iter().any(|q| p.source == q.source && p.id == q.id)),
+        (QueuedKind::Rollback { packages: x, .. }, QueuedKind::InstallOne(y))
+        | (QueuedKind::InstallOne(y), QueuedKind::Rollback { packages: x, .. }) => {
+            x.iter().any(|p| p.source == y.source && p.id == y.id)
+        }
+        (QueuedKind::Rollback { packages: x, .. }, QueuedKind::UninstallPackage(y))
+        | (QueuedKind::UninstallPackage(y), QueuedKind::Rollback { packages: x, .. }) => {
+            x.iter().any(|p| p.source == y.source && p.id == y.id)
+        }
+        (QueuedKind::Rollback { packages: x, .. }, QueuedKind::InstallBundle(y))
+        | (QueuedKind::InstallBundle(y), QueuedKind::Rollback { packages: x, .. }) => x
+            .iter()
+            .any(|p| y.iter().any(|q| p.source == q.source && p.id == q.id)),
+        (QueuedKind::Rollback { packages: x, .. }, QueuedKind::UninstallInstalled(y))
+        | (QueuedKind::UninstallInstalled(y), QueuedKind::Rollback { packages: x, .. }) => x
+            .iter()
+            .any(|p| y.iter().any(|q| p.source == q.source && p.id == q.id)),
+        (QueuedKind::Rollback { packages: x, .. }, QueuedKind::RepairInstalled(y))
+        | (QueuedKind::RepairInstalled(y), QueuedKind::Rollback { packages: x, .. }) => x
+            .iter()
+            .any(|p| y.iter().any(|q| p.source == q.source && p.id == q.id)),
         (QueuedKind::ClearCaches { names: x, .. }, QueuedKind::ClearCaches { names: y, .. }) => {
             x.iter().any(|name| y.contains(name))
         }
