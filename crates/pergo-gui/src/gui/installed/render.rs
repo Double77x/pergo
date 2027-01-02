@@ -322,6 +322,8 @@ impl PergoApp {
                 .collect()
         };
         let swap_item = item.clone();
+        let repairable =
+            pergo_core::sources::programs::repair_command(&item.to_program()).is_some();
         let app = cx.entity().downgrade();
         table_row(("inst-row", i), selected)
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -340,6 +342,7 @@ impl PergoApp {
                 let app_copy_name = app.clone();
                 let app_copy_id = app.clone();
                 let app_copy_line = app.clone();
+                let app_repair = app.clone();
                 let mut menu = menu
                     .item(
                         menu_item(AssetIconName::Trash, "Uninstall")
@@ -384,6 +387,17 @@ impl PergoApp {
                             },
                         ),
                     );
+                if repairable {
+                    menu = menu.item(menu_item(AssetIconName::Wrench, "Repair").on_click(
+                        move |_, _, cx| {
+                            let _ = app_repair.update(cx, |this, cx| {
+                                if let Some(target) = this.installed.get(i).cloned() {
+                                    this.request_repair_installed(vec![target], cx);
+                                }
+                            });
+                        },
+                    ));
+                }
                 if !swap_items.is_empty() {
                     let app_swap = app.clone();
                     menu = menu.submenu_with_icon(

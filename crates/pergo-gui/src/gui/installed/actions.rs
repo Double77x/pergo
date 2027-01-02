@@ -86,6 +86,76 @@ impl PergoApp {
         cx.notify();
     }
 
+    /// Ask to repair Installed rows (Windows Installer programs only),
+    /// with confirmation when enabled.
+    pub(in crate::gui) fn request_repair_installed(
+        &mut self,
+        targets: Vec<InstalledItem>,
+        cx: &mut Context<Self>,
+    ) {
+        if targets.is_empty() {
+            self.push_log("Select an item first.".to_string());
+            cx.notify();
+            return;
+        }
+        if self.progress_active() {
+            let label = if targets.len() == 1 {
+                format!("Repair {}", targets[0].name)
+            } else {
+                format!("Repair {} items", util::format_count(targets.len()))
+            };
+            self.queue_or_run(
+                QueuedAction {
+                    label,
+                    kind: QueuedKind::RepairInstalled(targets),
+                },
+                cx,
+            );
+            return;
+        }
+        if self.config.confirm_before_uninstall {
+            self.modal = Some(Modal::RepairInstalled(targets));
+            cx.notify();
+        } else {
+            self.start_repair_installed(targets, cx);
+        }
+    }
+
+    pub(in crate::gui) fn start_repair_installed(
+        &mut self,
+        targets: Vec<InstalledItem>,
+        cx: &mut Context<Self>,
+    ) {
+        if targets.is_empty() {
+            return;
+        }
+        self.modal = None;
+        for target in &targets {
+            if let Some(row) = self
+                .installed
+                .iter_mut()
+                .find(|row| row.source == target.source && row.id == target.id)
+            {
+                row.selected = false;
+            }
+        }
+        self.status = format!(
+            "Repairing {} {}...",
+            util::format_count(targets.len()),
+            plural(targets.len(), "item", "items")
+        );
+        let label = if targets.len() == 1 {
+            format!("Repairing {}", targets[0].name)
+        } else {
+            format!("Repairing {} items", util::format_count(targets.len()))
+        };
+        let items = Self::installed_job_items(&targets);
+        let job_id = self.begin_running_job(JobKind::Repair, label.clone(), items, targets.len());
+        self.push_log_run(label);
+        workers::spawn_repair_installed(self.tx.clone(), targets, job_id);
+        cx.notify();
+    }
+
     /// Ask to move one JS global install to another manager, with
     /// confirmation when enabled. Every move goes through the shared
     /// queue: it runs at once when idle and queued behind any running

@@ -330,7 +330,7 @@ const UPDATE_NOT_APPLICABLE_MESSAGE: &str = "WinGet found no applicable update f
 const UPDATE_NOT_SUPPORTED_MESSAGE: &str = "WinGet cannot update this package. Its publisher requires updating it another way, for example from inside the app itself.";
 
 /// How long to wait for a running Windows Installer operation.
-const MSI_BUSY_WAIT: Duration = Duration::from_secs(300);
+pub(crate) const MSI_BUSY_WAIT: Duration = Duration::from_secs(300);
 
 fn is_source_failure(line: &str) -> bool {
     let lower = line.trim().to_ascii_lowercase();
@@ -349,7 +349,8 @@ fn succeeded(status: std::process::ExitStatus) -> bool {
 
 /// Wait until no Windows Installer transaction holds `Global\_MSIExecute`.
 /// Returns true when the mutex is free (or when the check is unavailable).
-fn wait_for_windows_installer(timeout: Duration) -> bool {
+/// Shared with MSI program repair (`sources::programs`).
+pub(crate) fn wait_for_windows_installer(timeout: Duration) -> bool {
     #[cfg(windows)]
     {
         use windows::Win32::Foundation::CloseHandle;

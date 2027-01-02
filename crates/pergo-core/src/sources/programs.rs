@@ -424,6 +424,37 @@ pub fn effective_command(program: &InstalledProgram) -> String {
     }
 }
 
+/// Run one command line hidden and wait for it, falling back to
+/// `cmd.exe /C` when the executable cannot be started directly (batch
+/// shims and friends). Shared by uninstall and repair.
+fn run_command_line(
+    cmdline: &str,
+    out: &mut dyn FnMut(String),
+) -> Result<std::process::ExitStatus, String> {
+    out(format!("Command: {cmdline}"));
+    let (exe, args) = util::parse_command_line(cmdline);
+    let direct = if exe.is_empty() {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "empty executable",
+        ))
+    } else {
+        util::hidden_command(&exe).args(&args).status()
+    };
+    match direct {
+        Ok(status) => Ok(status),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            out(format!("Running through cmd.exe: {cmdline}"));
+            util::hidden_command("cmd.exe")
+                .arg("/C")
+                .arg(cmdline)
+                .status()
+                .map_err(|e| format!("could not start the command: {e}"))
+        }
+        Err(e) => Err(format!("could not start the command: {e}")),
+    }
+}
+
 /// Run the built-in uninstaller of a program and wait for it to finish.
 pub fn uninstall_program(
     program: &InstalledProgram,
@@ -436,28 +467,7 @@ pub fn uninstall_program(
     if cmdline.trim().is_empty() {
         return Err("This program has no uninstall command.".to_string());
     }
-    out(format!("Command: {cmdline}"));
-    let (exe, args) = util::parse_command_line(&cmdline);
-    let direct = if exe.is_empty() {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "empty executable",
-        ))
-    } else {
-        util::hidden_command(&exe).args(&args).status()
-    };
-    let status = match direct {
-        Ok(status) => status,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            out(format!("Running through cmd.exe: {cmdline}"));
-            util::hidden_command("cmd.exe")
-                .arg("/C")
-                .arg(&cmdline)
-                .status()
-                .map_err(|e| format!("could not start the uninstaller: {e}"))?
-        }
-        Err(e) => return Err(format!("could not start the uninstaller: {e}")),
-    };
+    let status = run_command_line(&cmdline, out)?;
     if status.success() {
         Ok(())
     } else {
@@ -466,6 +476,87 @@ pub fn uninstall_program(
             status.code().unwrap_or(-1)
         ))
     }
+}
+
+/// MSI repair command (`msiexec.exe /f {product}`) for a program, when it
+/// is Windows Installer-backed. `None` for everything else, including
+/// Store apps.
+pub fn repair_command(program: &InstalledProgram) -> Option<String> {
+    if program.store_app {
+        return None;
+    }
+    let lower = program.uninstall_string.to_ascii_lowercase();
+    if !(program.windows_installer || lower.contains("msiexec")) {
+        return None;
+    }
+    let code = msi_product_code(program)?;
+    Some(format!("msiexec.exe /f {code}"))
+}
+
+/// How an `msiexec` repair exit code should be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepairOutcome {
+    /// Exit code 0.
+    Success,
+    /// 3010/1641: success, but Windows needs a restart to finish.
+    RestartRequired,
+    /// 1618: another Windows Installer operation is running.
+    Busy,
+    /// Any other code (kept for the error message).
+    Failed(i32),
+}
+
+/// Classify an `msiexec` repair exit code. Pure.
+pub fn repair_outcome(code: Option<i32>) -> RepairOutcome {
+    match code {
+        Some(0) => RepairOutcome::Success,
+        Some(3010 | 1641) => RepairOutcome::RestartRequired,
+        Some(1618) => RepairOutcome::Busy,
+        other => RepairOutcome::Failed(other.unwrap_or(-1)),
+    }
+}
+
+/// Repair a Windows Installer program and wait for it to finish.
+/// A busy installer (1618) waits out the running transaction and retries
+/// once; restart-required codes count as success with a note.
+pub fn repair_program(
+    program: &InstalledProgram,
+    out: &mut dyn FnMut(String),
+) -> Result<(), String> {
+    let Some(cmdline) = repair_command(program) else {
+        return Err("Repair is only available for Windows Installer programs.".to_string());
+    };
+    for attempt in 0..2 {
+        let status = run_command_line(&cmdline, out)?;
+        match repair_outcome(status.code()) {
+            RepairOutcome::Success => return Ok(()),
+            RepairOutcome::RestartRequired => {
+                out("Repair succeeded; Windows needs a restart to finish.".to_string());
+                return Ok(());
+            }
+            RepairOutcome::Busy if attempt == 0 => {
+                out(
+                    "Another Windows Installer operation is running; waiting for it to finish..."
+                        .to_string(),
+                );
+                if !crate::managers::winget::wait_for_windows_installer(
+                    crate::managers::winget::MSI_BUSY_WAIT,
+                ) {
+                    return Err(
+                        "Windows Installer is still busy after waiting. Try again later."
+                            .to_string(),
+                    );
+                }
+            }
+            RepairOutcome::Busy => {
+                return Err("Windows Installer is still busy. Try again later.".to_string());
+            }
+            RepairOutcome::Failed(code) => {
+                return Err(format!("the repair exited with code {code}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Open the install folder of a program in Explorer. If the recorded folder
@@ -583,6 +674,63 @@ mod tests {
             effective_command(&p),
             "msiexec.exe /x {12345678-1234-1234-1234-123456789012}"
         );
+    }
+
+    #[test]
+    fn builds_msi_repair_command_only_for_msi_programs() {
+        let guid = "{12345678-1234-1234-1234-123456789012}";
+        let msi = sample(
+            "App",
+            "MsiExec.exe /I{12345678-1234-1234-1234-123456789012}",
+            true,
+            &format!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{guid}"),
+        );
+        assert_eq!(repair_command(&msi), Some(format!("msiexec.exe /f {guid}")));
+
+        // GUID only in the uninstall string, flag off but msiexec present.
+        let from_string = sample(
+            "App",
+            "MsiExec.exe /X{12345678-1234-1234-1234-123456789012}",
+            false,
+            "SOFTWARE\\Uninstall\\App",
+        );
+        assert_eq!(
+            repair_command(&from_string),
+            Some(format!("msiexec.exe /f {guid}"))
+        );
+
+        // Plain EXE program: nothing to repair through MSI.
+        let exe = sample(
+            "App",
+            "\"C:\\App\\uninst.exe\"",
+            false,
+            "SOFTWARE\\Uninstall\\App",
+        );
+        assert_eq!(repair_command(&exe), None);
+
+        // MSI flag but no product code anywhere.
+        let no_code = sample(
+            "App",
+            "MsiExec.exe /quiet",
+            true,
+            "SOFTWARE\\Uninstall\\App",
+        );
+        assert_eq!(repair_command(&no_code), None);
+
+        // Store apps never repair through msiexec.
+        let mut store = msi.clone();
+        store.store_app = true;
+        assert_eq!(repair_command(&store), None);
+    }
+
+    #[test]
+    fn classifies_repair_exit_codes() {
+        assert_eq!(repair_outcome(Some(0)), RepairOutcome::Success);
+        assert_eq!(repair_outcome(Some(3010)), RepairOutcome::RestartRequired);
+        assert_eq!(repair_outcome(Some(1641)), RepairOutcome::RestartRequired);
+        assert_eq!(repair_outcome(Some(1618)), RepairOutcome::Busy);
+        assert_eq!(repair_outcome(Some(1603)), RepairOutcome::Failed(1603));
+        assert_eq!(repair_outcome(None), RepairOutcome::Failed(-1));
     }
 
     #[test]

@@ -48,6 +48,13 @@ pub(crate) fn resources_of(kind: &QueuedKind) -> ResourceSet {
                 lock_package(&mut set, &item.source, &item.id);
             }
         }
+        QueuedKind::RepairInstalled(items) => {
+            for item in items {
+                lock_package(&mut set, &item.source, &item.id);
+            }
+            // Repairs run through Windows Installer, like registry work.
+            set.registry = true;
+        }
         QueuedKind::InstallOne(candidate) => {
             lock_package(&mut set, &candidate.source, &candidate.id);
         }
@@ -159,6 +166,13 @@ fn queued_actions_overlap(a: &QueuedAction, b: &QueuedAction) -> bool {
             x.source == y.source && x.id == y.id
         }
         (QueuedKind::UninstallInstalled(x), QueuedKind::UninstallInstalled(y)) => x
+            .iter()
+            .any(|p| y.iter().any(|q| p.source == q.source && p.id == q.id)),
+        (QueuedKind::RepairInstalled(x), QueuedKind::RepairInstalled(y)) => x
+            .iter()
+            .any(|p| y.iter().any(|q| p.source == q.source && p.id == q.id)),
+        (QueuedKind::RepairInstalled(x), QueuedKind::UninstallInstalled(y))
+        | (QueuedKind::UninstallInstalled(y), QueuedKind::RepairInstalled(x)) => x
             .iter()
             .any(|p| y.iter().any(|q| p.source == q.source && p.id == q.id)),
         (QueuedKind::SwapManager { item: x, .. }, QueuedKind::SwapManager { item: y, .. }) => {
@@ -427,7 +441,7 @@ impl PergoApp {
                     row.selected = false;
                 }
             }
-            QueuedKind::UninstallInstalled(items) => {
+            QueuedKind::UninstallInstalled(items) | QueuedKind::RepairInstalled(items) => {
                 for item in items {
                     if let Some(row) = self
                         .installed
@@ -516,7 +530,7 @@ impl PergoApp {
         self.queue
             .iter()
             .position(|action| match &action.kind {
-                QueuedKind::UninstallInstalled(items) => items
+                QueuedKind::UninstallInstalled(items) | QueuedKind::RepairInstalled(items) => items
                     .iter()
                     .any(|item| item.source == source && item.id == id),
                 QueuedKind::SwapManager { item, .. } => item.source == source && item.id == id,
@@ -676,12 +690,14 @@ impl PergoApp {
                 running(&pkg.source, &pkg.id)
                     || self.queue_position_package(&pkg.source, &pkg.id).is_some()
             }
-            QueuedKind::UninstallInstalled(items) => items.iter().any(|item| {
-                running(&item.source, &item.id)
-                    || self
-                        .queue_position_installed(&item.source, &item.id)
-                        .is_some()
-            }),
+            QueuedKind::UninstallInstalled(items) | QueuedKind::RepairInstalled(items) => {
+                items.iter().any(|item| {
+                    running(&item.source, &item.id)
+                        || self
+                            .queue_position_installed(&item.source, &item.id)
+                            .is_some()
+                })
+            }
             QueuedKind::InstallOne(candidate) => {
                 running(&candidate.source, &candidate.id)
                     || self
@@ -835,6 +851,9 @@ impl PergoApp {
             QueuedKind::UninstallPackage(pkg) => self.start_uninstall_package(pkg),
             QueuedKind::UninstallInstalled(items) => {
                 self.start_uninstall_installed(items, cx);
+            }
+            QueuedKind::RepairInstalled(items) => {
+                self.start_repair_installed(items, cx);
             }
             QueuedKind::ClearCaches { names, groups } => {
                 self.start_clear_caches(names, groups, cx);

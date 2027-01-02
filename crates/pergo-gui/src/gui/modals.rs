@@ -111,6 +111,7 @@ impl PergoApp {
             Modal::ClearCaches { names, groups } => Self::render_cache_confirm(&names, &groups, cx),
             Modal::Install(candidate) => self.render_install_confirm(&candidate, cx),
             Modal::UninstallInstalled(list) => Self::render_uninstall_installed_confirm(&list, cx),
+            Modal::RepairInstalled(list) => Self::render_repair_installed_confirm(&list, cx),
             Modal::LeftoverDelete => self.render_leftover_confirm(cx),
             Modal::AutorunRemove(list) => Self::render_autorun_remove_confirm(&list, cx),
             Modal::Backups => self.render_backups(cx),
@@ -418,6 +419,52 @@ impl PergoApp {
                     theme::button("uninstall-ok", "Uninstall", ButtonKind::Danger).on_click(
                         cx.listener(move |this, _, _, cx| {
                             this.start_uninstall_installed(targets.clone(), cx);
+                        }),
+                    ),
+                ),
+        )
+    }
+
+    fn render_repair_installed_confirm(list: &[InstalledItem], cx: &mut Context<Self>) -> Div {
+        let count = list.len();
+        let title = if count == 1 {
+            "Repair program"
+        } else {
+            "Repair programs"
+        };
+        let body = if let Some(only) = list.first().filter(|_| count == 1) {
+            let label = if only.version.trim().is_empty() {
+                only.name.clone()
+            } else {
+                format!("{} {}", only.name, only.version)
+            };
+            format!(
+                "Repair {label}? Windows Installer checks the program's files and registry entries and restores anything damaged."
+            )
+        } else {
+            format!(
+                "Repair {} programs? Windows Installer checks each program's files and registry entries and restores anything damaged.",
+                util::format_count(count)
+            )
+        };
+        let targets = list.to_vec();
+        modal_panel(title).child(modal_text(body)).child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    theme::button("repair-cancel", "Cancel", ButtonKind::Standard).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.modal = None;
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .child(
+                    theme::button("repair-ok", "Repair", ButtonKind::Standard).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.start_repair_installed(targets.clone(), cx);
                         }),
                     ),
                 ),

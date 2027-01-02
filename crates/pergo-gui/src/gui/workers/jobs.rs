@@ -612,6 +612,79 @@ pub(in crate::gui) fn spawn_job_gui(
     });
 }
 
+/// Repair Windows Installer programs from Installed rows through
+/// `msiexec /f`, one after another. No leftover scan: repair keeps the
+/// program installed.
+pub(in crate::gui) fn spawn_repair_installed(
+    tx: Sender<AppMsg>,
+    targets: Vec<InstalledItem>,
+    job_id: u64,
+) {
+    std::thread::spawn(move || {
+        let total = targets.len();
+        let label = if total == 1 {
+            format!("Repair {}", targets[0].name)
+        } else {
+            format!("Repair {total} programs")
+        };
+        let mut capture = history::Capture::new();
+        let mut items: Vec<OperationItem> = targets
+            .iter()
+            .map(|it| OperationItem {
+                source: it.source.clone(),
+                id: it.id.clone(),
+                name: it.name.clone(),
+                ok: false,
+                error: None,
+            })
+            .collect();
+        let mut log = |line: String| {
+            capture.line(&line);
+            send_output(&tx, &line);
+        };
+        let (mut ok, mut fail) = (0usize, 0usize);
+        for (idx, target) in targets.iter().enumerate() {
+            if cancel::is_cancelled() {
+                break;
+            }
+            send_item_state(
+                &tx,
+                job_id,
+                &target.source,
+                &target.id,
+                ItemState::Running(None),
+            );
+            match programs::repair_program(&target.to_program(), &mut log) {
+                Ok(()) => {
+                    ok += 1;
+                    items[idx].ok = true;
+                    send_item_state(&tx, job_id, &target.source, &target.id, ItemState::Done);
+                    log(format!("Repaired {}", target.name));
+                }
+                Err(e) => {
+                    fail += 1;
+                    items[idx].error = Some(e.clone());
+                    send_item_state(&tx, job_id, &target.source, &target.id, ItemState::Failed);
+                    log(format!("Failed to repair {}: {e}", target.name));
+                }
+            }
+        }
+        drop(log);
+        finish_history(
+            &tx,
+            capture.finish(
+                OperationKind::Repair,
+                label,
+                ok,
+                fail,
+                cancel::is_cancelled(),
+                items,
+            ),
+        );
+        let _ = tx.send(AppMsg::UpdateFinished { job_id, ok, fail });
+    });
+}
+
 /// Uninstall Installed rows from any source, then scan leftovers.
 pub(in crate::gui) fn spawn_uninstall_installed(
     tx: Sender<AppMsg>,

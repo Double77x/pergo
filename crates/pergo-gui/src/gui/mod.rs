@@ -116,6 +116,7 @@ pub(super) enum Modal {
     },
     Install(InstallCandidate),
     UninstallInstalled(Vec<InstalledItem>),
+    RepairInstalled(Vec<InstalledItem>),
     LeftoverDelete,
     AutorunRemove(Vec<AutorunEntry>),
     Backups,
@@ -274,6 +275,7 @@ pub(super) enum QueuedKind {
     Update(Vec<Package>),
     UninstallPackage(Package),
     UninstallInstalled(Vec<InstalledItem>),
+    RepairInstalled(Vec<InstalledItem>),
     ClearCaches {
         names: Vec<String>,
         groups: Vec<JunkGroup>,
@@ -323,6 +325,7 @@ pub(super) enum QueuedKind {
 pub(super) enum JobKind {
     Upgrade,
     Uninstall,
+    Repair,
     Cache,
     ReinstallPnpm,
     Reinstall,
@@ -347,6 +350,7 @@ impl JobKind {
         match self {
             Self::Upgrade => "Updating",
             Self::Uninstall => "Uninstalling",
+            Self::Repair => "Repairing",
             Self::Cache | Self::Cleaner => "Cleaning",
             Self::ReinstallPnpm | Self::Reinstall => "Reinstalling",
             Self::Install => "Installing",

@@ -84,6 +84,8 @@ impl PergoApp {
                 }))
                 .into_any_element(),
         );
+        let repairable =
+            pergo_core::sources::programs::repair_command(&item.to_program()).is_some();
         let actions = div()
             .flex()
             .flex_wrap()
@@ -120,6 +122,16 @@ impl PergoApp {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.scan_leftovers_for(std::slice::from_ref(&target), cx);
                 }))
+            })
+            .when(repairable, |d| {
+                let target = item.clone();
+                d.child(
+                    theme::button("preview-repair", "Repair", ButtonKind::Standard).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.request_repair_installed(vec![target.clone()], cx);
+                        }),
+                    ),
+                )
             })
             .child(toolbar_group(icon_actions));
         let subtitle = div()

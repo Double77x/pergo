@@ -803,6 +803,7 @@ impl PergoApp {
                     let verb = match kind {
                         JobKind::Upgrade => "Update",
                         JobKind::Uninstall => "Uninstall",
+                        JobKind::Repair => "Repair",
                         JobKind::Cache => "Cache clear",
                         JobKind::ReinstallPnpm | JobKind::Reinstall => "Reinstall",
                         JobKind::Swap => "Move",

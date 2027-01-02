@@ -30,7 +30,9 @@ pub(super) fn finish_history(tx: &Sender<AppMsg>, record: OperationRecord) {
 pub(super) use caches::spawn_clean_gui;
 pub(super) use disk::{DiskScanJob, spawn_disk_delete, spawn_disk_scan};
 pub(super) use icons::{spawn_icons, spawn_size_fill};
-pub(super) use jobs::{spawn_job_gui, spawn_swap_manager, spawn_uninstall_installed};
+pub(super) use jobs::{
+    spawn_job_gui, spawn_repair_installed, spawn_swap_manager, spawn_uninstall_installed,
+};
 pub(super) use runtimes::{spawn_runtime_action, spawn_runtime_available, spawn_runtime_scan};
 pub(super) use scans::{
     spawn_autorun_remove, spawn_autorun_run, spawn_autorun_scan, spawn_autorun_service,
