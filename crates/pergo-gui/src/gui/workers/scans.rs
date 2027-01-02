@@ -54,6 +54,8 @@ pub(in crate::gui) fn spawn_leftover_delete(
                 name: item.path.clone(),
                 ok: false,
                 error: None,
+                from_version: None,
+                to_version: None,
             })
             .collect();
         let mut ok = 0usize;
@@ -138,6 +140,8 @@ pub(in crate::gui) fn spawn_broken_delete(
                 name: entry.name.clone(),
                 ok: false,
                 error: None,
+                from_version: None,
+                to_version: None,
             })
             .collect();
         let mut removed_keys: HashSet<String> = HashSet::new();
@@ -228,6 +232,8 @@ pub(in crate::gui) fn spawn_autorun_run(
                 name: entry.name.clone(),
                 ok: false,
                 error: None,
+                from_version: None,
+                to_version: None,
             })
             .collect();
         let mut log = |line: String| {
@@ -294,6 +300,8 @@ pub(in crate::gui) fn spawn_autorun_remove(
                 name: entry.name.clone(),
                 ok: false,
                 error: None,
+                from_version: None,
+                to_version: None,
             })
             .collect();
         let mut log = |line: String| {
@@ -362,6 +370,8 @@ pub(in crate::gui) fn spawn_autorun_service(
                 name: entry.name.clone(),
                 ok: false,
                 error: None,
+                from_version: None,
+                to_version: None,
             })
             .collect();
         let mut log = |line: String| {
@@ -429,6 +439,8 @@ pub(in crate::gui) fn spawn_autorun_task(
                 name: entry.name.clone(),
                 ok: false,
                 error: None,
+                from_version: None,
+                to_version: None,
             })
             .collect();
         let mut log = |line: String| {

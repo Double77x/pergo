@@ -120,6 +120,8 @@ pub(super) enum Modal {
     RepairInstalled(Vec<InstalledItem>),
     /// Import a parsed package bundle, after confirmation.
     BundleImport(Box<pergo_core::base::bundle::Bundle>),
+    /// Roll back one History operation to its recorded versions.
+    RollbackConfirm(Box<pergo_core::system::history::OperationRecord>),
     LeftoverDelete,
     AutorunRemove(Vec<AutorunEntry>),
     Backups,
@@ -280,6 +282,12 @@ pub(super) enum QueuedKind {
     UninstallInstalled(Vec<InstalledItem>),
     RepairInstalled(Vec<InstalledItem>),
     InstallBundle(Vec<Package>),
+    /// History rollback: downgrade packages with transient version pins.
+    Rollback {
+        packages: Vec<Package>,
+        options: Vec<pergo_core::base::package_options::PackageOptions>,
+        reinstall: bool,
+    },
     ClearCaches {
         names: Vec<String>,
         groups: Vec<JunkGroup>,

@@ -55,6 +55,11 @@ struct JobPlan {
     /// caller, so the helper reads the same config. Absent in old plans.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     data_dir: Option<PathBuf>,
+    /// Per-package options pinned for this job only (History rollback),
+    /// overriding the saved options the helper would otherwise read.
+    /// Absent in old plans.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    transient_options: Vec<crate::base::package_options::PackageOptions>,
 }
 
 /// Result of one package in an elevated job.
@@ -150,6 +155,7 @@ pub fn run_batch(
     start: usize,
     kind: &str,
     stop_on_error: bool,
+    transient_options: &[crate::base::package_options::PackageOptions],
     out: &mut dyn FnMut(String),
 ) -> Result<Vec<JobResult>, String> {
     let items: Vec<PlanItem> = selected
@@ -168,6 +174,7 @@ pub fn run_batch(
         total: selected.len(),
         items,
         data_dir: storage::override_path(),
+        transient_options: transient_options.to_vec(),
     };
     run_job(&plan, out)
 }
@@ -394,10 +401,21 @@ fn execute(plan: &JobPlan, dir: &Path) -> JobDone {
         let mgr = managers.iter().find(|m| m.name() == item.pkg.source);
         let res = match mgr {
             Some(m) => {
-                let opts = saved_options
+                // Transient (rollback) pins ride in the plan and win over
+                // the saved options this helper reads from the data folder.
+                let opts = plan
+                    .transient_options
                     .iter()
                     .find(|options| options.source == item.pkg.source && options.id == item.pkg.id)
                     .cloned()
+                    .or_else(|| {
+                        saved_options
+                            .iter()
+                            .find(|options| {
+                                options.source == item.pkg.source && options.id == item.pkg.id
+                            })
+                            .cloned()
+                    })
                     .unwrap_or_default();
                 let mut sink = |line: String| write_line(&mut log, &format!("    {line}"));
                 match plan.kind.as_str() {

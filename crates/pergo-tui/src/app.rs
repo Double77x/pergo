@@ -391,7 +391,7 @@ fn spawn_update(selected: Vec<Package>, tx: Sender<AppMsg>, stop_on_error: bool)
                 let mut log = |line: String| {
                     let _ = tx.send(AppMsg::UpdateProgress(line));
                 };
-                match elevate::run_batch(&selected, i, "upgrade", stop_on_error, &mut log) {
+                match elevate::run_batch(&selected, i, "upgrade", stop_on_error, &[], &mut log) {
                     Ok(results) => {
                         if results.len() < count {
                             stopped = true;

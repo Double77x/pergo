@@ -242,6 +242,7 @@ impl PergoApp {
             self.tx.clone(),
             self.config.stop_on_error,
             None,
+            Vec::new(),
             job_id,
         );
     }
@@ -290,6 +291,7 @@ impl PergoApp {
             self.tx.clone(),
             false,
             cleanup,
+            Vec::new(),
             job_id,
         );
     }
@@ -308,6 +310,7 @@ impl PergoApp {
             self.tx.clone(),
             false,
             cleanup,
+            Vec::new(),
             job_id,
         );
     }

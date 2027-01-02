@@ -185,6 +185,8 @@ pub(in crate::gui) fn spawn_maintenance(
             name: label.clone(),
             ok,
             error: result.as_ref().err().cloned(),
+            from_version: None,
+            to_version: None,
         };
         finish_history(
             &tx,
@@ -265,6 +267,8 @@ pub(in crate::gui) fn spawn_system_tool(tx: Sender<AppMsg>, job_id: u64, index: 
                         name: name.clone(),
                         ok: true,
                         error: None,
+                        from_version: None,
+                        to_version: None,
                     },
                 )
             }
@@ -283,6 +287,8 @@ pub(in crate::gui) fn spawn_system_tool(tx: Sender<AppMsg>, job_id: u64, index: 
                         name: name.clone(),
                         ok: false,
                         error: Some(error),
+                        from_version: None,
+                        to_version: None,
                     },
                 )
             }

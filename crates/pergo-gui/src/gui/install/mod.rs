@@ -397,6 +397,7 @@ impl PergoApp {
             self.tx.clone(),
             false,
             None,
+            Vec::new(),
             job_id,
         );
         cx.notify();

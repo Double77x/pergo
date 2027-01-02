@@ -53,6 +53,8 @@ pub(in crate::gui) fn spawn_runtime_action(
             name: label.clone(),
             ok: result.is_ok(),
             error: result.as_ref().err().cloned(),
+            from_version: None,
+            to_version: None,
         };
         let _ = tx.send(AppMsg::RuntimeActionDone {
             label: label.clone(),

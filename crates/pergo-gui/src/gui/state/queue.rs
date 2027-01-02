@@ -37,7 +37,9 @@ fn lock_manager(set: &mut ResourceSet, manager: &str) {
 pub(crate) fn resources_of(kind: &QueuedKind) -> ResourceSet {
     let mut set = ResourceSet::default();
     match kind {
-        QueuedKind::Update(pkgs) | QueuedKind::InstallBundle(pkgs) => {
+        QueuedKind::Update(pkgs)
+        | QueuedKind::InstallBundle(pkgs)
+        | QueuedKind::Rollback { packages: pkgs, .. } => {
             for pkg in pkgs {
                 lock_package(&mut set, &pkg.source, &pkg.id);
             }
@@ -436,7 +438,9 @@ impl PergoApp {
     /// cannot be queued twice by accident.
     fn deselect_queued_targets(&mut self, kind: &QueuedKind) {
         match kind {
-            QueuedKind::Update(pkgs) | QueuedKind::InstallBundle(pkgs) => {
+            QueuedKind::Update(pkgs)
+            | QueuedKind::InstallBundle(pkgs)
+            | QueuedKind::Rollback { packages: pkgs, .. } => {
                 for pkg in pkgs {
                     if let Some(row) = self
                         .packages
@@ -531,7 +535,9 @@ impl PergoApp {
         self.queue
             .iter()
             .position(|action| match &action.kind {
-                QueuedKind::Update(pkgs) | QueuedKind::InstallBundle(pkgs) => {
+                QueuedKind::Update(pkgs)
+                | QueuedKind::InstallBundle(pkgs)
+                | QueuedKind::Rollback { packages: pkgs, .. } => {
                     pkgs.iter().any(|pkg| pkg.source == source && pkg.id == id)
                 }
                 QueuedKind::UninstallPackage(pkg) => pkg.source == source && pkg.id == id,
@@ -697,7 +703,9 @@ impl PergoApp {
                 })
         };
         match &action.kind {
-            QueuedKind::Update(pkgs) | QueuedKind::InstallBundle(pkgs) => pkgs.iter().any(|pkg| {
+            QueuedKind::Update(pkgs)
+            | QueuedKind::InstallBundle(pkgs)
+            | QueuedKind::Rollback { packages: pkgs, .. } => pkgs.iter().any(|pkg| {
                 running(&pkg.source, &pkg.id)
                     || self.queue_position_package(&pkg.source, &pkg.id).is_some()
             }),
@@ -876,6 +884,13 @@ impl PergoApp {
             QueuedKind::InstallOne(candidate) => self.start_install_candidate(&candidate, cx),
             QueuedKind::InstallBundle(packages) => {
                 self.start_install_bundle(packages, cx);
+            }
+            QueuedKind::Rollback {
+                packages,
+                options,
+                reinstall,
+            } => {
+                self.start_rollback_packages(packages, options, reinstall, cx);
             }
             QueuedKind::CleanerClean { kind, items } => {
                 self.start_cleaner_clean_items(kind, items, cx);

@@ -101,6 +101,14 @@ pub struct OperationItem {
     pub ok: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Version before the operation (`Package.current` / installed
+    /// version); `None` for installs and older records. Rollback input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_version: Option<String>,
+    /// Version the operation installed; `None` for uninstalls and older
+    /// records. Rollback input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_version: Option<String>,
 }
 
 /// One finished operation, with its outcome, items, and output lines.
@@ -332,6 +340,8 @@ mod tests {
                 name: "App".to_string(),
                 ok: true,
                 error: None,
+                from_version: Some("1.0.0".to_string()),
+                to_version: Some("2.0.0".to_string()),
             }],
             log: vec!["done".to_string()],
         }

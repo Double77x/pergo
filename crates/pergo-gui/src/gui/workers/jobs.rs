@@ -110,8 +110,40 @@ fn clear_retry(kind: JobKind, pkg: &Package) {
     }
 }
 
-/// History items for the packages of a job, all not-yet-succeeded.
-fn package_items(pkgs: &[Package]) -> Vec<OperationItem> {
+fn non_empty_version(version: &str) -> Option<String> {
+    let trimmed = version.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// The version a package job will install: transient pin first (rollback),
+/// then the saved option, then the package's available version.
+fn resolved_version(
+    pkg: &Package,
+    transient: &[PackageOptions],
+    saved: &[PackageOptions],
+) -> Option<String> {
+    transient
+        .iter()
+        .find(|o| o.source == pkg.source && o.id == pkg.id)
+        .and_then(|o| o.version.clone())
+        .or_else(|| {
+            saved
+                .iter()
+                .find(|o| o.source == pkg.source && o.id == pkg.id)
+                .and_then(|o| o.version.clone())
+        })
+        .or_else(|| non_empty_version(&pkg.available))
+}
+
+/// History items for the packages of a job, all not-yet-succeeded. Carries
+/// the from/to versions a later History rollback needs (file stays v1;
+/// older records simply have no versions and offer no rollback).
+fn package_items(
+    pkgs: &[Package],
+    kind: JobKind,
+    transient: &[PackageOptions],
+    saved: &[PackageOptions],
+) -> Vec<OperationItem> {
     pkgs.iter()
         .map(|p| OperationItem {
             source: p.source.clone(),
@@ -119,6 +151,11 @@ fn package_items(pkgs: &[Package]) -> Vec<OperationItem> {
             name: p.name.clone(),
             ok: false,
             error: None,
+            from_version: non_empty_version(&p.current),
+            to_version: match kind {
+                JobKind::Uninstall => None,
+                _ => resolved_version(p, transient, saved),
+            },
         })
         .collect()
 }
@@ -251,6 +288,7 @@ pub(in crate::gui) fn spawn_job_gui(
     tx: Sender<AppMsg>,
     stop_on_error: bool,
     cleanup_source: Option<InstalledItem>,
+    transient_options: Vec<PackageOptions>,
     job_id: u64,
 ) {
     std::thread::spawn(move || {
@@ -262,7 +300,10 @@ pub(in crate::gui) fn spawn_job_gui(
             });
         let label = job_history_label(kind, &selected);
         let mut capture = history::Capture::new();
-        let mut items = package_items(&selected);
+        let mut items = package_items(&selected, kind, &transient_options, &saved_options);
+        // Phase 8: snapshot autorun state so the log (and History detail)
+        // can show what the installer changed. Per job, not per package.
+        let autorun_before = pergo_core::system::autorun::scan_light();
         let uninstall_items: Vec<(String, String, InstalledItem)> =
             if matches!(kind, JobKind::Uninstall | JobKind::Reinstall) {
                 selected
@@ -371,8 +412,14 @@ pub(in crate::gui) fn spawn_job_gui(
                     JobKind::Install => "install",
                     _ => "upgrade",
                 };
-                let batch_result =
-                    elevate::run_batch(&selected, i, kind_name, stop_on_error, &mut log);
+                let batch_result = elevate::run_batch(
+                    &selected,
+                    i,
+                    kind_name,
+                    stop_on_error,
+                    &transient_options,
+                    &mut log,
+                );
                 drop(log);
                 match batch_result {
                     Ok(results) => {
@@ -480,10 +527,16 @@ pub(in crate::gui) fn spawn_job_gui(
                         capture.line(&line);
                         send_output(&tx, &line);
                     };
-                    let package_opts = saved_options
+                    let package_opts = transient_options
                         .iter()
                         .find(|o| o.source == pkg.source && o.id == pkg.id)
                         .cloned()
+                        .or_else(|| {
+                            saved_options
+                                .iter()
+                                .find(|o| o.source == pkg.source && o.id == pkg.id)
+                                .cloned()
+                        })
                         .unwrap_or_default();
                     let mut res = match kind {
                         JobKind::Upgrade => m.upgrade_with(pkg, &package_opts, &mut log),
@@ -591,6 +644,57 @@ pub(in crate::gui) fn spawn_job_gui(
             // or PyManager). Drop cached probes so the next scan sees it.
             managers::refresh_all_availability();
         }
+        // Report what this job's installers changed in the autorun set.
+        // Skipped when stopped: the snapshot would be a half-applied diff.
+        if !cancel::is_cancelled() {
+            let autorun_after = pergo_core::system::autorun::scan_light();
+            for line in pergo_core::system::autorun::diff_snapshots(&autorun_before, &autorun_after)
+            {
+                capture.line(&line);
+                send_output(&tx, &line);
+            }
+        }
+        // Rollback verification: a transient-pinned job (History rollback)
+        // re-reads each manager's installed list and flips any item whose
+        // version did not actually land (for example winget masking a
+        // refused downgrade as already-installed).
+        if !transient_options.is_empty() && !cancel::is_cancelled() {
+            for item in items.iter_mut().filter(|it| it.ok) {
+                let Some(from) = item.from_version.clone() else {
+                    continue;
+                };
+                let found = managers
+                    .iter()
+                    .find(|m| m.name() == item.source)
+                    .and_then(|m| m.list_installed().ok())
+                    .and_then(|list| {
+                        list.iter()
+                            .find(|p| p.id.eq_ignore_ascii_case(&item.id))
+                            .map(|p| p.current.clone())
+                    });
+                let landed = found
+                    .as_deref()
+                    .is_some_and(|v| v.eq_ignore_ascii_case(&from));
+                if landed {
+                    let line = format!("Rollback verified {} ({from}).", item.id);
+                    capture.line(&line);
+                    send_output(&tx, &line);
+                } else {
+                    let error = format!(
+                        "rollback verification failed: expected {from}, found {}",
+                        found
+                            .filter(|v| !v.is_empty())
+                            .unwrap_or_else(|| "nothing installed".to_string())
+                    );
+                    capture.line(&error);
+                    send_output(&tx, &error);
+                    item.ok = false;
+                    item.error = Some(error);
+                    ok = ok.saturating_sub(1);
+                    fail += 1;
+                }
+            }
+        }
         let (history_kind, history_label) = if retry_attempt {
             (OperationKind::Retry, format!("Retry: {label}"))
         } else {
@@ -636,6 +740,8 @@ pub(in crate::gui) fn spawn_repair_installed(
                 name: it.name.clone(),
                 ok: false,
                 error: None,
+                from_version: non_empty_version(&it.version),
+                to_version: non_empty_version(&it.version),
             })
             .collect();
         let mut log = |line: String| {
@@ -713,8 +819,12 @@ pub(in crate::gui) fn spawn_uninstall_installed(
                 name: it.name.clone(),
                 ok: false,
                 error: None,
+                from_version: non_empty_version(&it.version),
+                to_version: None,
             })
             .collect();
+        // Installer-change snapshot, like spawn_job_gui (per job).
+        let autorun_before = pergo_core::system::autorun::scan_light();
         let mut ok = 0usize;
         let mut fail = 0usize;
         let mut succeeded: Vec<InstalledItem> = Vec::new();
@@ -809,7 +919,7 @@ pub(in crate::gui) fn spawn_uninstall_installed(
                     capture.line(&line);
                     let _ = tx.send(AppMsg::UpdateProgress(line));
                 };
-                match elevate::run_batch(&pkgs, 0, "uninstall", stop_on_error, &mut log) {
+                match elevate::run_batch(&pkgs, 0, "uninstall", stop_on_error, &[], &mut log) {
                     Ok(results) => {
                         for r in &results {
                             if let Some(pos) =
@@ -1006,6 +1116,14 @@ pub(in crate::gui) fn spawn_uninstall_installed(
                 total,
             });
         }
+        if !cancel::is_cancelled() {
+            let autorun_after = pergo_core::system::autorun::scan_light();
+            for line in pergo_core::system::autorun::diff_snapshots(&autorun_before, &autorun_after)
+            {
+                capture.line(&line);
+                send_output(&tx, &line);
+            }
+        }
         let (history_kind, history_label) = if retry_attempt {
             (OperationKind::Retry, format!("Retry: {label}"))
         } else {
@@ -1080,6 +1198,8 @@ pub(in crate::gui) fn spawn_swap_manager(
             name: label.clone(),
             ok: false,
             error: None,
+            from_version: non_empty_version(&item.version),
+            to_version: None,
         }];
         let mut log = |line: String| {
             if let Some(frac) = managers::parse_progress(&line) {

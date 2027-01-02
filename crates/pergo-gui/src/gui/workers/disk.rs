@@ -68,6 +68,8 @@ pub(in crate::gui) fn spawn_disk_delete(
                 name: path.display().to_string(),
                 ok: false,
                 error: None,
+                from_version: None,
+                to_version: None,
             })
             .collect();
         let mut ok = 0usize;
