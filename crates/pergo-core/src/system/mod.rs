@@ -1,6 +1,7 @@
 //! Registry, backups, logs, autorun entries, tools, and process lookup.
 
 pub mod autorun;
+pub mod autorun_cache;
 pub mod backup;
 pub mod dead_registry;
 pub mod history;

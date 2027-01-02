@@ -210,7 +210,7 @@ impl PergoApp {
             .into_owned();
         modal_panel("Clear Pergo cache")
             .child(modal_text(
-                "Delete the Pergo cache files? The installed list, release info and cached icons will be rebuilt when needed.",
+                "Delete the Pergo cache files? The installed list, release info, icons, startup entries and disk snapshots will be rebuilt when needed.",
             ))
             .child(
                 crate::ui::theme::type_mono(

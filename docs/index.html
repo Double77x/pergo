@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>Pergo · Windows package updater and cleanup tool</title>
-<meta name="description" content="Pergo updates, uninstalls, and cleans Windows software from one native window. One portable exe for winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, Cargo, and VS Code extensions, plus installed programs, caches, a disk usage treemap, history, autorun and scheduled tasks, tools, and an agent CLI and MCP mode for coding agents.">
+<meta name="description" content="Pergo updates, uninstalls, and cleans Windows software from one native window. One portable exe for winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, Cargo, and VS Code extensions, plus installed programs, caches, a disk usage treemap with file search, history, autorun and scheduled tasks, tools, and an agent CLI and MCP mode for coding agents.">
 <meta name="theme-color" content="#fbfbfb" id="theme-color">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Pergo · Windows package updater and cleanup tool">
@@ -58,6 +58,7 @@
   <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></symbol>
   <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8.2 12 3 3 8.2l9 5.2 9-5.2ZM3 8.2v7.6l9 5.2 9-5.2V8.2M12 13.4V21"/></symbol>
   <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16"/><path d="M7 20v-6M12 20V6M17 20v-9"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
   <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M11 3.5 12.7 8l4.5 1.7-4.5 1.7L11 15.9l-1.7-4.5L4.8 9.7 9.3 8 11 3.5ZM18.5 14l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2ZM5 16l.6 1.6 1.6.6-1.6.6L5 20.4l-.6-1.6-1.6-.6 1.6-.6L5 16Z"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 20 6v6c0 4.3-3.2 7.5-8 9-4.8-1.5-8-4.7-8-9V6l8-3Z"/><path d="m9 12 2.2 2.2L15.2 10"/></symbol>
   <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H11l-1 8.5L18.5 10.5H12L13 2Z"/></symbol>
@@ -138,7 +139,7 @@
     <div class="hero-copy">
       <h1 class="hero-title">Update, uninstall, and clean<br class="hero-break">
         Windows software.</h1>
-      <p class="hero-lead">Pergo brings fourteen package managers, installed programs, caches, a disk usage treemap, history, autorun and scheduled tasks, and cleanup tools into one native window. One portable exe, no installer, no console windows.</p>
+      <p class="hero-lead">Pergo brings fourteen package managers, installed programs, caches, a disk usage treemap with file search, history, autorun and scheduled tasks, and cleanup tools into one native window. One portable exe, no installer, no console windows.</p>
       <div class="hero-actions">
         <a class="btn btn-primary btn-lg" href="https://github.com/Double77x/pergo/releases/latest/download/pergo.exe">
           <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
@@ -211,6 +212,7 @@
                 <span class="win-tab"><svg class="icon"><use href="#i-download"></use></svg><span>Install</span></span>
                 <span class="win-tab"><svg class="icon"><use href="#i-sparkles"></use></svg><span>Caches</span></span>
                 <span class="win-tab"><svg class="icon"><use href="#i-chart"></use></svg><span>Disk usage</span></span>
+
                 <span class="win-tab"><svg class="icon"><use href="#i-zap"></use></svg><span>Autorun</span></span>
                 <span class="win-tab"><svg class="icon"><use href="#i-grid"></use></svg><span>Tools</span></span>
                 <span class="win-tab"><svg class="icon"><use href="#i-layers"></use></svg><span>Runtimes</span></span>
@@ -383,7 +385,7 @@
         <span class="why-icon" aria-hidden="true"><svg class="icon"><use href="#i-chart"></use></svg></span>
         <div>
           <h3>See where the space went</h3>
-          <p>The Disk usage tab draws any folder or whole drive as a treemap, coloured by what kind of data it is (code, caches, system, media), with reclaimable space hatched, a details pane for any tile, and mark-and-recycle from the map itself.</p>
+          <p>The Disk usage tab draws any folder or whole drive as a treemap, coloured by what kind of data it is (code, caches, system, audio, photos, videos, documents, data, archives, and more), with reclaimable space hatched, a details pane for any tile, and mark-and-recycle from the map itself. Type a file name or extension in the Disk usage search box to turn the map into a file table; rows appear as matches are found, then show a match in the treemap to see where it lives. The legend and totals follow the folder you drill into.</p>
         </div>
       </article>
       <article class="card card-hover why-card">
@@ -404,7 +406,7 @@
         <span class="why-icon" aria-hidden="true"><svg class="icon"><use href="#i-zap"></use></svg></span>
         <div>
           <h3>Fast and portable</h3>
-          <p>One <code>pergo.exe</code> with no installer and no console windows. Settings, themes, backups, and cache live in <code>%APPDATA%\pergo</code> by default, and the Installed list loads from a cache while a fresh scan runs.</p>
+          <p>One <code>pergo.exe</code> with no installer and no console windows. Settings, themes, backups, and saved results live in <code>%APPDATA%\pergo</code> by default. Installed, Disk usage, and Autorun show saved results at once, then check for changes in the background.</p>
         </div>
       </article>
     </div>
@@ -503,13 +505,13 @@
         </figure>
         <div class="feature-copy">
           <h3>Autorun</h3>
-          <p>Registry Run and RunOnce keys, Startup folder items, services, and scheduled tasks, with sidebar filters. Run an entry, remove it, open its folder, or enable and disable a service or task. Windows-provided tasks are listed but cannot be removed from Pergo.</p>
+          <p>Registry Run and RunOnce keys, Startup folder items, services, and scheduled tasks, with sidebar filters. Saved rows show at once, then Pergo checks for changes and refreshes service and task status; Refresh scans everything again. Run an entry, remove it, open its folder, or enable and disable a service or task. Windows-provided tasks are listed but cannot be removed from Pergo.</p>
         </div>
       </article>
       <article class="card card-hover feature-card">
         <div class="feature-copy">
-          <h3>Disk usage</h3>
-          <p>Any folder or whole drive as a treemap: tiles sized by allocated bytes, apparent size, or file count, coloured by data kind (code, toolchains, apps, system, synced, Git, media, documents, caches, agent scratch), with reclaimable space hatched and a legend you can filter by. Scans run in parallel per root (whole-drive NTFS scans read the Master File Table directly when elevated), a revisited root paints instantly from cache while it revalidates, and the details pane follows the hovered tile. Mark tiles and recycle them in one reviewed job; protected locations are refused. Row menus in Updates, Installed, and Caches open the folder straight in Disk usage.</p>
+          <h3>Disk usage and file search</h3>
+          <p>Any folder or whole drive as a treemap: tiles sized by allocated bytes, apparent size, or file count, coloured by data kind (code, toolchains, apps, system, synced, Git, audio, photos, videos, documents, data, archives, caches, agent scratch), with reclaimable space hatched and a legend you can filter by. Common file extensions group into categories (photos, videos, audio, documents, data such as CSV, Parquet, and spreadsheets, archives, code), and unknown folders take their dominant content category. The legend and totals follow the folder you drill into, so filtering by a kind keeps matching what is on screen. Scans run in parallel per root (whole-drive NTFS scans read the Master File Table directly when elevated). Saved scans show the last treemap and search results at once and check for changes in the background; press Refresh for a full scan. Without administrator rights, a scan from the last 10 minutes can be shown as-is until Refresh, and very large scans are not saved. The details pane follows the hovered tile. Mark tiles and recycle them in one reviewed job; protected locations are refused. Row menus in Updates, Installed, and Caches open the folder straight in Disk usage. Type a file name or extension in the search box and the treemap becomes a table of matching files with folder, size, type, and modified date; rows stream in as matches are found. Pick a row for the details pane, then press Show in treemap or use the row menu to jump to its folder with the file selected; the row menu also opens its location and copies its path. Search uses the same scan, so there is no second pass.</p>
         </div>
       </article>
       <article class="card card-hover feature-card">
@@ -557,7 +559,7 @@
       </article>
       <article class="card card-hover app-card app-card-wide">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-columns"></use></svg></span><h3>Tables and details</h3></div>
-        <p>Every table has sortable headers, resizable columns, a Columns menu, a filter box, and a group toggle. <code>Ctrl+K</code> opens a command palette to jump to any tab, setting, Tools page, or loaded package row — it only navigates, never starts a job. Updates, Installed, Caches, and Install add a details pane beside the list. Column layout is saved per view.</p>
+        <p>Every table has sortable headers, resizable columns, a Columns menu, a filter box, and a group toggle. <code>Ctrl+K</code> opens a command palette to jump to any tab, setting, Tools page, or loaded package row — it only navigates, never starts a job. Updates, Installed, Caches, Install, and Disk usage add a details pane beside the list. Column layout is saved per view.</p>
       </article>
       <article class="card card-hover app-card">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-queue"></use></svg></span><h3>Queue and stop</h3></div>
@@ -577,11 +579,11 @@
       </article>
       <article class="card card-hover app-card">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-zap"></use></svg></span><h3>Fast start</h3></div>
-        <p>The Installed list is cached in <code>%APPDATA%\pergo\cache.json</code> by default, while Updates always scan fresh in the background.</p>
+        <p>The Installed list, Disk usage scans (and the file search inside them), and the Autorun list are saved in the data folder, so they show at once while Pergo checks for changes in the background. Press Refresh (or <code>Ctrl+R</code>) for a full scan; Updates always scan fresh. Without administrator rights, a Disk usage scan from the last 10 minutes can be shown as-is until Refresh, and very large scans are not saved. Clear cache in Settings &gt; General removes all saved lists and scans.</p>
       </article>
       <article class="card card-hover app-card">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-folder"></use></svg></span><h3>One data folder</h3></div>
-        <p><code>pergo.config.json</code>, imported themes in <code>themes</code>, registry backups in <code>backups</code>, and the cache live in <code>%APPDATA%\pergo</code>. Change the folder in Settings &gt; General, or override it for one run with <code>--data-dir &lt;folder&gt;</code> (or the <code>PERGO_DATA_DIR</code> environment variable).</p>
+        <p><code>pergo.config.json</code>, imported themes in <code>themes</code>, registry backups in <code>backups</code>, saved Disk usage scans in <code>disk-cache</code>, the Autorun list in <code>autorun-cache.json</code>, and the other cache files live in <code>%APPDATA%\pergo</code>. Change the folder in Settings &gt; General, or override it for one run with <code>--data-dir &lt;folder&gt;</code> (or the <code>PERGO_DATA_DIR</code> environment variable); Pergo moves the saved files with the folder.</p>
       </article>
       <article class="card card-hover app-card">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-type"></use></svg></span><h3>Fonts</h3></div>
@@ -846,7 +848,9 @@ if ($actual -eq $expected) { 'OK' } else { 'MISMATCH' }</code></pre>
                 <li><code>themes/</code>: imported theme files.</li>
                 <li><code>backups/</code>: registry keys saved before delete. Backups older than 5 days are removed by default; set 0 to keep them.</li>
                 <li><code>logs/</code>: saved session logs, when auto-save logs is on. Logs older than 5 days are removed by default; set 0 to keep them.</li>
-                <li><code>cache.json</code>, <code>release-cache.json</code>, <code>uninstalled.json</code>, and <code>icons/</code>: cache and uninstall history.</li>
+                <li><code>cache.json</code>, <code>release-cache.json</code>, <code>uninstalled.json</code>, and <code>icons/</code>: Installed cache, release info, uninstall history, and icons.</li>
+                <li><code>disk-cache/</code>: saved Disk usage scans that also power the Disk usage file search. Scans show at once and update in the background; press Refresh for a full scan. Clear cache removes them.</li>
+                <li><code>autorun-cache.json</code>: saved Autorun list. It shows at once, then Pergo checks for changes; Refresh scans everything again.</li>
                 <li><code>history.json</code>: finished operations with their outcome, items, and output log (last 1000 operations).</li>
                 <li><code>manager-health.json</code>: last success, failures, and maintenance results for each package manager.</li>
                 <li><code>retry-after-restart.json</code>: failed package actions waiting for a restart, with attempt counts (7-day expiry).</li>
@@ -900,7 +904,7 @@ if ($actual -eq $expected) { 'OK' } else { 'MISMATCH' }</code></pre>
         <div class="faq-answer" id="faq-a5" role="region" aria-labelledby="faq-q5">
           <div class="faq-answer-inner">
             <div class="faq-body">
-              <p>Settings, imported themes, registry backups, and cache live in <code>%APPDATA%\pergo</code>. Use Settings &gt; General to move the folder; Pergo moves the files with it.</p>
+              <p>Settings, imported themes, registry backups, saved Disk usage scans and Autorun lists, and the other cache files live in <code>%APPDATA%\pergo</code>. Use Settings &gt; General to move the folder; Pergo moves the files with it.</p>
             </div>
           </div>
         </div>
@@ -961,6 +965,21 @@ if ($actual -eq $expected) { 'OK' } else { 'MISMATCH' }</code></pre>
           <div class="faq-answer-inner">
             <div class="faq-body">
               <p>No. Pergo is Windows only. It uses Windows APIs for the registry, MSI, services, icons, the Recycle Bin, and elevation.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="faq-item">
+        <h3 class="faq-q">
+          <button class="faq-trigger" type="button" id="faq-q10" aria-expanded="false" aria-controls="faq-a10">
+            <span>Why do Disk usage and Autorun open faster on a later visit?</span>
+            <span class="faq-icon-wrap" aria-hidden="true"><svg class="icon faq-icon"><use href="#i-plus"></use></svg></span>
+          </button>
+        </h3>
+        <div class="faq-answer" id="faq-a10" role="region" aria-labelledby="faq-q10">
+          <div class="faq-answer-inner">
+            <div class="faq-body">
+              <p>Pergo saves the last results in the data folder. When you return, the saved rows or treemap show at once while a background check looks for changes. Disk usage file search uses the same saved scan, so it is ready when you type. Without administrator rights, a Disk usage scan from the last 10 minutes can be shown as-is until you press Refresh. Very large scans are not saved. Press Refresh or <code>Ctrl+R</code> for a full scan, and Clear cache in Settings &gt; General removes the saved lists and scans.</p>
             </div>
           </div>
         </div>

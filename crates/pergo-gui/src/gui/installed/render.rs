@@ -378,10 +378,10 @@ impl PergoApp {
                     )
                     .item(
                         menu_item(AssetIconName::ChartPie, "Explore in Disk usage").on_click(
-                            move |_, _, cx| {
+                            move |_, window, cx| {
                                 let _ = app_disk.update(cx, |this, cx| {
                                     if let Some(target) = this.installed.get(i).cloned() {
-                                        this.open_disk_for_installed(&target, cx);
+                                        this.open_disk_for_installed(&target, window, cx);
                                     }
                                 });
                             },

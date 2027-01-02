@@ -1,29 +1,31 @@
 //! Persistent on-disk snapshot cache for Disk usage scans.
 //!
 //! One file per scan root lives under `<data folder>/disk-cache`, holding
-//! the tree arena (names, node records, and enough state to rebuild
-//! totals and classification) plus the scan time. A scan result is saved
-//! on a background thread after it lands, and the next visit to that root
-//! shows the snapshot at once while a fresh scan revalidates it in the
-//! background. Only a bounded number of snapshots is kept; huge scans
-//! above the size cap are simply not cached.
+//! the tree arena (names, node records, child order, classification, and
+//! enough state to rebuild totals) plus the scan time and projection. A
+//! scan result is saved on a background thread after it lands, and the
+//! next visit to that root shows the snapshot at once. When the saved
+//! USN token is stale, the journal's changed paths are applied to the
+//! snapshot on the worker thread; a full scan runs only when the journal
+//! cannot patch it. Only a bounded number of snapshots is kept; huge
+//! scans above the size cap are simply not cached.
 //!
-//! The format is a small versioned binary blob with no extra dependency:
-//! recomputed fields (subtree totals, child order, classification) are
-//! not stored, so the file stays as small as practical for multi-million
-//! node trees.
+//! The format is a small versioned binary blob with no extra dependency.
+//! The stored child order and classification let a load with the same
+//! metric and hidden setting rebuild totals without sorting or
+//! reclassifying.
 
 use super::classify::{self, DiskAggregates};
 use super::scan::ScanOptions;
 use super::tree::{DiskNode, DiskTree, Metric, NO_PARENT, NodeKind};
-use super::usn::{self, ChangeToken};
+use super::usn::ChangeToken;
 use crate::base::{storage, util};
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const MAGIC: [u8; 8] = *b"PERGDSK2";
+const MAGIC: [u8; 8] = *b"PERGDSK4";
 /// Size of one serialised node record: 3 `u64`/`i64` values, 5 `u32`
 /// values and the node kind byte.
 const NODE_RECORD_BYTES: usize = 45;
@@ -31,6 +33,10 @@ const NODE_RECORD_BYTES: usize = 45;
 const MAX_FILE_BYTES: u64 = 384 * 1024 * 1024;
 /// Most cache files kept in the folder. Older files are pruned.
 const MAX_FILES: usize = 4;
+/// How long a snapshot is reused without a journal check when the USN
+/// journal cannot be queried (for example when running unelevated).
+/// Explicit Refresh still runs a full scan.
+pub const RECENT_REUSE_SECS: u64 = 10 * 60;
 /// Reject absurd lengths from a corrupt header before allocating.
 const MAX_NAME_BYTES: usize = 512 * 1024 * 1024;
 const MAX_NODES: usize = 8_000_000;
@@ -70,14 +76,37 @@ const fn kind_from_code(code: u8) -> Option<NodeKind> {
     })
 }
 
-/// Serialise `tree` (owned sizes, mtime, structure and names) with
-/// `timestamp` and the volume `token` captured before the scan.
-/// Rebuilt on load: totals, child order and classes.
+const fn metric_code(metric: Metric) -> u8 {
+    match metric {
+        Metric::Bytes => 0,
+        Metric::ApparentBytes => 1,
+        Metric::Files => 2,
+    }
+}
+
+const fn metric_from_code(code: u8) -> Option<Metric> {
+    Some(match code {
+        0 => Metric::Bytes,
+        1 => Metric::ApparentBytes,
+        2 => Metric::Files,
+        _ => return None,
+    })
+}
+
+/// Serialise `tree` (owned sizes, mtime, structure, names, ranked child
+/// order, classes and projection) with `timestamp` and the volume
+/// `token` captured before the scan. Rebuilt on load: totals only.
 pub fn encode_tree(
     tree: &DiskTree,
     timestamp: u64,
     token: Option<ChangeToken>,
 ) -> Result<Vec<u8>, String> {
+    if tree.order.len() + 1 != tree.nodes.len() {
+        return Err("tree child order is not complete".to_string());
+    }
+    if tree.classes.len() != tree.nodes.len() {
+        return Err("tree classification is not complete".to_string());
+    }
     let root_text = tree.root_path.to_string_lossy();
     let root_bytes = root_text.as_bytes();
     let root_len =
@@ -91,10 +120,22 @@ pub fn encode_tree(
         .len()
         .checked_mul(NODE_RECORD_BYTES)
         .ok_or_else(|| "tree is too large".to_string())?;
-    let header_bytes = 8 + 8 + 8 + 8 + 4 + 4 + root_bytes.len() + 8;
+    let order_bytes = tree
+        .order
+        .len()
+        .checked_mul(4)
+        .ok_or_else(|| "tree is too large".to_string())?;
+    let header_bytes = 8 + 8 + 8 + 8 + 4 + 4 + root_bytes.len() + 3 + 8;
+    let class_bytes = tree
+        .classes
+        .len()
+        .checked_mul(2)
+        .ok_or_else(|| "tree is too large".to_string())?;
     let total = header_bytes
         .checked_add(tree.names.len())
         .and_then(|value| value.checked_add(node_bytes))
+        .and_then(|value| value.checked_add(order_bytes))
+        .and_then(|value| value.checked_add(class_bytes))
         .ok_or_else(|| "tree is too large".to_string())?;
     if total as u64 > MAX_FILE_BYTES {
         return Err(format!(
@@ -110,6 +151,9 @@ pub fn encode_tree(
     out.extend_from_slice(&node_count.to_le_bytes());
     out.extend_from_slice(&root_len.to_le_bytes());
     out.extend_from_slice(root_bytes);
+    out.push(metric_code(tree.metric()));
+    out.push(u8::from(tree.apparent()));
+    out.push(u8::from(tree.include_hidden()));
     out.extend_from_slice(&names_len.to_le_bytes());
     out.extend_from_slice(&tree.names);
     for node in &tree.nodes {
@@ -123,7 +167,19 @@ pub fn encode_tree(
         out.extend_from_slice(&node.flags.to_le_bytes());
         out.push(kind_code(node.kind));
     }
+    for &child in &tree.order {
+        out.extend_from_slice(&child.to_le_bytes());
+    }
+    for &class in &tree.classes {
+        out.extend_from_slice(&class.to_le_bytes());
+    }
     Ok(out)
+}
+
+fn read_u8(data: &[u8], offset: &mut usize) -> Option<u8> {
+    let value = *data.get(*offset)?;
+    *offset = offset.checked_add(1)?;
+    Some(value)
 }
 
 fn read_u32(data: &[u8], offset: &mut usize) -> Option<u32> {
@@ -148,8 +204,8 @@ fn read_i64(data: &[u8], offset: &mut usize) -> Option<i64> {
 }
 
 /// Parse a snapshot produced by [`encode_tree`]. Returns `None` for any
-/// short, old-version or corrupt file. Totals and classes are rebuilt
-/// by the caller (`reproject` and `classify`).
+/// short, old-version or corrupt file. Subtree totals are still to be
+/// rebuilt by the caller (`reproject` or `reproject_totals`).
 pub fn decode_tree(data: &[u8]) -> Option<(DiskTree, u64, Option<ChangeToken>)> {
     let mut offset = 0usize;
     let magic = data.get(0..8)?;
@@ -175,13 +231,22 @@ pub fn decode_tree(data: &[u8]) -> Option<(DiskTree, u64, Option<ChangeToken>)> 
     let root_end = offset.checked_add(root_len)?;
     let root_path = PathBuf::from(std::str::from_utf8(data.get(offset..root_end)?).ok()?);
     offset = root_end;
+    let metric = metric_from_code(read_u8(data, &mut offset)?)?;
+    let apparent = read_u8(data, &mut offset)? != 0;
+    let include_hidden = read_u8(data, &mut offset)? != 0;
     let arena_len = read_u64(data, &mut offset)? as usize;
     if arena_len > MAX_NAME_BYTES {
         return None;
     }
     let arena_end = offset.checked_add(arena_len)?;
     let node_bytes = node_count.checked_mul(NODE_RECORD_BYTES)?;
-    let expected_end = arena_end.checked_add(node_bytes)?;
+    let order_len = node_count.saturating_sub(1);
+    let order_bytes = order_len.checked_mul(4)?;
+    let class_bytes = node_count.checked_mul(2)?;
+    let expected_end = arena_end
+        .checked_add(node_bytes)?
+        .checked_add(order_bytes)?
+        .checked_add(class_bytes)?;
     if expected_end != data.len() {
         return None;
     }
@@ -198,8 +263,7 @@ pub fn decode_tree(data: &[u8]) -> Option<(DiskTree, u64, Option<ChangeToken>)> 
         let first_child = read_u32(data, &mut offset)?;
         let child_count = read_u32(data, &mut offset)?;
         let flags = read_u32(data, &mut offset)?;
-        let kind = kind_from_code(*data.get(offset)?)?;
-        offset += 1;
+        let kind = kind_from_code(read_u8(data, &mut offset)?)?;
         let entry_end = (name_off as usize).checked_add(name_len as usize)?;
         if entry_end > names.len() {
             return None;
@@ -207,7 +271,6 @@ pub fn decode_tree(data: &[u8]) -> Option<(DiskTree, u64, Option<ChangeToken>)> 
         if parent != NO_PARENT && parent as usize >= node_count {
             return None;
         }
-        let order_len = node_count.saturating_sub(1);
         let last_slot = first_child.checked_add(child_count)? as usize;
         if last_slot > order_len {
             return None;
@@ -225,19 +288,38 @@ pub fn decode_tree(data: &[u8]) -> Option<(DiskTree, u64, Option<ChangeToken>)> 
     if name_off as usize != names.len() {
         return None;
     }
-    // Discovery order put node children in id order; totals and the
-    // ranked child order are rebuilt by `reproject` after loading.
-    let order: Vec<u32> = (1..u32::try_from(node_count).ok()?).collect();
-    let classes = vec![0u8; node_count];
+    let mut order = Vec::with_capacity(order_len);
+    let mut seen = vec![false; node_count];
+    for _ in 0..order_len {
+        let child = read_u32(data, &mut offset)?;
+        if child == 0 || child as usize >= node_count {
+            return None;
+        }
+        if seen[child as usize] {
+            return None;
+        }
+        seen[child as usize] = true;
+        order.push(child);
+    }
+    let class_end = offset.checked_add(class_bytes)?;
+    let class_data = data.get(offset..class_end)?;
+    let mut classes = Vec::with_capacity(node_count);
+    for pair in class_data.as_chunks::<2>().0 {
+        classes.push(u16::from_le_bytes(*pair));
+    }
+    offset = class_end;
+    if offset != data.len() {
+        return None;
+    }
     let tree = DiskTree {
         root_path,
         nodes,
         names,
         order,
         classes,
-        metric: Metric::Bytes,
-        apparent: false,
-        include_hidden: true,
+        metric,
+        apparent,
+        include_hidden,
     };
     Some((tree, timestamp, token))
 }
@@ -275,41 +357,57 @@ pub fn load_tree(root_key: &str) -> Option<(DiskTree, u64, Option<ChangeToken>)>
     decode_tree(&data)
 }
 
-/// A cached snapshot rebuilt and checked, ready to show on the UI
-/// thread.
+/// A cached snapshot rebuilt and ready to show on the UI thread. The
+/// change journal is checked afterwards on a worker thread, so the
+/// saved scan is on screen without waiting for it.
 #[derive(Debug)]
 pub struct LoadedSnapshot {
-    /// Tree with totals, classes and child order rebuilt.
+    /// Tree with totals rebuilt and child order current.
     pub tree: DiskTree,
     /// Findings, legend totals and reclaimable bytes.
     pub aggregates: DiskAggregates,
     /// Volume change token stored with the snapshot.
     pub token: Option<ChangeToken>,
-    /// True when the volume has had no changes outside Pergo's own
-    /// data folder since the snapshot was saved.
-    pub fresh: bool,
+    /// Unix time when the snapshot was saved.
+    pub saved_at: u64,
 }
 
 /// Load the saved snapshot for `root_key`, rebuild its totals and
-/// classes, compute its aggregates, and check its change token
-/// against the volume holding `root`. Runs on a worker thread: the
-/// decode and classification of a large drive are heavy.
+/// compute its aggregates. It does not check the change journal:
+/// callers show the tree at once and revalidate it in the background
+/// with `refresh_tree`. Runs on a worker thread because decoding and
+/// classifying a large drive are heavy.
 ///
-/// No cache file or an unreadable one returns `None`. A snapshot is
-/// `fresh` only when a change token was saved and the volume reports
-/// no changes since.
-pub fn load_fresh(root_key: &str, root: &Path, options: &ScanOptions) -> Option<LoadedSnapshot> {
-    let (mut tree, _timestamp, token) = load_tree(root_key)?;
-    tree.reproject(options.metric, options.apparent, options.include_hidden);
-    classify::classify(&mut tree);
+/// No cache file or an unreadable one returns `None`.
+pub fn load_snapshot(root_key: &str, options: &ScanOptions) -> Option<LoadedSnapshot> {
+    let (mut tree, saved_at, token) = load_tree(root_key)?;
+    // Stored order is ranked for the stored metric and hidden setting.
+    // Same projection: rebuild totals without sorting. Different:
+    // re-sort. Stored classes stay valid either way.
+    if tree.metric() == options.metric && tree.include_hidden() == options.include_hidden {
+        tree.reproject_totals(options.metric, options.apparent, options.include_hidden);
+    } else {
+        tree.reproject(options.metric, options.apparent, options.include_hidden);
+    }
     let aggregates = classify::aggregates(&tree);
-    let fresh = token.is_some_and(|token| usn::unchanged_since(root, token) == Some(true));
     Some(LoadedSnapshot {
         tree,
         aggregates,
         token,
-        fresh,
+        saved_at,
     })
+}
+
+/// Whether a snapshot saved at `saved_at` is recent enough to reuse
+/// without a journal check. A zero timestamp is never treated as fresh.
+pub fn snapshot_is_recent(saved_at: u64) -> bool {
+    within_recent_reuse(saved_at, now_unix())
+}
+
+/// Whether a snapshot saved at `saved_at` is recent enough to reuse
+/// without a journal check. A zero timestamp is never treated as fresh.
+fn within_recent_reuse(saved_at: u64, now: u64) -> bool {
+    saved_at > 0 && now.saturating_sub(saved_at) <= RECENT_REUSE_SECS
 }
 
 /// Keep only the newest [`MAX_FILES`] snapshots in the cache folder.
@@ -376,12 +474,17 @@ mod tests {
             decode_tree(&bytes).unwrap_or_else(|| panic!("snapshot did not decode"));
         assert_eq!(timestamp, 1_700_000_000);
         assert_eq!(decoded_token, Some(token));
-        // Rebuild totals and classification exactly as the GUI does.
-        loaded.reproject(Metric::Bytes, false, true);
-        crate::cleanup::disk_usage::classify::classify(&mut loaded);
+        assert_eq!(loaded.metric(), tree.metric());
+        assert_eq!(loaded.include_hidden(), tree.include_hidden());
+        // Same projection: rebuild totals without re-sorting or reclassifying.
+        loaded.reproject_totals(Metric::Bytes, false, true);
         assert_eq!(loaded.len(), tree.len());
         assert_eq!(loaded.allocated(0), tree.allocated(0));
         assert_eq!(loaded.files(0), tree.files(0));
+        assert_eq!(
+            loaded.children(0).collect::<Vec<_>>(),
+            tree.children(0).collect::<Vec<_>>()
+        );
         for id in 0..tree.len() as u32 {
             assert_eq!(loaded.name(id), tree.name(id));
             assert_eq!(loaded.path_of(id), tree.path_of(id));
@@ -407,7 +510,31 @@ mod tests {
         // Node count in the header set above MAX_NODES must be rejected.
         huge[32..36].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(decode_tree(&huge).is_none());
+        // The last bytes are classes; replacing them still decodes, but
+        // a duplicated child id in the order array must be rejected.
+        let node_count = tree.len();
+        let classes_at = bytes.len() - node_count * 2;
+        let order_at = classes_at - (node_count - 1) * 4;
+        let mut bad_order = bytes.clone();
+        let first = u32::from_le_bytes(
+            bad_order
+                .get(order_at..order_at + 4)
+                .and_then(|slice| slice.try_into().ok())
+                .unwrap_or([0; 4]),
+        );
+        let second_at = order_at + 4;
+        bad_order[second_at..second_at + 4].copy_from_slice(&first.to_le_bytes());
+        assert!(decode_tree(&bad_order).is_none());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn recent_reuse_window_bounds() {
+        let now = 1_700_000_000u64;
+        assert!(within_recent_reuse(now, now));
+        assert!(within_recent_reuse(now - RECENT_REUSE_SECS, now));
+        assert!(!within_recent_reuse(now - RECENT_REUSE_SECS - 1, now));
+        assert!(!within_recent_reuse(0, now));
     }
 
     #[test]

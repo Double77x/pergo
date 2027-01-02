@@ -35,7 +35,7 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
   sources/
     inventory.rs      sixteen Installed sources, dedupe, registry matching, counts
     scan.rs           parallel update and installed scans (one thread per source)
-    cache.rs          data folder cache (`cache.json`, release info, icons)
+    cache.rs          data folder cache (`cache.json`, release info, icons, disk and autorun snapshots)
     programs.rs       Registry uninstall entries and MSI/built-in uninstaller
     store.rs          Microsoft Store app listing and Remove-AppxPackage
     catalog.rs        Install tab search: winget/scoop/choco, npm registry, PyPI
@@ -70,16 +70,18 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
                       packed into one byte arena (no per-file `String`),
                       kind/reclaim classification and findings,
                       squarified treemap layout, recycle guards,
-                      persistent snapshot cache, and USN change tokens
-                      (mod.rs, scan.rs, winlist.rs, tree.rs, classify.rs,
-                      layout.rs, guard.rs, mft.rs, cache.rs, usn.rs)
+                      persistent snapshot cache, USN change tokens and patch,
+                      and file-name search (mod.rs, scan.rs, winlist.rs,
+                      tree.rs, classify.rs, layout.rs, guard.rs, mft.rs,
+                      cache.rs, usn.rs, patch.rs, search.rs)
   system/
     registry.rs       registry read/write/delete helpers
     registry_paths.rs shared uninstall registry roots for program scans
     backup.rs         registry backup list, restore, delete
     logs.rs           auto-saved session logs and retention cleanup
     retention.rs      shared old-file cleanup for backups and logs
-    autorun.rs        startup registry keys, Startup folder, and services
+    autorun.rs        startup registry keys, Startup folder, services, and tasks
+    autorun_cache.rs  persisted autorun snapshot and change stamps for smart reuse
     tools.rs          built-in Windows tools list, console runs, and shell launch
     hunter.rs         visible window list, process end, program matching
     dead_registry.rs  conservative orphaned uninstall registry scanner
@@ -163,6 +165,8 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
       render.rs       toolbar, breadcrumb, summary, marked footer
       sidebar.rs      Location, Legend, Worth a look, Marked, disk meter
       canvas.rs       squarified tile painting and hit-testing
+      search.rs       background file search, query/sort cache, row actions
+      search_render.rs search results table and row menu
       actions.rs      navigation, marking, folder pick, recycle job
     autorun_view/     Autorun tab: startup entries and services
       mod.rs          column sets, shared labels, tests
@@ -648,8 +652,14 @@ disk.
   the walk stops at `MAX_DEPTH = 3` folder levels so the scan stays fast. The
   drive-wide search and drive-root `file*.chk` scan are intentionally not
   used. Rule research notes live in `docs/plans/todo.md`.
-- Autorun runs `autorun::scan` and filters Runs, RunOnce, Startup folder
-  items, services, and scheduled tasks. The table switches to the services
+- Autorun's GUI tab loads `<data folder>/autorun-cache.json` first, sends the
+  cached rows at once, then runs `autorun::scan_snapshot` to refresh Runs,
+  RunOnce, and Startup folder rows directly while reusing unchanged services
+  and scheduled tasks (matched by service registry key last-write time and
+  task XML fingerprint). Reused rows get fresh live status; changed, new, and
+  removed entries are rebuilt. The scan rewrites the cache. Explicit Refresh
+  runs a full scan; the agent command still uses `autorun::scan`. The
+  table switches to the services
   column set and `services.*` keys when the Services filter is active, and
   to the tasks column set and `tasks.*` keys for Scheduled tasks. Tasks are
   enumerated read-only through COM (`ITaskService`, including hidden tasks;
@@ -770,10 +780,15 @@ placeholders, dedupes hardlinks, and builds a flat arena tree with packed leaf
 names. Elevated whole-drive NTFS roots read the MFT directly and fall back to
 the walk on any failure. A persistent snapshot per folded root in
 `<data folder>/disk-cache` paints at once while a background rescan with a USN
-change token revalidates it. Classification, non-nesting findings, age bands,
+change token revalidates it; changed journal paths patch the snapshot, and
+when the journal is unavailable a recent snapshot (10 minutes) is reused
+without a scan until explicit Refresh. Classification, non-nesting findings, age bands,
 and squarified layout are pure functions; metric, apparent-size, and hidden
-entry toggles reproject the tree without a rescan, and filtered layout shows
-only filter matches.
+entry hidden toggle reprojects the tree on a worker without a rescan. Legend totals are
+recomputed from the folder currently drawn (`category_totals_from`,
+`age_totals_from`, `reclaimable_total_from`), so drilling into a folder
+updates the sidebar and clears a category or Recyclable isolation that has
+no bytes in the new view.
 
 The tab has a sidebar (locations and drives, legend, Worth a look, marks and
 volume meter), a shared details preview for the hovered or selected tile,
@@ -783,6 +798,25 @@ through the shared queue to the Recycle Bin, with permanent delete behind a
 second confirmation. `util::recycle_only` never falls back to permanent
 delete, and `disk_usage::guard` revalidates paths when the job runs. Row menus
 in Updates, Installed, and Caches can open their folder in this tab.
+
+The card's search box searches the loaded `DiskTree` for file names and
+extensions with `disk_usage::search_file_names_streaming`. A non-empty
+query switches the main card from the treemap to a virtualized results table
+(`search.*` column keys). Typing schedules a debounced background worker;
+older workers are cancelled and batches are matched against a request id,
+tree pointer, and tree length, so scanning never blocks the UI thread and
+rows appear as they are found. The first 5,000 matches are kept while
+`total` counts every match. Selecting a row drives the shared details pane,
+which offers Show in treemap; the row menu also jumps to its folder on the
+treemap, opens its location, or copies its path. Show in treemap clears the
+filter and selects the file in its parent folder. Saved scans power both
+the treemap and search.
+
+Category colouring covers folder kinds and common file extensions (photos,
+videos, audio, documents, data such as CSV/Parquet/spreadsheets, archives,
+and code), and unknown folders adopt their dominant direct-child category.
+Hidden/projection reprojection and large drilled-view reclaimable totals
+run on workers, so the UI thread only swaps finished results.
 
 ## Themes, settings, and backups
 
@@ -825,8 +859,8 @@ the data folder: `%APPDATA%\pergo` by default, or the custom folder saved in
 back to the default folder. Settings > General > Storage shows the data folder
 with Open folder, Change folder, and Use default actions. `storage::move_to`
 moves `pergo.config.json`, `backups/`, `logs/`, `themes/`, `cache.json`,
-`release-cache.json`, `uninstalled.json`, `history.json`, `manager-health.json`,
-and `icons/`, updates the registry
+`release-cache.json`, `autorun-cache.json`, `disk-cache/`, `uninstalled.json`,
+`history.json`, `manager-health.json`, and `icons/`, updates the registry
 setting, and rewrites saved theme paths with `Config::relocate_theme_paths`.
 Table keys are namespaced per view (`updates.name`, `installed.name`).
 

@@ -29,6 +29,7 @@ pub(in crate::gui) enum Column {
     Path,
     Released,
     Rule,
+    Modified,
 }
 
 impl Column {
@@ -61,6 +62,7 @@ impl Column {
             "path" => Self::Path,
             "released" => Self::Released,
             "rule" => Self::Rule,
+            "modified" => Self::Modified,
             _ => return None,
         })
     }
@@ -94,6 +96,7 @@ impl Column {
             Self::Path => "path",
             Self::Released => "released",
             Self::Rule => "rule",
+            Self::Modified => "modified",
         }
     }
 
@@ -126,6 +129,7 @@ impl Column {
             Self::Path => "Path",
             Self::Released => "Released",
             Self::Rule => "Rule",
+            Self::Modified => "Modified",
         }
     }
 
@@ -145,6 +149,7 @@ impl Column {
             Self::Arch | Self::Files => 66.0,
             Self::Website | Self::Installer => 160.0,
             Self::Status | Self::Installed | Self::Released => 100.0,
+            Self::Modified => 140.0,
             Self::Account => 130.0,
             Self::Command => 260.0,
             Self::Details => 320.0,
@@ -163,7 +168,8 @@ impl Column {
             | Self::Comment
             | Self::Description
             | Self::Account
-            | Self::Id => 90.0,
+            | Self::Id
+            | Self::Modified => 90.0,
             Self::Publisher | Self::Scope | Self::Type | Self::Installer | Self::Rule => 70.0,
             Self::Website | Self::Status => 80.0,
             Self::Version | Self::Start => 56.0,
@@ -207,6 +213,7 @@ mod tests {
             Column::Path,
             Column::Released,
             Column::Rule,
+            Column::Modified,
         ];
         for col in all {
             assert_eq!(Column::from_key(col.key()), Some(col));

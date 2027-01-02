@@ -42,6 +42,7 @@ impl PergoApp {
         let compact = self.toolbar_compact(980.0);
         let scanning = self.disk.scanning;
         let marked_count = self.disk.marked.len();
+        let search_active = self.disk_search_active();
 
         let scan_segment = if scanning {
             group_segment_start(
@@ -176,45 +177,33 @@ impl PergoApp {
         .on_click(cx.listener(|this, _, _, cx| {
             this.disk_toggle_age_mode(cx);
         }));
-        let matches_button = (!self.filter_text.trim().is_empty()).then(|| {
-            adaptive_button(
-                "disk-matches",
-                AssetIconName::ListFilter,
-                "Matches",
-                ButtonKind::Quiet,
-                !compact,
-            )
-            .tooltip(|window, cx| {
-                Tooltip::new("Show only tiles matching the filter (Enter in the filter box)")
-                    .build(window, cx)
-            })
-            .when(self.disk.match_only, |button| {
-                button.bg(theme::wash_strong())
-            })
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.disk_toggle_match_only(cx);
-            }))
-            .into_any_element()
-        });
-
         // The marked count lives in the footer strip only: one fact
         // in one place.
         let mut toolbar = card_toolbar("Disk usage").child(self.filter_box());
-        let mut toggles = vec![
-            group_segment_start(metric_button).into_any_element(),
-            apparent_button.into_any_element(),
-            hidden_button.into_any_element(),
-            age_button.into_any_element(),
-        ];
-        if let Some(matches_button) = matches_button {
-            toggles.push(matches_button);
+        toolbar = toolbar.child(toolbar_group(vec![scan_segment, folder_segment]));
+        if search_active {
+            toolbar = toolbar.child(toolbar_group(vec![
+                self.render_preview_toggle(compact, cx).into_any_element(),
+                self.render_table_columns_button(
+                    &super::search::SEARCH_COLUMNS,
+                    &super::search::SEARCH_EXTRAS,
+                    "search",
+                    compact,
+                    cx,
+                ),
+            ]));
+        } else {
+            let toggles = vec![
+                group_segment_start(metric_button).into_any_element(),
+                apparent_button.into_any_element(),
+                hidden_button.into_any_element(),
+                age_button.into_any_element(),
+                group_segment_end(self.render_preview_toggle(compact, cx)).into_any_element(),
+            ];
+            toolbar = toolbar.child(toolbar_group(toggles));
         }
-        toggles.push(group_segment_end(self.render_preview_toggle(compact, cx)).into_any_element());
-        toolbar = toolbar
-            .child(toolbar_group(vec![scan_segment, folder_segment]))
-            .child(toolbar_group(toggles));
 
-        let breadcrumb = self.render_disk_breadcrumb(cx);
+        let breadcrumb = (!search_active).then(|| self.render_disk_breadcrumb(cx));
         let summary = self.render_disk_summary();
 
         let main = match &self.disk.tree {
@@ -286,6 +275,7 @@ impl PergoApp {
                 "Press Scan to measure this folder or drive.",
             )
             .into_any_element(),
+            Some(_) if search_active => self.render_disk_search_results(cx),
             Some(tree) => {
                 let view_root = tree.resolve(&self.disk.view).unwrap_or(0);
                 let max_depth = match self.config.disk_max_depth {
@@ -362,13 +352,13 @@ impl PergoApp {
             None
         };
 
-        if self.disk.focus_pending.replace(false) && self.disk.tree.is_some() {
+        if self.disk.focus_pending.replace(false) && self.disk.tree.is_some() && !search_active {
             // First paint after opening the tab: give the treemap
             // keyboard focus so arrows/Enter work without a click.
             window.focus(&self.disk_focus, cx);
         }
 
-        let card = div()
+        let mut card = div()
             .flex_1()
             .min_w_0()
             .min_h_0()
@@ -379,8 +369,11 @@ impl PergoApp {
             .border_1()
             .border_color(theme::card_border())
             .overflow_hidden()
-            .child(toolbar)
-            .child(breadcrumb)
+            .child(toolbar);
+        if let Some(breadcrumb) = breadcrumb {
+            card = card.child(breadcrumb);
+        }
+        let card = card
             .child(summary)
             .child(div().flex_1().min_h_0().flex().child(main));
         match footer {
@@ -490,7 +483,40 @@ impl PergoApp {
     }
 
     fn render_disk_summary(&self) -> Div {
-        let text = if self.disk.scanning {
+        let text = if self.disk_search_active()
+            && let Some(snapshot) = self.current_disk_search()
+        {
+            let total = snapshot.total;
+            let shown = snapshot.ids.len();
+            let files = self.disk.tree.as_ref().map_or(0, |tree| tree.files(0)) as usize;
+            let root_text = self.disk.root.display();
+            if !snapshot.done {
+                format!(
+                    "Searching · {} {} found · {} checked",
+                    util::format_count(total),
+                    if total == 1 { "match" } else { "matches" },
+                    util::format_count(snapshot.scanned)
+                )
+            } else if total > shown {
+                format!(
+                    "First {} of {} matches · {} files in {}",
+                    util::format_count(shown),
+                    util::format_count(total),
+                    util::format_count(files),
+                    root_text
+                )
+            } else {
+                format!(
+                    "{} {} · {} files in {}",
+                    util::format_count(total),
+                    if total == 1 { "match" } else { "matches" },
+                    util::format_count(files),
+                    root_text
+                )
+            }
+        } else if self.disk_search_active() && !self.disk.scanning {
+            "Searching files...".to_string()
+        } else if self.disk.scanning {
             match self.disk.progress_for_current() {
                 Some(progress) => {
                     let snapshot = progress.snapshot();

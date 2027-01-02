@@ -10,6 +10,8 @@
 mod actions;
 pub(super) mod canvas;
 mod render;
+mod search;
+mod search_render;
 mod sidebar;
 
 use super::{DiskReviewItem, Modal, PergoApp, Tab};
@@ -23,12 +25,13 @@ use pergo_core::base::config::Config;
 use pergo_core::base::model::FreeSpaceDrive;
 use pergo_core::base::util;
 use pergo_core::cleanup::disk_usage::{
-    AgeBand, Category, ChangeToken, DiskAggregates, DiskTree, Finding, Metric, ScanOptions,
-    ScanOutcome, ScanProgress, age_totals, aggregates,
+    AgeBand, Category, ChangeToken, DiskAggregates, DiskRefreshOutcome, DiskTree, Finding, Metric,
+    ScanOptions, ScanOutcome, ScanProgress, age_totals_from, aggregates,
     cache::{self, LoadedSnapshot},
+    category_totals_from,
     guard::refuse_reason,
     layout::{Tile, TileKind},
-    usn::unchanged_since,
+    reclaimable_total_from, refresh_tree,
 };
 use pergo_core::messages::AppMsg;
 use std::cell::{Cell, RefCell};
@@ -129,8 +132,20 @@ pub(super) struct DiskUsageState {
     pub(super) age_totals: Vec<(AgeBand, u64)>,
     /// Request keyboard focus for the treemap on the next render.
     pub(super) focus_pending: Cell<bool>,
-    /// Allocated bytes under topmost reclaimable directories.
+    /// Allocated bytes under topmost reclaimable directories in the
+    /// current drilled view (the legend row).
     pub(super) reclaimable_bytes: u64,
+    /// Root-wide reclaimable bytes, kept so drilling does not have to
+    /// re-walk the whole tree to return to the root total.
+    pub(super) root_reclaimable_bytes: u64,
+    /// Next worker reprojection request id (hidden toggle).
+    pub(super) reproject_request: u64,
+    /// Target hidden projection of an in-flight reprojection worker.
+    pub(super) reproject_pending: Option<bool>,
+    /// Next background reclaimable-total walk id for drilled views.
+    pub(super) legend_reclaim_request: u64,
+    /// Background file search state for the filter box.
+    pub(super) search: search::DiskSearchState,
     pub(super) drives: Vec<FreeSpaceDrive>,
     pub(super) drives_loaded: bool,
     /// `(volume label,total bytes, free bytes)` for the meter.
@@ -149,6 +164,12 @@ pub(super) struct DiskUsageState {
     pub(super) token: Option<ChangeToken>,
     /// Root keys whose saved snapshot is loading on a worker thread.
     pub(super) loading_cache: HashSet<String>,
+    /// Root keys whose session-cached tree is being checked or patched
+    /// against the change journal on a worker thread, mapped to the
+    /// request id of that refresh.
+    pub(super) refreshing: HashMap<String, u64>,
+    /// Next refresh request id (ignores results from an older refresh).
+    pub(super) refresh_id: u64,
     /// Cursor position/size/inside flags for the hover overlay,
     /// written by mouse handlers and read on the next render. These
     /// must live in state: created per render they would reset
@@ -192,6 +213,11 @@ impl DiskUsageState {
             age_totals: Vec::new(),
             focus_pending: Cell::new(true),
             reclaimable_bytes: 0,
+            root_reclaimable_bytes: 0,
+            reproject_request: 0,
+            reproject_pending: None,
+            legend_reclaim_request: 0,
+            search: search::DiskSearchState::default(),
             drives: Vec::new(),
             drives_loaded: false,
             meter: None,
@@ -200,6 +226,8 @@ impl DiskUsageState {
             cache: HashMap::new(),
             token: None,
             loading_cache: HashSet::new(),
+            refreshing: HashMap::new(),
+            refresh_id: 0,
             mouse_pos: Rc::new(Cell::new(Point::new(px(0.0), px(0.0)))),
             mouse_size: Rc::new(Cell::new(Size::new(px(0.0), px(0.0)))),
             mouse_inside: Rc::new(Cell::new(false)),
@@ -217,6 +245,9 @@ impl DiskUsageState {
         self.hovered = None;
         self.selected = None;
         self.marked.clear();
+        self.reproject_request = self.reproject_request.wrapping_add(1);
+        self.reproject_pending = None;
+        self.legend_reclaim_request = self.legend_reclaim_request.wrapping_add(1);
     }
 
     /// Progress handle of the queued/running scan for the current
@@ -287,6 +318,7 @@ impl PergoApp {
             // unchanged volume skips the scan completely. View and
             // selection return with it; marks stay valid because it is
             // the same tree until a fresh one lands.
+            let cached_tree = cached.tree.clone();
             self.disk.tree = Some(cached.tree);
             self.disk.scanned = true;
             self.disk.token = cached.token;
@@ -295,14 +327,12 @@ impl PergoApp {
             self.disk.history_index = 0;
             self.disk.selected = cached.selected;
             self.disk.hovered = None;
+            self.disk.reproject_request = self.disk.reproject_request.wrapping_add(1);
+            self.disk.reproject_pending = None;
             self.apply_disk_aggregates(cached.aggregates);
             self.refresh_disk_meter();
-            let unchanged = cached
-                .token
-                .is_some_and(|token| unchanged_since(&self.disk.root, token) == Some(true));
-            if !unchanged {
-                self.start_disk_scan(cx, false);
-            }
+            self.start_disk_refresh(cached_tree, cached.token, None);
+            self.schedule_disk_search(cx);
             cx.notify();
             return;
         }
@@ -313,6 +343,7 @@ impl PergoApp {
         self.disk.category_totals.clear();
         self.disk.age_totals.clear();
         self.disk.reclaimable_bytes = 0;
+        self.disk.root_reclaimable_bytes = 0;
         self.disk.reset_navigation();
         // The saved snapshot decodes on a worker thread (decoding and
         // classifying a big drive must not block the UI thread); its
@@ -320,13 +351,14 @@ impl PergoApp {
         self.disk.layout_generation = self.disk.layout_generation.wrapping_add(1);
         self.refresh_disk_meter();
         self.start_disk_cache_load();
+        self.schedule_disk_search(cx);
         cx.notify();
     }
 
     /// Decode the saved snapshot for the current root on a worker
-    /// thread. The reply either paints the snapshot (and starts a
-    /// background revalidation when the volume changed) or starts the
-    /// first scan when no valid snapshot exists.
+    /// thread. The reply either paints the snapshot (current at once,
+    /// or patched from the journal) or starts the first scan when no
+    /// valid snapshot exists.
     pub(super) fn start_disk_cache_load(&mut self) {
         let key = root_key(&self.disk.root);
         if !self.disk.loading_cache.insert(key.clone()) {
@@ -336,8 +368,47 @@ impl PergoApp {
         let options = self.disk_scan_options();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let outcome = cache::load_fresh(&key, &root, &options);
+            let outcome = cache::load_snapshot(&key, &options);
             let _ = tx.send(AppMsg::DiskCacheLoaded { key, root, outcome });
+        });
+    }
+
+    /// Check a shown tree against the change journal on a worker
+    /// thread and patch it when only changed paths were found. An
+    /// unchanged volume costs one journal query; a stale one is
+    /// updated in place instead of starting a full scan. `saved_at` is
+    /// the snapshot's save time for a disk-cache load, or `None` for a
+    /// tree from this session.
+    pub(super) fn start_disk_refresh(
+        &mut self,
+        tree: Arc<DiskTree>,
+        token: Option<ChangeToken>,
+        saved_at: Option<u64>,
+    ) {
+        let key = root_key(&self.disk.root);
+        if self.disk.refreshing.contains_key(&key)
+            || self
+                .disk
+                .pending_scans
+                .iter()
+                .any(|pending| pending.key == key)
+        {
+            return;
+        }
+        self.disk.refresh_id = self.disk.refresh_id.wrapping_add(1);
+        let request = self.disk.refresh_id;
+        self.disk.refreshing.insert(key.clone(), request);
+        let root = self.disk.root.clone();
+        let options = self.disk_scan_options();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let outcome = refresh_tree(tree, &root, &options, token, saved_at);
+            let _ = tx.send(AppMsg::DiskRefreshDone {
+                key,
+                root,
+                request,
+                outcome,
+            });
         });
     }
 
@@ -352,8 +423,8 @@ impl PergoApp {
                 token: self.disk.token,
                 aggregates: DiskAggregates {
                     findings: self.disk.findings.clone(),
-                    category_totals: self.disk.category_totals.clone(),
-                    reclaimable_bytes: self.disk.reclaimable_bytes,
+                    category_totals: category_totals_from(tree, 0),
+                    reclaimable_bytes: self.disk.root_reclaimable_bytes,
                 },
             };
             self.disk.cache.insert(root_key(&self.disk.root), entry);
@@ -432,6 +503,7 @@ impl PergoApp {
     /// call a no-op.
     pub(super) fn start_disk_scan(&mut self, cx: &mut Context<Self>, force: bool) {
         let key = root_key(&self.disk.root);
+        self.disk.refreshing.remove(&key);
         if force {
             let mut kept = std::collections::VecDeque::new();
             for pending in std::mem::take(&mut self.disk.pending_scans) {
@@ -604,54 +676,9 @@ impl PergoApp {
                     aggregates,
                     token,
                 } = outcome;
-                self.disk.shaped_lines.borrow_mut().clear();
                 self.disk.root.clone_from(root);
-                // Carry view, selection and marks across the swap by
-                // path (revalidation of a cached tree, or a rescan of
-                // the same root): node ids are per-tree, paths are not.
-                let previous = self.disk.tree.clone();
-                let saved = previous.as_ref().map(|old| {
-                    let view_path = old.resolve(&self.disk.view).map(|id| old.path_of(id));
-                    let selected_path = self
-                        .disk
-                        .selected
-                        .filter(|&id| (id as usize) < old.len())
-                        .map(|id| old.path_of(id));
-                    let marked_paths: Vec<PathBuf> = self
-                        .disk
-                        .marked
-                        .iter()
-                        .filter(|&&id| (id as usize) < old.len())
-                        .map(|&id| old.path_of(id))
-                        .collect();
-                    (view_path, selected_path, marked_paths)
-                });
-                let new_tree = Arc::new(tree);
+                let new_tree = self.install_disk_tree(tree, aggregates, token, cx);
                 spawn_disk_cache_save(finished.key, new_tree.clone(), token);
-                self.disk.tree = Some(new_tree.clone());
-                self.disk.scanned = true;
-                self.disk.token = token;
-                self.disk.layout_generation = self.disk.layout_generation.wrapping_add(1);
-                self.disk.reset_navigation();
-                if let Some((view_path, selected_path, marked_paths)) = saved {
-                    if let Some(view_path) = view_path
-                        && let Some(view_node) = new_tree.resolve_path(&view_path)
-                    {
-                        self.disk.view = new_tree.crumbs_of(view_node);
-                        self.disk.history = vec![self.disk.view.clone()];
-                        self.disk.history_index = 0;
-                    }
-                    self.disk.selected = selected_path
-                        .as_ref()
-                        .and_then(|path| new_tree.resolve_path(path));
-                    self.disk.marked = marked_paths
-                        .iter()
-                        .filter_map(|path| new_tree.resolve_path(path))
-                        .collect();
-                }
-                self.apply_disk_aggregates(aggregates);
-                self.cache_disk_snapshot();
-                self.refresh_disk_meter();
                 let (files, bytes, errors) = self.disk.tree.as_ref().map_or((0, 0, 0), |tree| {
                     (tree.files(0), tree.allocated(0), tree.errors(0))
                 });
@@ -700,11 +727,12 @@ impl PergoApp {
                     tree,
                     aggregates,
                     token,
-                    fresh,
+                    saved_at,
                 } = loaded;
                 self.disk.shaped_lines.borrow_mut().clear();
                 self.disk.root.clone_from(root);
-                self.disk.tree = Some(Arc::new(tree));
+                let new_tree = Arc::new(tree);
+                self.disk.tree = Some(new_tree.clone());
                 self.disk.scanned = true;
                 self.disk.token = token;
                 self.disk.layout_generation = self.disk.layout_generation.wrapping_add(1);
@@ -712,9 +740,9 @@ impl PergoApp {
                 self.apply_disk_aggregates(aggregates);
                 self.cache_disk_snapshot();
                 self.refresh_disk_meter();
-                if !fresh {
-                    self.start_disk_scan(cx, false);
-                }
+                // The saved tree is on screen now; check the change
+                // journal and patch or rescan in the background.
+                self.start_disk_refresh(new_tree, token, Some(saved_at));
             }
             Some(_) => {}
             None => {
@@ -723,97 +751,295 @@ impl PergoApp {
                 }
             }
         }
+        self.schedule_disk_search(cx);
         cx.notify();
     }
 
-    /// Install worker-computed aggregates and refresh the age legend
-    /// (the only total that depends on the current clock).
-    pub(super) fn apply_disk_aggregates(&mut self, aggregates: DiskAggregates) {
-        self.disk.findings = aggregates.findings;
-        self.disk.category_totals = aggregates.category_totals;
-        self.disk.reclaimable_bytes = aggregates.reclaimable_bytes;
-        let Some(tree) = &self.disk.tree else {
+    /// Apply the result of checking a session-cached tree against the
+    /// change journal: keep it when current, swap in the patched tree
+    /// when paths changed, or fall back to a full scan.
+    pub(super) fn apply_disk_refresh_done(
+        &mut self,
+        key: &str,
+        root: &std::path::Path,
+        request: u64,
+        outcome: DiskRefreshOutcome,
+        cx: &mut Context<Self>,
+    ) {
+        if self.disk.refreshing.get(key) != Some(&request) {
+            cx.notify();
+            return;
+        }
+        self.disk.refreshing.remove(key);
+        if root_key(&self.disk.root) != key {
+            cx.notify();
+            return;
+        }
+        match outcome {
+            DiskRefreshOutcome::UpToDate { token } => {
+                if self.disk.tree.is_some() {
+                    self.disk.token = token;
+                    if let Some(entry) = self.disk.cache.get_mut(key) {
+                        entry.token = token;
+                    }
+                }
+            }
+            DiskRefreshOutcome::Patched {
+                tree,
+                aggregates,
+                token,
+                changes,
+            } => {
+                let new_tree = self.install_disk_tree(tree, aggregates, Some(token), cx);
+                spawn_disk_cache_save(key.to_string(), new_tree, Some(token));
+                let message = format!(
+                    "Disk usage of {} updated: {} {} applied.",
+                    root.display(),
+                    util::format_count(changes),
+                    if changes == 1 { "change" } else { "changes" }
+                );
+                self.push_log(message.clone());
+                self.status = message;
+            }
+            DiskRefreshOutcome::Rescan => {
+                self.start_disk_scan(cx, false);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Replace the shown tree (scan, journal patch, or rescan) while
+    /// carrying view, selection and marks across by path: node ids are
+    /// per-tree, paths are not.
+    fn install_disk_tree(
+        &mut self,
+        tree: DiskTree,
+        aggregates: DiskAggregates,
+        token: Option<ChangeToken>,
+        cx: &mut Context<Self>,
+    ) -> Arc<DiskTree> {
+        self.disk.shaped_lines.borrow_mut().clear();
+        let previous = self.disk.tree.clone();
+        let saved = previous.as_ref().map(|old| {
+            let view_path = old.resolve(&self.disk.view).map(|id| old.path_of(id));
+            let selected_path = self
+                .disk
+                .selected
+                .filter(|&id| (id as usize) < old.len())
+                .map(|id| old.path_of(id));
+            let marked_paths: Vec<PathBuf> = self
+                .disk
+                .marked
+                .iter()
+                .filter(|&&id| (id as usize) < old.len())
+                .map(|&id| old.path_of(id))
+                .collect();
+            (view_path, selected_path, marked_paths)
+        });
+        let new_tree = Arc::new(tree);
+        self.disk.tree = Some(new_tree.clone());
+        self.disk.scanned = true;
+        self.disk.token = token;
+        self.disk.layout_generation = self.disk.layout_generation.wrapping_add(1);
+        self.disk.reset_navigation();
+        if let Some((view_path, selected_path, marked_paths)) = saved {
+            if let Some(view_path) = view_path
+                && let Some(view_node) = new_tree.resolve_path(&view_path)
+            {
+                self.disk.view = new_tree.crumbs_of(view_node);
+                self.disk.history = vec![self.disk.view.clone()];
+                self.disk.history_index = 0;
+            }
+            self.disk.selected = selected_path
+                .as_ref()
+                .and_then(|path| new_tree.resolve_path(path));
+            self.disk.marked = marked_paths
+                .iter()
+                .filter_map(|path| new_tree.resolve_path(path))
+                .collect();
+        }
+        self.apply_disk_aggregates(aggregates);
+        self.cache_disk_snapshot();
+        self.refresh_disk_meter();
+        self.schedule_disk_search(cx);
+        new_tree
+    }
+
+    /// Recompute the legend for the folder currently shown: category and
+    /// age totals are split across that folder's direct children, and the
+    /// Recyclable row counts reclaimable bytes inside it. A legend filter
+    /// with no bytes in the new view is cleared instead of leaving the
+    /// canvas dimmed by a missing category.
+    pub(super) fn refresh_disk_legend(&mut self) {
+        self.disk.legend_reclaim_request = self.disk.legend_reclaim_request.wrapping_add(1);
+        let Some(tree) = self.disk.tree.clone() else {
+            self.disk.category_totals.clear();
             self.disk.age_totals.clear();
+            self.disk.reclaimable_bytes = 0;
             return;
         };
-        self.disk.age_totals = age_totals(tree, util::now_secs() as i64);
-    }
-
-    /// Take the session-cache entry aliasing the current tree, if
-    /// any. Detaching it first lets `Arc::make_mut` mutate in place:
-    /// with the alias held, `make_mut` would deep-clone the whole
-    /// tree (every node name) on the UI thread, which was the toggle
-    /// freeze on large scans.
-    fn detach_disk_cache_alias(&mut self) -> Option<(String, CachedDiskTree)> {
-        let key = root_key(&self.disk.root);
-        let entry = self.disk.cache.remove(&key).filter(|entry| {
-            self.disk
-                .tree
-                .as_ref()
-                .is_some_and(|tree| Arc::ptr_eq(&entry.tree, tree))
-        })?;
-        Some((key, entry))
-    }
-
-    /// Put back an entry taken by `detach_disk_cache_alias`, now
-    /// pointing at the mutated tree (ids and paths are unchanged,
-    /// and the projection follows the global toggles anyway).
-    fn restore_disk_cache_alias(&mut self, detached: Option<(String, CachedDiskTree)>) {
-        if let Some((key, mut entry)) = detached {
-            if let Some(tree) = &self.disk.tree {
-                entry.tree.clone_from(tree);
-            }
-            self.disk.cache.insert(key, entry);
+        let view_root = tree.resolve(&self.disk.view).unwrap_or(0);
+        let now = util::now_secs() as i64;
+        let category_totals = category_totals_from(&tree, view_root);
+        let age_totals = age_totals_from(&tree, view_root, now);
+        let category_gone = self
+            .disk
+            .category_filter
+            .is_some_and(|category| !category_totals.iter().any(|(entry, _)| *entry == category));
+        self.disk.category_totals = category_totals;
+        self.disk.age_totals = age_totals;
+        if category_gone {
+            self.disk.category_filter = None;
         }
+        if view_root == 0 {
+            let reclaimable_bytes = self.disk.root_reclaimable_bytes;
+            self.disk.reclaimable_bytes = reclaimable_bytes;
+            if self.disk.reclaim_only && reclaimable_bytes == 0 {
+                self.disk.reclaim_only = false;
+            }
+            return;
+        }
+        // Small views are cheap to walk directly. Large drilled subtrees
+        // (millions of entries) walk on a worker so navigation and drill
+        // clicks never freeze the UI thread; the result replaces the row
+        // when it arrives if the view is still current.
+        if tree.dirs(view_root) <= 2_000 {
+            let reclaimable_bytes = reclaimable_total_from(&tree, view_root);
+            self.disk.reclaimable_bytes = reclaimable_bytes;
+            if self.disk.reclaim_only && reclaimable_bytes == 0 {
+                self.disk.reclaim_only = false;
+            }
+            return;
+        }
+        self.disk.reclaimable_bytes = 0;
+        let request = self.disk.legend_reclaim_request;
+        let tree_ptr = Arc::as_ptr(&tree) as usize;
+        let tree_len = tree.len();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let bytes = reclaimable_total_from(&tree, view_root);
+            let _ = tx.send(AppMsg::DiskLegendReclaim {
+                request,
+                tree_ptr,
+                tree_len,
+                bytes,
+            });
+        });
+    }
+
+    /// Apply a background reclaimable-total walk when it still belongs to
+    /// the current tree and view.
+    pub(super) fn apply_disk_legend_reclaim(
+        &mut self,
+        request: u64,
+        tree_ptr: usize,
+        tree_len: usize,
+        bytes: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if request != self.disk.legend_reclaim_request {
+            return;
+        }
+        let Some(tree) = self.disk.tree.as_ref() else {
+            return;
+        };
+        if Arc::as_ptr(tree) as usize != tree_ptr || tree.len() != tree_len {
+            return;
+        }
+        self.disk.reclaimable_bytes = bytes;
+        if self.disk.reclaim_only && bytes == 0 {
+            self.disk.reclaim_only = false;
+        }
+        cx.notify();
+    }
+
+    /// Install worker-computed aggregates: root findings and the root
+    /// reclaimable total, then refresh the legend for the active view.
+    pub(super) fn apply_disk_aggregates(&mut self, aggregates: DiskAggregates) {
+        self.disk.findings = aggregates.findings;
+        self.disk.root_reclaimable_bytes = aggregates.reclaimable_bytes;
+        self.refresh_disk_legend();
     }
 
     /// Re-project the loaded tree after a metric/apparent/hidden
-    /// toggle. Only the hidden toggle changes any total, so it is
-    /// the only one that walks the tree (totals recomputation) and
-    /// recomputes aggregates (findings, legend totals, reclaimable
-    /// total). Metric and apparent toggles just flip the projection
-    /// fields: both metrics' totals are already in the tree, and
-    /// the canvas layout reads values through the active metric.
-    /// Child order is never re-sorted on toggle: the layout sorts
-    /// by metric value itself, the pane sorts its top-5 locally,
-    /// and stable order keeps view crumbs valid.
+    /// toggle. Metric and apparent toggles only change which ready-made
+    /// totals the view reads (both are always computed), so they never
+    /// touch the tree. A hidden toggle changes totals: it runs on a
+    /// worker thread so neither the totals walk nor a possible copy of
+    /// a shared tree can block the UI thread. Child order is never
+    /// re-sorted on toggle: the layout sorts by metric value itself,
+    /// the pane sorts its top-5 locally, and stable order keeps view
+    /// crumbs valid.
     pub(super) fn reproject_disk(&mut self, cx: &mut Context<Self>) {
         let metric = self.disk_metric();
         let apparent = self.config.disk_apparent_size;
         let include_hidden = self.config.disk_include_hidden;
-        let (hidden_changed, fields_changed) =
-            self.disk.tree.as_ref().map_or((false, false), |tree| {
-                (
-                    tree.include_hidden() != include_hidden,
-                    tree.metric() != metric || tree.apparent() != apparent,
-                )
-            });
-        if !hidden_changed && !fields_changed {
+        if self.disk.reproject_pending == Some(include_hidden) {
             cx.notify();
             return;
         }
-        let detached = self.detach_disk_cache_alias();
-        if let Some(tree) = self.disk.tree.as_mut() {
-            let tree = Arc::make_mut(tree);
-            if hidden_changed {
-                tree.reproject_totals(metric, apparent, include_hidden);
-            } else {
-                tree.set_projection(metric, apparent);
-            }
+        let Some(tree) = self.disk.tree.clone() else {
+            self.disk.reproject_request = self.disk.reproject_request.wrapping_add(1);
+            self.disk.reproject_pending = None;
+            cx.notify();
+            return;
+        };
+        if tree.include_hidden() == include_hidden {
+            // Desired state matches the tree: drop any older pending
+            // toggle that would move it away again.
+            self.disk.reproject_request = self.disk.reproject_request.wrapping_add(1);
+            self.disk.reproject_pending = None;
+            cx.notify();
+            return;
         }
-        self.restore_disk_cache_alias(detached);
-        if hidden_changed {
-            // Totals changed: layout cache and shaped size lines key
-            // on the generation, so this also forces one relayout
-            // and one reshaping pass, after which both are cached.
-            self.disk.layout_generation = self.disk.layout_generation.wrapping_add(1);
-            let computed = self.disk.tree.as_ref().map(|tree| aggregates(tree));
-            if let Some(computed) = computed {
-                self.apply_disk_aggregates(computed);
-            }
+        self.disk.reproject_request = self.disk.reproject_request.wrapping_add(1);
+        let request = self.disk.reproject_request;
+        self.disk.reproject_pending = Some(include_hidden);
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let mut owned = Arc::unwrap_or_clone(tree);
+            owned.reproject_totals(metric, apparent, include_hidden);
+            let aggregates = aggregates(&owned);
+            let _ = tx.send(AppMsg::DiskReprojectDone {
+                request,
+                include_hidden,
+                tree: owned,
+                aggregates,
+            });
+        });
+        cx.notify();
+    }
+
+    /// Apply a finished hidden-toggle reprojection when it still belongs
+    /// to the current tree and desired setting.
+    pub(super) fn apply_disk_reproject_done(
+        &mut self,
+        request: u64,
+        include_hidden: bool,
+        tree: DiskTree,
+        aggregates: DiskAggregates,
+        cx: &mut Context<Self>,
+    ) {
+        if request != self.disk.reproject_request {
+            return;
         }
-        // Selection and view crumbs stay valid: ids never move, and
-        // child order did not change.
+        self.disk.reproject_pending = None;
+        if include_hidden != self.config.disk_include_hidden || self.disk.tree.is_none() {
+            if self.disk.tree.is_some() {
+                self.reproject_disk(cx);
+            }
+            return;
+        }
+        self.disk.tree = Some(Arc::new(tree));
+        // Totals changed: layout cache and shaped size lines key on the
+        // generation, so this also forces one relayout and one reshaping
+        // pass, after which both are cached.
+        self.disk.layout_generation = self.disk.layout_generation.wrapping_add(1);
+        self.apply_disk_aggregates(aggregates);
+        self.cache_disk_snapshot();
+        if self.disk_search_active() {
+            self.schedule_disk_search(cx);
+        }
         cx.notify();
     }
 

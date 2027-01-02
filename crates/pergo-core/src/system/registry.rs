@@ -3,13 +3,14 @@
 use crate::base::util::wide;
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS,
+    ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, FILETIME,
 };
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
     KEY_WRITE, REG_DWORD, REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SAM_FLAGS, REG_SZ,
     REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteKeyExW, RegDeleteTreeW, RegDeleteValueW,
-    RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+    RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW, RegQueryInfoKeyW, RegQueryValueExW,
+    RegSetValueExW,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -105,6 +106,35 @@ fn open_key(
 /// Open a key for reading. Returns `None` when it does not exist.
 pub fn open(root: Root, path: &str, view: View) -> Option<RegKey> {
     open_key(root, path, view, KEY_READ).ok().flatten()
+}
+
+/// Last write time of a key as 100ns ticks since 1601, or `None` on failure.
+/// Cheap change stamp: any value write updates the key's last write time.
+pub fn last_write_time(key: &RegKey) -> Option<u64> {
+    let mut file_time = FILETIME::default();
+    let err = {
+        #[allow(unsafe_code)]
+        unsafe {
+            RegQueryInfoKeyW(
+                key.handle,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(&raw mut file_time),
+            )
+        }
+    };
+    if err != ERROR_SUCCESS {
+        return None;
+    }
+    Some((u64::from(file_time.dwHighDateTime) << 32) | u64::from(file_time.dwLowDateTime))
 }
 
 /// True when a registry key exists. Missing keys return `Ok(false)`.

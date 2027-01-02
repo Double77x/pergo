@@ -26,7 +26,7 @@ pub enum Category {
     Synced,
     /// Version-control object stores.
     Git,
-    /// Music, video and other time-based media.
+    /// Music and other audio files.
     Media,
     /// Documents and the desktop.
     Documents,
@@ -47,11 +47,17 @@ pub enum Category {
     Downloads,
     /// Backup and archive folders.
     Backups,
+    /// Video files and folders.
+    Videos,
+    /// Tabular and structured data files (CSV, Parquet, spreadsheets, ...).
+    Data,
+    /// Compressed archives and disk images.
+    Archives,
 }
 
 impl Category {
     /// Categories the legend lists, in display order.
-    pub const LEGEND: [Self; 15] = [
+    pub const LEGEND: [Self; 18] = [
         Self::Code,
         Self::Toolchain,
         Self::Apps,
@@ -59,11 +65,14 @@ impl Category {
         Self::Synced,
         Self::Git,
         Self::Media,
+        Self::Videos,
+        Self::Photos,
         Self::Documents,
+        Self::Data,
+        Self::Archives,
         Self::Cache,
         Self::AgentScratch,
         Self::Games,
-        Self::Photos,
         Self::VirtualMachines,
         Self::Downloads,
         Self::Backups,
@@ -78,7 +87,7 @@ impl Category {
             Self::System => "System",
             Self::Synced => "Synced",
             Self::Git => "Git",
-            Self::Media => "Media",
+            Self::Media => "Audio",
             Self::Documents => "Documents",
             Self::Cache => "Cache",
             Self::AgentScratch => "Agent scratch",
@@ -88,6 +97,9 @@ impl Category {
             Self::VirtualMachines => "Virtual machines",
             Self::Downloads => "Downloads",
             Self::Backups => "Backups",
+            Self::Videos => "Videos",
+            Self::Data => "Data",
+            Self::Archives => "Archives",
         }
     }
 
@@ -114,6 +126,9 @@ impl Category {
             Self::VirtualMachines => 13,
             Self::Downloads => 14,
             Self::Backups => 15,
+            Self::Videos => 16,
+            Self::Data => 17,
+            Self::Archives => 18,
         }
     }
 
@@ -134,6 +149,9 @@ impl Category {
             13 => Self::VirtualMachines,
             14 => Self::Downloads,
             15 => Self::Backups,
+            16 => Self::Videos,
+            17 => Self::Data,
+            18 => Self::Archives,
             _ => Self::Other,
         }
     }
@@ -203,29 +221,32 @@ impl Reclaim {
     }
 }
 
-pub(crate) const fn pack(category: Category, reclaim: Option<Reclaim>) -> u8 {
+pub(crate) const fn pack(category: Category, reclaim: Option<Reclaim>) -> u16 {
     let rec = match reclaim {
         None => 0,
-        Some(reclaim) => reclaim.to_u8() + 1,
+        Some(reclaim) => reclaim.to_u8() as u16 + 1,
     };
-    (category.to_u8() & 0x0F) | ((rec & 0x0F) << 4)
+    (category.to_u8() as u16) | ((rec & 0x0F) << 12)
 }
 
-pub(crate) const fn unpack(byte: u8) -> (Category, Option<Reclaim>) {
-    let category = Category::from_u8(byte & 0x0F);
-    let reclaim = match byte >> 4 {
+pub(crate) const fn unpack(code: u16) -> (Category, Option<Reclaim>) {
+    let category = Category::from_u8((code & 0x0FFF) as u8);
+    let reclaim = match (code >> 12) as u8 {
         0 => None,
         code => Reclaim::from_u8(code - 1),
     };
     (category, reclaim)
 }
 
-/// Category of a node. Leaves take their parent directory's category.
+/// Category of a node. Files and other leaves use their extension's
+/// category when recognised, otherwise they take their parent
+/// directory's category.
 pub fn category_of(tree: &DiskTree, id: u32) -> Category {
     let mut current = id;
     loop {
-        if tree.kind(current).is_dir() {
-            return unpack(tree.class_byte(current)).0;
+        let category = unpack(tree.class_code(current)).0;
+        if tree.kind(current).is_dir() || category != Category::Other {
+            return category;
         }
         match tree.parent(current) {
             Some(parent) => current = parent,
@@ -240,7 +261,7 @@ pub fn reclaim_of(tree: &DiskTree, id: u32) -> Option<Reclaim> {
     let mut current = id;
     loop {
         if tree.kind(current).is_dir() {
-            return unpack(tree.class_byte(current)).1;
+            return unpack(tree.class_code(current)).1;
         }
         current = tree.parent(current)?;
     }
@@ -255,6 +276,8 @@ pub fn classify(tree: &mut DiskTree) {
     tree.ensure_classes();
     for id in 0..tree.len() as u32 {
         if !tree.kind(id).is_dir() {
+            let category = file_category(tree.name(id)).unwrap_or(Category::Other);
+            tree.set_class_code(id, pack(category, None));
             continue;
         }
         let name = tree.name(id).to_lowercase();
@@ -269,49 +292,111 @@ pub fn classify(tree: &mut DiskTree) {
         if category.is_none()
             && let Some(parent) = parent
         {
-            category = Some(unpack(tree.class_byte(parent)).0).filter(|c| *c != Category::Other);
+            category = Some(unpack(tree.class_code(parent)).0).filter(|c| *c != Category::Other);
         }
         let mut reclaim = reclaim_of_name(tree, id, &name, parent_name, grandparent_name);
         // A known cache tool folder inside a cache umbrella regenerates
         // with its parent.
         if reclaim.is_none()
             && let Some(parent) = parent
-            && unpack(tree.class_byte(parent)).0 == Category::Cache
+            && unpack(tree.class_code(parent)).0 == Category::Cache
         {
             reclaim = Some(Reclaim::Regenerable);
         }
-        tree.set_class_byte(id, pack(category.unwrap_or(Category::Other), reclaim));
+        tree.set_class_code(id, pack(category.unwrap_or(Category::Other), reclaim));
     }
-    adopt_largest_child_category(tree);
+    adopt_child_categories(tree);
 }
 
-fn adopt_largest_child_category(tree: &mut DiskTree) {
-    let top_level: Vec<u32> = tree.children(0).collect();
-    for child in top_level {
-        if !tree.kind(child).is_dir() {
+/// Category for a file name from its extension, when that extension is
+/// one of the common grouped types. Unknown files return `None` and
+/// take their folder's category instead.
+fn file_category(name: &str) -> Option<Category> {
+    let extension = super::search::file_extension(name)?;
+    let is = |extensions: &[&str]| {
+        extensions
+            .iter()
+            .any(|candidate| extension.eq_ignore_ascii_case(candidate))
+    };
+    if is(&[
+        "mp4", "mkv", "avi", "mov", "wmv", "webm", "m4v", "flv", "mpg", "mpeg", "ts", "m2ts",
+        "3gp", "ogv", "mts", "vob", "rmvb", "asf",
+    ]) {
+        return Some(Category::Videos);
+    }
+    if is(&[
+        "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "tif", "tiff", "raw", "cr2",
+        "nef", "arw", "dng", "orf", "rw2", "avif", "ico", "svg",
+    ]) {
+        return Some(Category::Photos);
+    }
+    if is(&[
+        "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma", "aiff", "alac", "mid", "midi",
+    ]) {
+        return Some(Category::Media);
+    }
+    if is(&[
+        "parquet", "csv", "tsv", "xlsx", "xls", "ods", "json", "jsonl", "ndjson", "xml", "feather",
+        "orc", "avro", "db", "sqlite", "sqlite3", "mdb", "accdb",
+    ]) {
+        return Some(Category::Data);
+    }
+    if is(&[
+        "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst", "iso", "cab",
+    ]) {
+        return Some(Category::Archives);
+    }
+    if is(&[
+        "pdf", "doc", "docx", "ppt", "pptx", "txt", "md", "rtf", "odt", "odp", "ods", "epub",
+        "mobi", "xps", "tex",
+    ]) {
+        // Spreadsheets belong to Data, even though ODS is also an office format.
+        if extension.eq_ignore_ascii_case("ods") {
+            return Some(Category::Data);
+        }
+        return Some(Category::Documents);
+    }
+    if is(&[
+        "rs", "py", "js", "mjs", "cjs", "ts", "tsx", "jsx", "c", "h", "cc", "cpp", "hpp", "cs",
+        "java", "kt", "kts", "go", "rb", "php", "swift", "m", "mm", "lua", "sh", "bash", "ps1",
+        "bat", "cmd", "html", "htm", "css", "scss", "sass", "vue", "svelte", "sql", "toml", "yaml",
+        "yml",
+    ]) {
+        return Some(Category::Code);
+    }
+    None
+}
+
+/// Give unknown folders the category of their largest direct child
+/// category (folders or extension-classified files), deepest first, so
+/// a `data` folder full of CSV files shows as Data and a mixed folder
+/// keeps the category that fills it most.
+fn adopt_child_categories(tree: &mut DiskTree) {
+    let len = tree.len() as u32;
+    for id in (1..len).rev() {
+        if !tree.kind(id).is_dir() || unpack(tree.class_code(id)).0 != Category::Other {
             continue;
         }
-        if unpack(tree.class_byte(child)).0 != Category::Other {
-            continue;
-        }
-        let mut best: Option<(u64, Category)> = None;
-        for grandchild in tree.children(child) {
-            if !tree.kind(grandchild).is_dir() {
-                continue;
-            }
-            let category = unpack(tree.class_byte(grandchild)).0;
+        let mut totals: Vec<(Category, u64)> = Vec::new();
+        for child in tree.children(id) {
+            let category = category_of(tree, child);
             if category == Category::Other {
                 continue;
             }
-            let bytes = tree.allocated(grandchild);
-            if best.is_none_or(|(size, _)| bytes > size) {
-                best = Some((bytes, category));
+            let bytes = tree.allocated(child);
+            if let Some((_, total)) = totals.iter_mut().find(|(entry, _)| *entry == category) {
+                *total += bytes;
+            } else {
+                totals.push((category, bytes));
             }
         }
-        if let Some((_, category)) = best {
-            let byte = tree.class_byte(child);
-            let (_, reclaim) = unpack(byte);
-            tree.set_class_byte(child, pack(category, reclaim));
+        let best = totals
+            .into_iter()
+            .max_by_key(|(_, bytes)| *bytes)
+            .map(|(category, _)| category);
+        if let Some(category) = best {
+            let (_, reclaim) = unpack(tree.class_code(id));
+            tree.set_class_code(id, pack(category, reclaim));
         }
     }
 }
@@ -346,7 +431,8 @@ fn category_of_name(name: &str, parent: &str, _grandparent: &str) -> Option<Cate
         | "boot"
         | "$recycle.bin" => Category::System,
         ".cache" | "cache" | "caches" | "temp" | "tmp" => Category::Cache,
-        "music" | "videos" | "movies" => Category::Media,
+        "music" => Category::Media,
+        "videos" | "movies" => Category::Videos,
         "pictures" | "photos" | "dcim" | "camera roll" | "screenshots" | "captures" => {
             Category::Photos
         }
@@ -561,6 +647,14 @@ pub fn findings(tree: &DiskTree, min_bytes: u64, limit: usize) -> Vec<Finding> {
 /// root's top-level children (plus files sitting in the root itself
 /// under Other). Zero categories are omitted.
 pub fn category_totals(tree: &DiskTree) -> Vec<(Category, u64)> {
+    category_totals_from(tree, 0)
+}
+
+/// Legend totals for a view rooted at `root`: allocated bytes per
+/// category, partitioned by the root's direct children (plus files
+/// sitting in the folder itself). Zero categories are omitted. Passing
+/// a drilled-down directory keeps the legend aligned with the canvas.
+pub fn category_totals_from(tree: &DiskTree, root: u32) -> Vec<(Category, u64)> {
     let mut totals: Vec<(Category, u64)> = Category::LEGEND
         .iter()
         .map(|category| (*category, 0u64))
@@ -571,7 +665,7 @@ pub fn category_totals(tree: &DiskTree) -> Vec<(Category, u64)> {
             slot.1 += bytes;
         }
     };
-    for child in tree.children(0) {
+    for child in tree.children(root) {
         let category = category_of(tree, child);
         let bytes = tree.allocated(child);
         if bytes > 0 {
@@ -616,29 +710,28 @@ pub fn aggregates(tree: &DiskTree) -> DiskAggregates {
 /// byte once). One forward pass over the arena: parents precede their
 /// children, so a node is covered when its parent was already picked.
 pub fn reclaimable_total(tree: &DiskTree) -> u64 {
-    let len = tree.len();
-    let mut covered = vec![false; len];
+    reclaimable_total_from(tree, 0)
+}
+
+/// Allocated bytes under the topmost reclaimable directories at or
+/// beneath `root` (each byte once). When `root` itself is reclaimable,
+/// its whole subtree is counted. Keeps the Recyclable legend row tied
+/// to the folder currently drawn.
+pub fn reclaimable_total_from(tree: &DiskTree, root: u32) -> u64 {
+    if reclaim_of(tree, root).is_some() {
+        return tree.allocated(root);
+    }
+    let mut stack: Vec<u32> = tree
+        .children(root)
+        .filter(|&child| tree.kind(child).is_dir())
+        .collect();
     let mut total = 0u64;
-    for id in 0..len as u32 {
-        if !tree.kind(id).is_dir() {
+    while let Some(id) = stack.pop() {
+        if reclaim_of(tree, id).is_some() {
+            total += tree.allocated(id);
             continue;
         }
-        if tree
-            .parent(id)
-            .is_some_and(|parent| covered.get(parent as usize).copied().unwrap_or(false))
-        {
-            if let Some(slot) = covered.get_mut(id as usize) {
-                *slot = true;
-            }
-            continue;
-        }
-        let bytes = tree.allocated(id);
-        if bytes > 0 && reclaim_of(tree, id).is_some() {
-            total += bytes;
-            if let Some(slot) = covered.get_mut(id as usize) {
-                *slot = true;
-            }
-        }
+        stack.extend(tree.children(id).filter(|&child| tree.kind(child).is_dir()));
     }
     total
 }
@@ -725,8 +818,14 @@ impl AgeBand {
 /// children (the same split `category_totals` uses) so totals never
 /// double count. Zero bands are omitted.
 pub fn age_totals(tree: &DiskTree, now: i64) -> Vec<(AgeBand, u64)> {
+    age_totals_from(tree, 0, now)
+}
+
+/// Age legend totals for a view rooted at `root`, partitioned by the
+/// root's direct children. Zero bands are omitted.
+pub fn age_totals_from(tree: &DiskTree, root: u32, now: i64) -> Vec<(AgeBand, u64)> {
     let mut totals: Vec<(AgeBand, u64)> = AgeBand::ALL.iter().map(|band| (*band, 0u64)).collect();
-    for child in tree.children(0) {
+    for child in tree.children(root) {
         let bytes = tree.allocated(child);
         if bytes == 0 {
             continue;
@@ -913,6 +1012,72 @@ mod tests {
     }
 
     #[test]
+    fn common_file_extensions_group_into_legend_categories() {
+        let root = fixture(
+            "extensions",
+            &[
+                ("clip.mp4", 10),
+                ("photo.png", 10),
+                ("song.flac", 10),
+                ("table.parquet", 10),
+                ("sheet.xlsx", 10),
+                ("rows.csv", 10),
+                ("notes.pdf", 10),
+                ("bundle.zip", 10),
+                ("main.rs", 10),
+                ("unknown.xyz", 10),
+            ],
+        );
+        let tree = scanned(&root);
+        assert_eq!(
+            category_of(&tree, find(&tree, "clip.mp4")),
+            Category::Videos
+        );
+        assert_eq!(
+            category_of(&tree, find(&tree, "photo.png")),
+            Category::Photos
+        );
+        assert_eq!(
+            category_of(&tree, find(&tree, "song.flac")),
+            Category::Media
+        );
+        assert_eq!(
+            category_of(&tree, find(&tree, "table.parquet")),
+            Category::Data
+        );
+        assert_eq!(
+            category_of(&tree, find(&tree, "sheet.xlsx")),
+            Category::Data
+        );
+        assert_eq!(category_of(&tree, find(&tree, "rows.csv")), Category::Data);
+        assert_eq!(
+            category_of(&tree, find(&tree, "notes.pdf")),
+            Category::Documents
+        );
+        assert_eq!(
+            category_of(&tree, find(&tree, "bundle.zip")),
+            Category::Archives
+        );
+        assert_eq!(category_of(&tree, find(&tree, "main.rs")), Category::Code);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unknown_folder_adopts_its_dominant_file_category() {
+        let root = fixture(
+            "adopt-files",
+            &[
+                ("dataset/one.parquet", 20000),
+                ("dataset/two.csv", 10000),
+                ("dataset/readme.xyz", 10),
+            ],
+        );
+        let tree = scanned(&root);
+        assert_eq!(category_of(&tree, find(&tree, "dataset")), Category::Data);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn category_totals_partition_the_root() {
         let root = fixture(
             "totals",
@@ -937,6 +1102,41 @@ mod tests {
         assert!(bytes_of(Category::Media) > 0, "totals: {totals:?}");
         assert!(bytes_of(Category::Games) > 0, "totals: {totals:?}");
         assert!(bytes_of(Category::Backups) > 0, "totals: {totals:?}");
+        // Drilled into Downloads: the legend only lists what is inside it,
+        // where the zip file takes the Archives extension category.
+        let downloads = find(&tree, "Downloads");
+        let drilled = category_totals_from(&tree, downloads);
+        assert!(
+            drilled
+                .iter()
+                .any(|(category, bytes)| *category == Category::Archives && *bytes > 0),
+            "drilled totals: {drilled:?}"
+        );
+        assert!(
+            !drilled
+                .iter()
+                .any(|(category, _)| *category == Category::Photos),
+            "unrelated categories should leave the drilled legend: {drilled:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reclaimable_total_from_respects_the_view_root() {
+        let root = fixture(
+            "reclaim-drill",
+            &[
+                ("work/package.json", 20),
+                ("work/node_modules/dep/index.js", 20000),
+                ("plain/readme.txt", 20),
+            ],
+        );
+        let tree = scanned(&root);
+        let work = find(&tree, "work");
+        let plain = find(&tree, "plain");
+        assert!(reclaimable_total_from(&tree, 0) > 0);
+        assert!(reclaimable_total_from(&tree, work) > 0);
+        assert_eq!(reclaimable_total_from(&tree, plain), 0);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -59,7 +59,11 @@ fn command_entries() -> Vec<PaletteEntry> {
         (Tab::Installed, "Installed", "installed programs uninstall"),
         (Tab::Caches, "Caches", "cache junk clean"),
         (Tab::Install, "Install", "install search new package"),
-        (Tab::DiskUsage, "Disk usage", "disk treemap folder size"),
+        (
+            Tab::DiskUsage,
+            "Disk usage",
+            "disk treemap folder size search files",
+        ),
         (Tab::Autorun, "Autorun", "autorun startup services tasks"),
         (Tab::Tools, "Tools", "tools windows cleaners"),
         (

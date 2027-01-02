@@ -485,11 +485,28 @@ pub(in crate::gui) fn spawn_autorun_task(
     });
 }
 
-/// Scan autorun items on a background thread.
+/// Scan every autorun item on a background thread (explicit refresh).
 pub(in crate::gui) fn spawn_autorun_scan(tx: Sender<AppMsg>) {
     std::thread::spawn(move || {
-        let entries = autorun::scan();
-        let _ = tx.send(AppMsg::AutorunLoaded(entries));
+        let snapshot = autorun::scan_snapshot(None, true);
+        let _ = pergo_core::system::autorun_cache::save(&snapshot);
+        let _ = tx.send(AppMsg::AutorunLoaded(snapshot.entries));
+    });
+}
+
+/// Load cached autorun rows at once when present, then validate services
+/// and tasks per record on a background thread and replace the list.
+pub(in crate::gui) fn spawn_autorun_load(tx: Sender<AppMsg>) {
+    std::thread::spawn(move || {
+        let cached = pergo_core::system::autorun_cache::load();
+        if let Some(cached) = &cached
+            && !cached.entries.is_empty()
+        {
+            let _ = tx.send(AppMsg::AutorunCached(cached.entries.clone()));
+        }
+        let snapshot = autorun::scan_snapshot(cached.as_ref(), false);
+        let _ = pergo_core::system::autorun_cache::save(&snapshot);
+        let _ = tx.send(AppMsg::AutorunLoaded(snapshot.entries));
     });
 }
 

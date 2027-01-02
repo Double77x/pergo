@@ -221,13 +221,43 @@ impl PergoApp {
                 open: false,
             })
             .content(move |_state: &mut PopoverState, _window, _cx| {
+                let pause_entity = app.clone();
+                let header = div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(theme::GAP_SM)
+                    .child(section_label("Queue"))
+                    .child(
+                        theme::button_with_icon(
+                            "queue-pause",
+                            if paused {
+                                AssetIconName::Play
+                            } else {
+                                AssetIconName::Pause
+                            },
+                            if paused {
+                                "Resume queue"
+                            } else {
+                                "Pause queue"
+                            },
+                            ButtonKind::Standard,
+                        )
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            let _ = pause_entity.update(cx, |this, cx| {
+                                this.toggle_queue_paused(cx);
+                            });
+                        }),
+                    );
                 let mut content = div()
                     .flex()
                     .flex_col()
                     .gap(theme::GAP_SM)
                     .min_w(px(300.))
                     .max_w(px(360.))
-                    .child(section_label("Queue"));
+                    .child(header)
+                    .child(div().w_full().h(px(1.)).bg(theme::divider()));
                 if paused {
                     content = content.child(
                         div()
@@ -407,52 +437,23 @@ impl PergoApp {
                             .children(rows),
                     );
                 }
-                let pause_entity = app.clone();
                 content.child(
                     div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            theme::button_with_icon(
-                                "queue-pause",
-                                if paused {
-                                    AssetIconName::Play
-                                } else {
-                                    AssetIconName::Pause
-                                },
-                                if paused {
-                                    "Resume queue"
-                                } else {
-                                    "Pause queue"
-                                },
-                                ButtonKind::Standard,
-                            )
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                let _ = pause_entity.update(cx, |this, cx| {
-                                    this.toggle_queue_paused(cx);
-                                });
-                            }),
-                        )
-                        .child(
-                            div()
-                                .text_size(rems(0.75))
-                                .text_color(theme::text_subtle())
-                                .child(format!(
-                                    "{} running · {} waiting{}",
-                                    pergo_core::base::util::format_count(running_labels.len()),
-                                    pergo_core::base::util::format_count(labels.len()),
-                                    if scan_labels.is_empty() {
-                                        String::new()
-                                    } else {
-                                        format!(
-                                            " · {} scanning",
-                                            pergo_core::base::util::format_count(scan_labels.len())
-                                        )
-                                    }
-                                )),
-                        ),
+                        .text_size(rems(0.75))
+                        .text_color(theme::text_subtle())
+                        .child(format!(
+                            "{} running · {} waiting{}",
+                            pergo_core::base::util::format_count(running_labels.len()),
+                            pergo_core::base::util::format_count(labels.len()),
+                            if scan_labels.is_empty() {
+                                String::new()
+                            } else {
+                                format!(
+                                    " · {} scanning",
+                                    pergo_core::base::util::format_count(scan_labels.len())
+                                )
+                            }
+                        )),
                 )
             })
             .into_any_element()

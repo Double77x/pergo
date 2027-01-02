@@ -14,20 +14,28 @@ pub mod classify;
 pub mod guard;
 pub mod layout;
 mod mft;
+mod patch;
 pub mod scan;
+pub mod search;
 pub mod tree;
 pub mod usn;
 mod winlist;
 
 pub use classify::{
-    AgeBand, Category, DiskAggregates, Finding, Reclaim, age_totals, aggregates, category_of,
-    category_totals, findings, reclaim_of, reclaimable_total,
+    AgeBand, Category, DiskAggregates, Finding, Reclaim, age_totals, age_totals_from, aggregates,
+    category_of, category_totals, category_totals_from, findings, reclaim_of, reclaimable_total,
+    reclaimable_total_from,
 };
 pub use guard::{delete_permanent, refuse_reason, validate_at_delete};
 pub use layout::{LayoutOptions, Rect, Tile, TileKind, hit, layout, layout_filtered};
+pub use patch::{DiskRefreshOutcome, refresh_tree};
 pub use scan::{
     PreviewBucket, ScanOptions, ScanOutcome, ScanProgress, ScanSnapshot, preview_tree, scan,
     scan_outcome,
+};
+pub use search::{
+    SearchBatch, SearchResults, file_extension, search_file_names, search_file_names_cancellable,
+    search_file_names_streaming,
 };
 pub use tree::{DiskTree, Metric, NodeKind};
 pub use usn::ChangeToken;

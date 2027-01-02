@@ -643,10 +643,10 @@ impl PergoApp {
                         let disk_app = app.clone();
                         menu = menu.item(
                             menu_item(AssetIconName::ChartPie, "Explore in Disk usage").on_click(
-                                move |_, _, cx| {
+                                move |_, window, cx| {
                                     let path = disk_path.clone();
                                     let _ = disk_app.update(cx, |this, cx| {
-                                        this.explore_in_disk(path, cx);
+                                        this.explore_in_disk(path, window, cx);
                                     });
                                 },
                             ),

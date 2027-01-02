@@ -1,11 +1,12 @@
 //! Autorun Manager: startup registry entries, Startup folder items, and
 //! services.
 
+use super::autorun_cache::AutorunCache;
 use crate::base::model::{AutorunEntry, AutorunKind};
 use crate::base::util;
 use crate::system::backup;
 use crate::system::registry::{self, Root, View};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 struct RunKey {
@@ -185,56 +186,69 @@ fn resolve_indirect(text: &str) -> String {
     }
 }
 
-fn service_state(name: &str) -> String {
-    use windows::Win32::System::Services::{
-        CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_MANAGER_CONNECT,
-        SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_STATUS, SERVICE_STOPPED,
-    };
-    use windows::core::PCWSTR;
-    let name_w = util::wide(name);
-    let manager = {
-        #[allow(unsafe_code)]
-        unsafe {
-            OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT)
-        }
-    };
-    let Ok(manager) = manager else {
-        return "Unknown".to_string();
-    };
-    let service = {
-        #[allow(unsafe_code)]
-        unsafe {
-            OpenServiceW(manager, PCWSTR(name_w.as_ptr()), SERVICE_QUERY_STATUS)
-        }
-    };
-    let Ok(service) = service else {
-        #[allow(unsafe_code)]
-        unsafe {
-            let _ = CloseServiceHandle(manager);
-        }
-        return "Unknown".to_string();
-    };
-    let mut status = SERVICE_STATUS::default();
-    let ok = {
-        #[allow(unsafe_code)]
-        unsafe {
-            QueryServiceStatus(service, &raw mut status).is_ok()
-        }
-    };
-    #[allow(unsafe_code)]
-    unsafe {
-        let _ = CloseServiceHandle(service);
-        let _ = CloseServiceHandle(manager);
+/// One open Service Control Manager handle, reused across a service scan.
+struct ServiceManager(windows::Win32::System::Services::SC_HANDLE);
+
+impl ServiceManager {
+    fn open() -> Option<Self> {
+        use windows::Win32::System::Services::{OpenSCManagerW, SC_MANAGER_CONNECT};
+        use windows::core::PCWSTR;
+        let manager = {
+            #[allow(unsafe_code)]
+            unsafe {
+                OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT)
+            }
+        };
+        manager.ok().map(Self)
     }
-    if !ok {
-        return "Unknown".to_string();
+
+    fn state(&self, name: &str) -> String {
+        use windows::Win32::System::Services::{
+            CloseServiceHandle, OpenServiceW, QueryServiceStatus, SERVICE_QUERY_STATUS,
+            SERVICE_RUNNING, SERVICE_STATUS, SERVICE_STOPPED,
+        };
+        use windows::core::PCWSTR;
+        let name_w = util::wide(name);
+        let service = {
+            #[allow(unsafe_code)]
+            unsafe {
+                OpenServiceW(self.0, PCWSTR(name_w.as_ptr()), SERVICE_QUERY_STATUS)
+            }
+        };
+        let Ok(service) = service else {
+            return "Unknown".to_string();
+        };
+        let mut status = SERVICE_STATUS::default();
+        let ok = {
+            #[allow(unsafe_code)]
+            unsafe {
+                QueryServiceStatus(service, &raw mut status).is_ok()
+            }
+        };
+        #[allow(unsafe_code)]
+        unsafe {
+            let _ = CloseServiceHandle(service);
+        }
+        if !ok {
+            return "Unknown".to_string();
+        }
+        if status.dwCurrentState == SERVICE_RUNNING {
+            "Running".to_string()
+        } else if status.dwCurrentState == SERVICE_STOPPED {
+            "Stopped".to_string()
+        } else {
+            "Pending".to_string()
+        }
     }
-    if status.dwCurrentState == SERVICE_RUNNING {
-        "Running".to_string()
-    } else if status.dwCurrentState == SERVICE_STOPPED {
-        "Stopped".to_string()
-    } else {
-        "Pending".to_string()
+}
+
+impl Drop for ServiceManager {
+    fn drop(&mut self) {
+        use windows::Win32::System::Services::CloseServiceHandle;
+        #[allow(unsafe_code)]
+        unsafe {
+            let _ = CloseServiceHandle(self.0);
+        }
     }
 }
 
@@ -260,6 +274,25 @@ fn scan_impl(light: bool) -> Vec<AutorunEntry> {
     scan_tasks(&mut out);
     out.sort_by(|a, b| util::cmp_ascii_lowercase(&a.name, &b.name).then_with(|| a.id.cmp(&b.id)));
     out
+}
+
+/// Smart scan for the GUI: reuse unchanged service rows (matched by
+/// registry key last-write time) and task rows (matched by task XML
+/// fingerprint), while always rescanning fast registry and startup entries.
+/// With `force`, or when `cached` is `None`, every row is rebuilt. Returns
+/// a snapshot ready to save so the next load can reuse it.
+pub fn scan_snapshot(cached: Option<&AutorunCache>, force: bool) -> AutorunCache {
+    let cached = if force { None } else { cached };
+    let running = running_processes();
+    let mut out = Vec::new();
+    scan_registry(&running, &mut out, false);
+    scan_startup_folders(&running, &mut out, false);
+    let mut service_stamps = BTreeMap::new();
+    scan_services_smart(&running, cached, &mut out, &mut service_stamps);
+    let mut task_stamps = BTreeMap::new();
+    scan_tasks_smart(cached, &mut out, &mut task_stamps);
+    out.sort_by(|a, b| util::cmp_ascii_lowercase(&a.name, &b.name).then_with(|| a.id.cmp(&b.id)));
+    AutorunCache::new(out, service_stamps, task_stamps)
 }
 
 /// Compare two autorun snapshots (`scan_light` output) and describe what
@@ -464,85 +497,147 @@ fn scan_startup_folders(running: &HashSet<String>, out: &mut Vec<AutorunEntry>, 
     }
 }
 
+fn service_entry(
+    child: &registry::RegKey,
+    name: &str,
+    path: &str,
+    running: &HashSet<String>,
+    light: bool,
+    manager: Option<&ServiceManager>,
+) -> Option<AutorunEntry> {
+    let image = registry::get_string(child, "ImagePath")?;
+    if image.trim().is_empty() {
+        return None;
+    }
+    let display = registry::get_string(child, "DisplayName")
+        .filter(|s| !s.trim().is_empty())
+        .map_or_else(
+            || name.to_string(),
+            |raw| {
+                let resolved = resolve_indirect(&raw);
+                // An unresolved indirect string is worse than the key name.
+                if resolved.starts_with('@') {
+                    name.to_string()
+                } else {
+                    resolved
+                }
+            },
+        );
+    let exe = command_exe(&image);
+    let (_, publisher) = if light {
+        (String::new(), String::new())
+    } else {
+        version_info(&exe)
+    };
+    let status = if light {
+        exe_status(&exe, running)
+    } else {
+        manager.map_or_else(|| "Unknown".to_string(), |manager| manager.state(name))
+    };
+    Some(AutorunEntry {
+        id: format!("svc|{name}"),
+        name: display.trim().to_string(),
+        command: image.trim().to_string(),
+        location: format!("HKLM\\{path}"),
+        kind: AutorunKind::Service,
+        user: "All users".to_string(),
+        description: {
+            let resolved =
+                resolve_indirect(&registry::get_string(child, "Description").unwrap_or_default());
+            if resolved.starts_with('@') {
+                String::new()
+            } else {
+                resolved
+            }
+        },
+        publisher,
+        status,
+        account: registry::get_string(child, "ObjectName")
+            .unwrap_or_else(|| "LocalSystem".to_string())
+            .trim()
+            .to_string(),
+        root: Some(Root::Hklm),
+        key_path: path.to_string(),
+        value_name: String::new(),
+        view: View::Bit64,
+        service_name: name.to_string(),
+        start: registry::get_dword(child, "Start"),
+        enabled: true,
+        trigger: String::new(),
+        next_run: String::new(),
+        task_path: String::new(),
+        selected: false,
+    })
+}
+
 fn scan_services(running: &HashSet<String>, out: &mut Vec<AutorunEntry>, light: bool) {
     let Some(key) = registry::open(Root::Hklm, SERVICES, View::Bit64) else {
         return;
     };
+    let manager = ServiceManager::open();
     for name in registry::subkeys(&key) {
         let path = format!("{SERVICES}\\{name}");
         let Some(child) = registry::open(Root::Hklm, &path, View::Bit64) else {
             continue;
         };
-        let Some(image) = registry::get_string(&child, "ImagePath") else {
+        if let Some(entry) = service_entry(&child, &name, &path, running, light, manager.as_ref()) {
+            out.push(entry);
+        }
+    }
+}
+
+/// Change stamp comparison: reuse only when both stamps exist and match.
+fn stamp_matches(now: Option<u64>, before: Option<u64>) -> bool {
+    matches!((now, before), (Some(now), Some(before)) if now == before)
+}
+
+fn scan_services_smart(
+    running: &HashSet<String>,
+    cached: Option<&AutorunCache>,
+    out: &mut Vec<AutorunEntry>,
+    stamps: &mut BTreeMap<String, u64>,
+) {
+    let Some(key) = registry::open(Root::Hklm, SERVICES, View::Bit64) else {
+        return;
+    };
+    let manager = ServiceManager::open();
+    let cached_entries: HashMap<&str, &AutorunEntry> = cached.map_or_default(|cache| {
+        cache
+            .entries
+            .iter()
+            .filter(|entry| entry.kind == AutorunKind::Service)
+            .map(|entry| (entry.service_name.as_str(), entry))
+            .collect()
+    });
+    for name in registry::subkeys(&key) {
+        let path = format!("{SERVICES}\\{name}");
+        let Some(child) = registry::open(Root::Hklm, &path, View::Bit64) else {
             continue;
         };
-        if image.trim().is_empty() {
+        let stamp = registry::last_write_time(&child);
+        if let Some(stamp) = stamp {
+            stamps.insert(name.clone(), stamp);
+        }
+        let reusable = if stamp_matches(
+            stamp,
+            cached.and_then(|cache| cache.service_stamps.get(&name).copied()),
+        ) {
+            cached_entries.get(name.as_str()).copied()
+        } else {
+            None
+        };
+        if let Some(previous) = reusable {
+            let mut entry = previous.clone();
+            entry.selected = false;
+            entry.status = manager
+                .as_ref()
+                .map_or_else(|| "Unknown".to_string(), |manager| manager.state(&name));
+            out.push(entry);
             continue;
         }
-        let display = registry::get_string(&child, "DisplayName")
-            .filter(|s| !s.trim().is_empty())
-            .map_or_else(
-                || name.clone(),
-                |raw| {
-                    let resolved = resolve_indirect(&raw);
-                    // An unresolved indirect string is worse than the key name.
-                    if resolved.starts_with('@') {
-                        name.clone()
-                    } else {
-                        resolved
-                    }
-                },
-            );
-        let exe = command_exe(&image);
-        let (_, publisher) = if light {
-            (String::new(), String::new())
-        } else {
-            version_info(&exe)
-        };
-        let status = if light {
-            exe_status(&exe, running)
-        } else {
-            service_state(&name)
-        };
-        if status == "Unknown" && !Path::new(&exe).exists() {
-            // Keep the entry; many services use driver paths we cannot check.
+        if let Some(entry) = service_entry(&child, &name, &path, running, false, manager.as_ref()) {
+            out.push(entry);
         }
-        let _ = running;
-        out.push(AutorunEntry {
-            id: format!("svc|{name}"),
-            name: display.trim().to_string(),
-            command: image.trim().to_string(),
-            location: format!("HKLM\\{path}"),
-            kind: AutorunKind::Service,
-            user: "All users".to_string(),
-            description: {
-                let resolved = resolve_indirect(
-                    &registry::get_string(&child, "Description").unwrap_or_default(),
-                );
-                if resolved.starts_with('@') {
-                    String::new()
-                } else {
-                    resolved
-                }
-            },
-            publisher,
-            status,
-            account: registry::get_string(&child, "ObjectName")
-                .unwrap_or_else(|| "LocalSystem".to_string())
-                .trim()
-                .to_string(),
-            root: Some(Root::Hklm),
-            key_path: path,
-            value_name: String::new(),
-            view: View::Bit64,
-            service_name: name,
-            start: registry::get_dword(&child, "Start"),
-            enabled: true,
-            trigger: String::new(),
-            next_run: String::new(),
-            task_path: String::new(),
-            selected: false,
-        });
     }
 }
 
@@ -615,43 +710,150 @@ struct TaskInfo {
     next_run: String,
 }
 
+fn task_entry(task: TaskInfo) -> AutorunEntry {
+    let exe = command_exe(&task.command);
+    let (_, publisher) = version_info(&exe);
+    let status = if task.enabled {
+        task.state.clone()
+    } else {
+        "Disabled".to_string()
+    };
+    AutorunEntry {
+        id: format!("task|{}", task.path),
+        name: task.name,
+        command: task.command,
+        location: task.folder,
+        kind: AutorunKind::ScheduledTask,
+        user: if is_system_task_path(&task.path) {
+            "All users".to_string()
+        } else {
+            "Current user".to_string()
+        },
+        description: task.description,
+        publisher,
+        status,
+        account: task.account,
+        root: None,
+        key_path: String::new(),
+        value_name: String::new(),
+        view: View::Bit64,
+        service_name: String::new(),
+        start: None,
+        enabled: task.enabled,
+        trigger: task.trigger,
+        next_run: task.next_run,
+        task_path: task.path,
+        selected: false,
+    }
+}
+
 fn scan_tasks(out: &mut Vec<AutorunEntry>) {
     for task in enumerate_tasks() {
-        let exe = command_exe(&task.command);
-        let (_, publisher) = version_info(&exe);
-        let status = if task.enabled {
-            task.state.clone()
-        } else {
-            "Disabled".to_string()
-        };
-        out.push(AutorunEntry {
-            id: format!("task|{}", task.path),
-            name: task.name,
-            command: task.command,
-            location: task.folder,
-            kind: AutorunKind::ScheduledTask,
-            user: if is_system_task_path(&task.path) {
-                "All users".to_string()
-            } else {
-                "Current user".to_string()
-            },
-            description: task.description,
-            publisher,
-            status,
-            account: task.account,
-            root: None,
-            key_path: String::new(),
-            value_name: String::new(),
-            view: View::Bit64,
-            service_name: String::new(),
-            start: None,
-            enabled: task.enabled,
-            trigger: task.trigger,
-            next_run: task.next_run,
-            task_path: task.path,
-            selected: false,
-        });
+        out.push(task_entry(task));
     }
+}
+
+fn task_status_label(code: i32) -> &'static str {
+    // _TASK_STATE codes: 0 unknown, 1 disabled, 2 running, 3 queued,
+    // 4 ready, 5 hidden.
+    match code {
+        1 => "Disabled",
+        2 => "Running",
+        3 => "Queued",
+        4 => "Ready",
+        5 => "Hidden",
+        _ => "Unknown",
+    }
+}
+
+fn task_xml_hash(task: &windows::Win32::System::TaskScheduler::IRegisteredTask) -> Option<u64> {
+    let xml = {
+        #[allow(unsafe_code)]
+        unsafe {
+            task.Xml()
+        }
+    }
+    .ok()?;
+    Some(util::fnv1a64(xml.to_string().as_bytes()))
+}
+
+fn scan_tasks_smart(
+    cached: Option<&AutorunCache>,
+    out: &mut Vec<AutorunEntry>,
+    stamps: &mut BTreeMap<String, u64>,
+) {
+    let cached_entries: HashMap<&str, &AutorunEntry> = cached.map_or_default(|cache| {
+        cache
+            .entries
+            .iter()
+            .filter(|entry| entry.kind == AutorunKind::ScheduledTask)
+            .map(|entry| (entry.task_path.as_str(), entry))
+            .collect()
+    });
+    for_each_registered_task(|task| {
+        let Some(path) = {
+            #[allow(unsafe_code)]
+            unsafe {
+                task.Path()
+            }
+        }
+        .ok()
+        .map(|value| value.to_string()) else {
+            return;
+        };
+        let hash = task_xml_hash(task);
+        let reusable = if stamp_matches(
+            hash,
+            cached.and_then(|cache| cache.task_stamps.get(&path).copied()),
+        ) {
+            cached_entries.get(path.as_str()).copied()
+        } else {
+            None
+        };
+        if let Some(previous) = reusable {
+            let mut entry = previous.clone();
+            entry.selected = false;
+            let enabled = {
+                #[allow(unsafe_code)]
+                unsafe {
+                    task.Enabled()
+                }
+            }
+            .map_or(true, |value| value.0 != 0);
+            let state_code = {
+                #[allow(unsafe_code)]
+                unsafe {
+                    task.State()
+                }
+            }
+            .map_or(-1, |state| state.0);
+            entry.enabled = enabled;
+            entry.status = if enabled {
+                task_status_label(state_code).to_string()
+            } else {
+                "Disabled".to_string()
+            };
+            entry.next_run = {
+                #[allow(unsafe_code)]
+                unsafe {
+                    task.NextRunTime()
+                }
+            }
+            .map_or_else(|_| String::new(), ole_date_label);
+            if let Some(hash) = hash {
+                stamps.insert(path, hash);
+            }
+            out.push(entry);
+            return;
+        }
+        if let Some(info) = task_info(task) {
+            let path = info.path.clone();
+            out.push(task_entry(info));
+            if let Some(hash) = hash {
+                stamps.insert(path, hash);
+            }
+        }
+    });
 }
 
 /// Enumerate every scheduled task (including hidden ones) through COM.
@@ -676,7 +878,9 @@ fn com_count(call: impl FnOnce(*mut i32) -> windows::core::Result<()>) -> i32 {
     if result.is_ok() { count } else { 0 }
 }
 
-fn enumerate_tasks() -> Vec<TaskInfo> {
+fn for_each_registered_task(
+    mut visit: impl FnMut(&windows::Win32::System::TaskScheduler::IRegisteredTask),
+) {
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
         CoUninitialize,
@@ -694,7 +898,7 @@ fn enumerate_tasks() -> Vec<TaskInfo> {
         }
     };
     let owns_apartment = hr.is_ok();
-    let result = (|| -> Result<Vec<TaskInfo>, String> {
+    let result = (|| -> Result<(), String> {
         let service: windows::Win32::System::TaskScheduler::ITaskService = {
             #[allow(unsafe_code)]
             unsafe {
@@ -717,9 +921,8 @@ fn enumerate_tasks() -> Vec<TaskInfo> {
             }
         }
         .map_err(|e| e.to_string())?;
-        let mut out = Vec::new();
-        walk_task_folder(&root, &mut out);
-        Ok(out)
+        walk_task_folder(&root, &mut visit);
+        Ok(())
     })();
     if owns_apartment {
         #[allow(unsafe_code)]
@@ -727,12 +930,22 @@ fn enumerate_tasks() -> Vec<TaskInfo> {
             CoUninitialize();
         }
     }
-    result.unwrap_or_default()
+    let _ = result;
+}
+
+fn enumerate_tasks() -> Vec<TaskInfo> {
+    let mut out = Vec::new();
+    for_each_registered_task(|task| {
+        if let Some(info) = task_info(task) {
+            out.push(info);
+        }
+    });
+    out
 }
 
 fn walk_task_folder(
     folder: &windows::Win32::System::TaskScheduler::ITaskFolder,
-    out: &mut Vec<TaskInfo>,
+    visit: &mut impl FnMut(&windows::Win32::System::TaskScheduler::IRegisteredTask),
 ) {
     use windows::Win32::System::Variant::VARIANT;
     // TASK_ENUM_HIDDEN (1): include hidden tasks in the enumeration.
@@ -757,10 +970,8 @@ fn walk_task_folder(
                     tasks.get_Item(&VARIANT::from(index))
                 }
             };
-            if let Ok(task) = task
-                && let Some(info) = task_info(&task)
-            {
-                out.push(info);
+            if let Ok(task) = task {
+                visit(&task);
             }
         }
     }
@@ -794,7 +1005,7 @@ fn walk_task_folder(
                 }
             };
             if let Ok(sub) = sub {
-                walk_task_folder(&sub, out);
+                walk_task_folder(&sub, visit);
             }
         }
     }
@@ -831,8 +1042,6 @@ fn task_info(task: &windows::Win32::System::TaskScheduler::IRegisteredTask) -> O
         Some(0) | None => "\\".to_string(),
         Some(pos) => path[..pos].to_string(),
     };
-    // _TASK_STATE codes: 0 unknown, 1 disabled, 2 running, 3 queued,
-    // 4 ready, 5 hidden.
     let state_code = {
         #[allow(unsafe_code)]
         unsafe {
@@ -840,15 +1049,7 @@ fn task_info(task: &windows::Win32::System::TaskScheduler::IRegisteredTask) -> O
         }
     }
     .map_or(-1, |s| s.0);
-    let state = match state_code {
-        1 => "Disabled",
-        2 => "Running",
-        3 => "Queued",
-        4 => "Ready",
-        5 => "Hidden",
-        _ => "Unknown",
-    }
-    .to_string();
+    let state = task_status_label(state_code).to_string();
     let next_run = {
         #[allow(unsafe_code)]
         unsafe {
@@ -1165,6 +1366,15 @@ pub fn open_entry_folder(entry: &AutorunEntry) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn change_stamps_reuse_only_when_both_exist_and_match() {
+        assert!(stamp_matches(Some(7), Some(7)));
+        assert!(!stamp_matches(Some(7), Some(8)));
+        assert!(!stamp_matches(None, Some(7)));
+        assert!(!stamp_matches(Some(7), None));
+        assert!(!stamp_matches(None, None));
+    }
 
     fn service(start: Option<u32>) -> AutorunEntry {
         AutorunEntry {

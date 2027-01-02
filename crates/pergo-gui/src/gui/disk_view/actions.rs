@@ -21,6 +21,7 @@ impl PergoApp {
         self.disk.history.truncate(self.disk.history_index + 1);
         self.disk.history.push(self.disk.view.clone());
         self.disk.history_index = self.disk.history.len() - 1;
+        self.refresh_disk_legend();
         cx.notify();
     }
 
@@ -62,6 +63,7 @@ impl PergoApp {
                 .cloned()
                 .unwrap_or_default();
             self.disk.selected = None;
+            self.refresh_disk_legend();
         }
         cx.notify();
     }
@@ -76,6 +78,7 @@ impl PergoApp {
                 .cloned()
                 .unwrap_or_default();
             self.disk.selected = None;
+            self.refresh_disk_legend();
         }
         cx.notify();
     }
@@ -149,7 +152,12 @@ impl PergoApp {
     /// Show `folder` on the Disk usage tab. When the loaded tree already
     /// contains the folder, jump to it and select it; otherwise scan the
     /// folder as the new scan root.
-    pub(in crate::gui) fn explore_in_disk(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+    pub(in crate::gui) fn explore_in_disk(
+        &mut self,
+        folder: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(tree) = self.disk.tree.clone()
             && let Some(node) = tree.resolve_path(&folder)
         {
@@ -159,6 +167,9 @@ impl PergoApp {
             self.disk.reclaim_only = false;
             self.disk.match_only = false;
             self.filter_text.clear();
+            self.filter
+                .update(cx, |state, cx| state.set_value("", window, cx));
+            self.schedule_disk_search(cx);
             self.disk.focus_pending.set(true);
             let crumbs = tree.crumbs_of(node);
             self.disk_go_to(crumbs, cx);
@@ -173,7 +184,12 @@ impl PergoApp {
     /// Context-menu entry point for an Updates package: resolve its
     /// install folder (manager package folder, else the matching
     /// Installed row) and show it on the Disk usage tab.
-    pub(in crate::gui) fn open_disk_for_package(&mut self, pkg: &Package, cx: &mut Context<Self>) {
+    pub(in crate::gui) fn open_disk_for_package(
+        &mut self,
+        pkg: &Package,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let folder = crate::ui::icons::package_location(&pkg.source, &pkg.id)
             .filter(|path| path.is_dir())
             .or_else(|| {
@@ -184,7 +200,7 @@ impl PergoApp {
                     .and_then(installed_folder)
             });
         if let Some(dir) = folder {
-            self.explore_in_disk(dir, cx);
+            self.explore_in_disk(dir, window, cx);
         } else {
             self.log_error(format!("No install folder found for {}.", pkg.name));
             cx.notify();
@@ -195,10 +211,11 @@ impl PergoApp {
     pub(in crate::gui) fn open_disk_for_installed(
         &mut self,
         item: &InstalledItem,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(dir) = installed_folder(item) {
-            self.explore_in_disk(dir, cx);
+            self.explore_in_disk(dir, window, cx);
         } else {
             self.log_error(format!("No install location is set for {}.", item.name));
             cx.notify();
@@ -288,12 +305,6 @@ impl PergoApp {
         self.config.save();
         self.disk.category_filter = None;
         self.disk.reclaim_only = false;
-        cx.notify();
-    }
-
-    /// Toggle the matches-only treemap layout when the filter has text.
-    pub(in crate::gui) fn disk_toggle_match_only(&mut self, cx: &mut Context<Self>) {
-        self.disk.match_only = !self.filter_text.trim().is_empty() && !self.disk.match_only;
         cx.notify();
     }
 

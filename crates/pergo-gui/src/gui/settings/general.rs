@@ -329,7 +329,9 @@ impl PergoApp {
                     .line_height(rems(1.125))
                     .text_size(rems(0.75))
                     .text_color(theme::text_subtle())
-                    .child("Installed list, release info, and cached icons."),
+                    .child(
+                        "Installed list, release info, icons, startup entries, and disk snapshots.",
+                    ),
             ))
             .child(
                 theme::button_with_icon(

@@ -30,7 +30,8 @@ pub fn path() -> PathBuf {
 }
 
 /// Folder holding every Pergo cache file: the installed list cache, the
-/// release-info cache, the uninstall history, and the cached icons subfolder.
+/// release-info cache, the uninstall history, the cached icons subfolder,
+/// the autorun snapshot, and the disk-usage snapshots subfolder.
 pub fn dir() -> PathBuf {
     crate::base::storage::dir()
 }
@@ -49,9 +50,12 @@ fn remove_counting(file: &Path) -> u64 {
 fn clear_in(folder: &Path) -> u64 {
     let mut freed = remove_counting(&folder.join("cache.json"));
     freed += remove_counting(&folder.join("release-cache.json"));
-    if let Ok(entries) = std::fs::read_dir(folder.join("icons")) {
-        for entry in entries.flatten() {
-            freed += remove_counting(&entry.path());
+    freed += remove_counting(&folder.join("autorun-cache.json"));
+    for subdir in ["icons", "disk-cache"] {
+        if let Ok(entries) = std::fs::read_dir(folder.join(subdir)) {
+            for entry in entries.flatten() {
+                freed += remove_counting(&entry.path());
+            }
         }
     }
     freed
@@ -423,10 +427,16 @@ mod tests {
             std::fs::create_dir_all(dir.join("icons")).is_ok(),
             "create temp cache dir for clear test"
         );
+        assert!(
+            std::fs::create_dir_all(dir.join("disk-cache")).is_ok(),
+            "create temp disk-cache dir for clear test"
+        );
         for (file, bytes) in [
             (dir.join("cache.json"), 10usize),
             (dir.join("release-cache.json"), 20usize),
+            (dir.join("autorun-cache.json"), 15usize),
             (dir.join("icons").join("abc.png"), 30usize),
+            (dir.join("disk-cache").join("snapshot.bin"), 25usize),
             (dir.join("uninstalled.json"), 40usize),
             (dir.join("keep.txt"), 50usize),
         ] {
@@ -435,10 +445,12 @@ mod tests {
                 "write temp cache file for clear test"
             );
         }
-        assert_eq!(super::clear_in(&dir), 60);
+        assert_eq!(super::clear_in(&dir), 100);
         assert!(!dir.join("cache.json").exists());
         assert!(!dir.join("release-cache.json").exists());
+        assert!(!dir.join("autorun-cache.json").exists());
         assert!(!dir.join("icons").join("abc.png").exists());
+        assert!(!dir.join("disk-cache").join("snapshot.bin").exists());
         assert!(dir.join("uninstalled.json").exists());
         assert!(dir.join("keep.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);

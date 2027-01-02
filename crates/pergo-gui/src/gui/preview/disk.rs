@@ -78,6 +78,18 @@ impl PergoApp {
         );
 
         let mut actions = div().flex().flex_wrap().items_center().gap(theme::GAP_SM);
+        if self.disk_search_active() {
+            actions = actions.child(
+                theme::button(
+                    "preview-disk-show-treemap",
+                    "Show in treemap",
+                    ButtonKind::Standard,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.disk_search_show_in_treemap(node, window, cx);
+                })),
+            );
+        }
         if let Some(reason) = &blocked {
             actions = actions.child(
                 div()

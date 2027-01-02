@@ -309,7 +309,8 @@ pub fn search_pill_button(
     el
 }
 
-fn state_shell(icon: impl IntoElement, title: &'static str, hint: &'static str) -> Div {
+fn state_shell(icon: impl IntoElement, title: &'static str, hint: impl Into<SharedString>) -> Div {
+    let hint: SharedString = hint.into();
     div()
         .flex_1()
         .min_h_0()
@@ -345,6 +346,17 @@ fn state_shell(icon: impl IntoElement, title: &'static str, hint: &'static str) 
 
 /// Centered empty state: a large quiet icon, a short title and one hint.
 pub fn empty_state(icon: impl Into<Icon>, title: &'static str, hint: &'static str) -> Div {
+    state_shell(
+        Icon::new(icon)
+            .size(px(32.))
+            .text_color(theme::text_subtle()),
+        title,
+        hint,
+    )
+}
+
+/// Like [`empty_state`], with a formatted hint of any length.
+pub fn empty_state_owned(icon: impl Into<Icon>, title: &'static str, hint: String) -> Div {
     state_shell(
         Icon::new(icon)
             .size(px(32.))

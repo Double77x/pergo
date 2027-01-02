@@ -306,7 +306,7 @@ fn fill_records(
 }
 
 #[cfg(windows)]
-fn unix_seconds(ticks: i64) -> i64 {
+pub(super) fn unix_seconds(ticks: i64) -> i64 {
     const EPOCH_TICKS: i64 = 116_444_736_000_000_000;
     const TICKS_PER_SECOND: i64 = 10_000_000;
     ((ticks - EPOCH_TICKS) / TICKS_PER_SECOND).max(0)

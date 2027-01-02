@@ -150,6 +150,10 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 13] = [
                 "Autorun lists Runs and RunOnce registry entries, Startup folder items, services, and scheduled tasks. Pick a filter on the left.",
             ),
             (
+                "Saved list",
+                "Pergo saves the last list in the data folder. Saved rows show at once when you open the tab, then Pergo checks services and scheduled tasks for changes and updates their status. Press Refresh to scan everything again.",
+            ),
+            (
                 "Actions",
                 "Run starts an entry now. Remove deletes the entry. Open folder shows the entry location.",
             ),
@@ -221,7 +225,11 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 13] = [
             ),
             (
                 "Data folder",
-                "Settings > General shows the folder for settings, backups, logs, themes, and cache. It is %APPDATA%\\pergo by default. Change folder moves all files to the new folder. For one run only, pergo --data-dir <folder> (or the PERGO_DATA_DIR environment variable) overrides the saved folder without writing the registry value.",
+                "Settings > General shows the folder for settings, backups, logs, themes, saved Disk usage scans, the saved startup list, and other cache files. It is %APPDATA%\\pergo by default. Change folder moves all files to the new folder. For one run only, pergo --data-dir <folder> (or the PERGO_DATA_DIR environment variable) overrides the saved folder without writing the registry value.",
+            ),
+            (
+                "Saved results",
+                "Pergo saves the Installed list, release info, icons, saved startup and update lists, and Disk usage scans (which also power the Disk usage file search) in the data folder. Saved results show at once while Pergo checks for changes; press Refresh for a full scan. Clear cache removes them, and they rebuild when needed.",
             ),
             (
                 "Administrator",
@@ -263,7 +271,23 @@ const HELP_SECTIONS: [(&str, &[(&str, &str)]); 13] = [
         &[
             (
                 "Treemap",
-                "Pick a drive or folder to draw it as a treemap, sized by allocated bytes, apparent size, or file count and coloured by what kind of data it is. Reclaimable space is hatched, and the legend filters by kind.",
+                "Pick a drive or folder to draw it as a treemap, sized by allocated bytes, apparent size, or file count and coloured by what kind of data it is. Common file types are grouped too: photos, videos, audio, documents, data (parquet, CSV, spreadsheets), archives, and code. Reclaimable space is hatched, and the legend filters by kind.",
+            ),
+            (
+                "Legend",
+                "The legend and its totals follow the folder you drill into. Click a kind or Recyclable to dim everything else; when that kind has no space in the new folder, the filter clears so the map does not go blank.",
+            ),
+            (
+                "Search files",
+                "Type a file name or extension in the search box and the treemap becomes a table of matching files with folder, size, type, and modified date. Search runs in the background and rows appear as they are found, so typing stays smooth. Pergo lists the first 5,000 matches and shows the full count above the table.",
+            ),
+            (
+                "Show in treemap",
+                "Pick a result to see its details, then press Show in treemap or use the row menu to jump to its folder with the file selected. The row menu also opens its location and copies its path. Clear the search box to return to the treemap.",
+            ),
+            (
+                "Saved scans",
+                "Pergo saves each scan in the data folder, so the next visit shows the last treemap and its search results at once while it checks for changes. Press Refresh for a full scan. Without administrator rights, a scan from the last 10 minutes can be shown as-is until Refresh. Very large scans are not saved.",
             ),
             (
                 "Details and recycle",
@@ -396,7 +420,7 @@ impl PergoApp {
                                     .text_size(rems(0.75))
                                     .text_color(theme::text_muted())
                                     .child(
-                                        "Native Windows package updater and cleanup tool for fourteen package managers, installed programs, caches, disk usage, history, autorun, and tools.",
+                                        "Native Windows package updater and cleanup tool for fourteen package managers, installed programs, caches, disk usage with file search, history, autorun, and tools.",
                                     ),
                             )
                             .into_any_element(),
@@ -454,7 +478,12 @@ mod tests {
         let section = filtered_help_sections("autorun");
         assert_eq!(section.len(), 1);
         assert_eq!(section[0].0, "Autorun");
-        assert_eq!(section[0].1.len(), 4);
+        assert_eq!(section[0].1.len(), 5);
+        let search = filtered_help_sections("file name or extension");
+        assert_eq!(search.len(), 1);
+        assert_eq!(search[0].0, "Disk usage");
+        assert_eq!(search[0].1.len(), 1);
+        assert_eq!(search[0].1[0].0, "Search files");
         let refresh = filtered_help_sections("ctrl+r");
         assert_eq!(refresh.len(), 1);
         assert_eq!(refresh[0].0, "Shortcuts");

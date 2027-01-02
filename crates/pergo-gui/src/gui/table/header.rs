@@ -149,6 +149,7 @@ impl PergoApp {
                 .take(SAMPLE)
                 .map(|pkg| self.hidden_column_text(pkg, col))
                 .collect(),
+            "search" => self.search_column_texts(col),
             _ => Vec::new(),
         }
     }
@@ -302,6 +303,7 @@ impl PergoApp {
             "services" => ("services-columns-popover", "services-columns-btn"),
             "caches" => ("caches-columns-popover", "caches-columns-btn"),
             "hidden" => ("hidden-columns-popover", "hidden-columns-btn"),
+            "search" => ("search-columns-popover", "search-columns-btn"),
             _ => ("columns-popover", "columns-btn"),
         };
         column_menu::render_columns_popover(

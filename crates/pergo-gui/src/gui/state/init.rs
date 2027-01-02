@@ -61,24 +61,26 @@ impl PergoApp {
         let cached_installed = cache.as_ref().is_some_and(|c| !c.installed.is_empty());
         scan::spawn_scan_gui(tx.clone(), enabled);
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search..."));
-        let sub =
-            cx.subscribe_in(
-                &filter,
-                window,
-                |this: &mut Self, state, event, _, cx| match event {
-                    InputEvent::Change => {
-                        this.filter_text = state.read(cx).value().to_string();
-                        if this.filter_text.trim().is_empty() {
-                            this.disk.match_only = false;
-                        }
-                        cx.notify();
+        let sub = cx.subscribe_in(
+            &filter,
+            window,
+            |this: &mut Self, state, event, window, cx| match event {
+                InputEvent::Change => {
+                    this.filter_text = state.read(cx).value().to_string();
+                    if this.filter_text.trim().is_empty() {
+                        this.disk.match_only = false;
                     }
-                    InputEvent::PressEnter { .. } if this.tab == Tab::DiskUsage => {
-                        this.disk_toggle_match_only(cx);
+                    if this.tab == Tab::DiskUsage {
+                        this.schedule_disk_search(cx);
                     }
-                    _ => {}
-                },
-            );
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } if this.tab == Tab::DiskUsage => {
+                    this.search_open_first(window, cx);
+                }
+                _ => {}
+            },
+        );
         let install_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Search enabled package managers to install")
         });

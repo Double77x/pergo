@@ -54,12 +54,13 @@ pub struct Palette {
     pub synced: u32,
     /// Disk usage treemap data colours, one per category in
     /// `Category::index` order (code, toolchain, apps, system, synced,
-    /// git, media, documents, cache, agent scratch, other, games,
-    /// photos, virtual machines, downloads, backups). Zero
-    /// slots are derived from the anchors by `finalize_palette`, so
-    /// every theme gets a coherent set; flat themes may set individual
-    /// slots explicitly (`dataCode`, `dataCache`, ...).
-    pub data_colors: [u32; 16],
+    /// git, audio, documents, cache, agent scratch, other, games,
+    /// photos, virtual machines, downloads, backups, videos, data,
+    /// archives). Zero slots are derived from the anchors by
+    /// `finalize_palette`, so every theme gets a coherent set; flat
+    /// themes may set individual slots explicitly (`dataCode`,
+    /// `dataCache`, ...).
+    pub data_colors: [u32; Palette::DATA_COLOR_COUNT],
     /// Opacity of card surfaces over the glass backdrop.
     pub card_alpha: f32,
     /// Opacity of the window frame behind the cards.
@@ -86,6 +87,9 @@ impl Default for Palette {
 }
 
 impl Palette {
+    /// Number of treemap data colour slots (one per category code).
+    pub const DATA_COLOR_COUNT: usize = 19;
+
     /// Built-in light counterpart of the default dark palette, used when no
     /// light theme file is selected.
     pub fn light_default() -> Self {
@@ -143,7 +147,12 @@ impl Palette {
     /// its own hue family without per-theme hand tuning. Hues are
     /// offsets from the signal (accent) hue; synced and git take the
     /// synced/danger hues. Order is `Category::index` order.
-    pub fn derive_data_colors(signal: u32, danger: u32, synced: u32, light: bool) -> [u32; 16] {
+    pub fn derive_data_colors(
+        signal: u32,
+        danger: u32,
+        synced: u32,
+        light: bool,
+    ) -> [u32; Self::DATA_COLOR_COUNT] {
         let (signal_h, _, _) = hsl_of(signal);
         let (danger_h, _, _) = hsl_of(danger);
         let (synced_h, synced_s, _) = hsl_of(synced);
@@ -168,6 +177,9 @@ impl Palette {
             at(signal_h + 0.12, 0.44, 0.40),        // Virtual machines
             at(signal_h + 0.70, 0.50, 0.40),        // Downloads: deep violet family
             at(signal_h + 0.42, 0.22, 0.36),        // Backups: muted teal, darker than Photos
+            at(signal_h + 0.92, 0.50, 0.42),        // Videos: rose-magenta family
+            at(signal_h + 0.16, 0.54, 0.51),        // Data: bright cyan-teal family
+            at(signal_h + 0.82, 0.30, 0.42),        // Archives: muted violet family
         ]
     }
 }

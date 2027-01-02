@@ -56,13 +56,15 @@ impl DirSource {
 }
 
 /// Files and folders that live in the data folder.
-const DATA_ITEMS: [&str; 11] = [
+const DATA_ITEMS: [&str; 13] = [
     "pergo.config.json",
     "backups",
     "logs",
     "themes",
     "cache.json",
     "release-cache.json",
+    "autorun-cache.json",
+    "disk-cache",
     "uninstalled.json",
     "history.json",
     "manager-health.json",
@@ -454,10 +456,13 @@ mod tests {
         assert!(std::fs::create_dir_all(old.join("logs")).is_ok());
         assert!(std::fs::create_dir_all(old.join("themes")).is_ok());
         assert!(std::fs::create_dir_all(old.join("icons")).is_ok());
+        assert!(std::fs::create_dir_all(old.join("disk-cache")).is_ok());
         for (path, body) in [
             (old.join("pergo.config.json"), "{}"),
             (old.join("cache.json"), "[]"),
             (old.join("release-cache.json"), "{}"),
+            (old.join("autorun-cache.json"), "{}"),
+            (old.join("disk-cache").join("c.bin"), "snapshot"),
             (old.join("uninstalled.json"), "{}"),
             (old.join("history.json"), "{}"),
             (old.join("manager-health.json"), "{}"),
@@ -471,8 +476,10 @@ mod tests {
         }
         assert!(std::fs::create_dir_all(&target).is_ok());
         let moved = move_items(&old, &target).map(|v| v.len());
-        assert_eq!(moved, Ok(11));
+        assert_eq!(moved, Ok(13));
         assert!(target.join("pergo.config.json").is_file());
+        assert!(target.join("autorun-cache.json").is_file());
+        assert!(target.join("disk-cache").join("c.bin").is_file());
         assert!(target.join("history.json").is_file());
         assert!(target.join("manager-health.json").is_file());
         assert!(target.join("retry-after-restart.json").is_file());

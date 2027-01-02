@@ -10,8 +10,8 @@ use crate::base::model::{
     ThemeEntry,
 };
 use crate::cleanup::cleaner::CleanKind;
-use crate::cleanup::disk_usage::ScanOutcome;
 use crate::cleanup::disk_usage::cache::LoadedSnapshot;
+use crate::cleanup::disk_usage::{DiskAggregates, DiskRefreshOutcome, DiskTree, ScanOutcome};
 use crate::sources::catalog::InstallCandidate;
 use crate::sources::release::ReleaseInfo;
 use crate::sources::runtimes::{AvailableSection, RuntimeToolState};
@@ -115,6 +115,8 @@ pub enum AppMsg {
     JunkGroups(Vec<JunkGroup>),
     /// Broken registry entry scan finished.
     BrokenEntries(Vec<BrokenEntry>),
+    /// Cached autorun rows loaded; a background check is still running.
+    AutorunCached(Vec<AutorunEntry>),
     /// Autorun scan finished.
     AutorunLoaded(Vec<AutorunEntry>),
     /// PATH Doctor scan finished.
@@ -279,12 +281,20 @@ pub enum AppMsg {
         result: Result<ScanOutcome, String>,
     },
     /// The saved Disk usage snapshot for a root finished loading on a
-    /// worker thread (see `cache::load_fresh`). `key` is the folded
+    /// worker thread (see `cache::load_snapshot`). `key` is the folded
     /// root key; `outcome` is `None` when no valid snapshot exists.
     DiskCacheLoaded {
         key: String,
         root: PathBuf,
         outcome: Option<LoadedSnapshot>,
+    },
+    /// A worker checked an in-memory Disk usage tree against the change
+    /// journal and patched it when only changed paths were found.
+    DiskRefreshDone {
+        key: String,
+        root: PathBuf,
+        request: u64,
+        outcome: DiskRefreshOutcome,
     },
     /// A Disk usage delete job finished: items removed, items left
     /// alone, and their allocated bytes. `permanent` is true for the
@@ -294,5 +304,32 @@ pub enum AppMsg {
         fail: usize,
         bytes: u64,
         permanent: bool,
+    },
+    /// A streamed batch from a background Disk usage file search.
+    /// `request` matches the latest search request so stale batches
+    /// are dropped; `done` is true on the final batch.
+    DiskSearchBatch {
+        request: u64,
+        query: String,
+        tree_ptr: usize,
+        tree_len: usize,
+        ids: Vec<u32>,
+        total: usize,
+        scanned: usize,
+        done: bool,
+    },
+    /// Hidden-only tree reprojection finished on a worker thread.
+    DiskReprojectDone {
+        request: u64,
+        include_hidden: bool,
+        tree: DiskTree,
+        aggregates: DiskAggregates,
+    },
+    /// Background reclaimable-total walk for a drilled Disk usage view.
+    DiskLegendReclaim {
+        request: u64,
+        tree_ptr: usize,
+        tree_len: usize,
+        bytes: u64,
     },
 }

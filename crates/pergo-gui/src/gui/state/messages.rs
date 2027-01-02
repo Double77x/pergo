@@ -358,6 +358,16 @@ impl PergoApp {
                         if count == 1 { "finding" } else { "findings" }
                     ));
                 }
+                AppMsg::AutorunCached(entries) => {
+                    let count = entries.len();
+                    self.autorun = entries;
+                    self.autorun_loaded = true;
+                    self.status = format!(
+                        "{} autorun items loaded. Checking for changes...",
+                        util::format_count(count)
+                    );
+                    self.load_missing_icons();
+                }
                 AppMsg::AutorunLoaded(entries) => {
                     let count = entries.len();
                     self.autorun = entries;
@@ -475,6 +485,44 @@ impl PergoApp {
                 }
                 AppMsg::DiskCacheLoaded { key, root, outcome } => {
                     self.apply_disk_cache_loaded(&key, &root, outcome, cx);
+                }
+                AppMsg::DiskSearchBatch {
+                    request,
+                    query,
+                    tree_ptr,
+                    tree_len,
+                    ids,
+                    total,
+                    scanned,
+                    done,
+                } => {
+                    self.apply_disk_search_batch(
+                        request, &query, tree_ptr, tree_len, ids, total, scanned, done, cx,
+                    );
+                }
+                AppMsg::DiskReprojectDone {
+                    request,
+                    include_hidden,
+                    tree,
+                    aggregates,
+                } => {
+                    self.apply_disk_reproject_done(request, include_hidden, tree, aggregates, cx);
+                }
+                AppMsg::DiskLegendReclaim {
+                    request,
+                    tree_ptr,
+                    tree_len,
+                    bytes,
+                } => {
+                    self.apply_disk_legend_reclaim(request, tree_ptr, tree_len, bytes, cx);
+                }
+                AppMsg::DiskRefreshDone {
+                    key,
+                    root,
+                    request,
+                    outcome,
+                } => {
+                    self.apply_disk_refresh_done(&key, &root, request, outcome, cx);
                 }
                 AppMsg::DiskDeleteDone {
                     ok,

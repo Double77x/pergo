@@ -160,9 +160,9 @@ pub struct DiskTree {
     /// so ids recorded during the scan (parent links, hardlink
     /// identities, GUI selection) stay valid across re-sorts.
     pub(super) order: Vec<u32>,
-    /// One packed classification byte per node (see `classify`); only
-    /// directories carry a meaningful value.
-    pub(super) classes: Vec<u8>,
+    /// One packed classification code per node (see `classify`): the
+    /// category (12 bits) and optional reclaim reason (4 bits).
+    pub(super) classes: Vec<u16>,
     pub(super) metric: Metric,
     pub(super) apparent: bool,
     pub(super) include_hidden: bool,
@@ -494,14 +494,14 @@ impl DiskTree {
         }
     }
 
-    /// Classification byte of a node (directories only; see `classify`).
-    pub(crate) fn class_byte(&self, id: u32) -> u8 {
+    /// Packed classification code of a node (see `classify`).
+    pub(crate) fn class_code(&self, id: u32) -> u16 {
         self.classes.get(id as usize).copied().unwrap_or(0)
     }
 
-    pub(crate) fn set_class_byte(&mut self, id: u32, byte: u8) {
+    pub(crate) fn set_class_code(&mut self, id: u32, code: u16) {
         if let Some(slot) = self.classes.get_mut(id as usize) {
-            *slot = byte;
+            *slot = code;
         }
     }
 

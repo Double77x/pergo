@@ -9,8 +9,9 @@
 //!   "success": "#..." }`. Missing keys keep the built-in values. Optional
 //!   `dataCode`, `dataToolchain`, `dataApps`, `dataSystem`, `dataSynced`,
 //!   `dataGit`, `dataMedia`, `dataDocuments`, `dataCache`,
-//!   `dataAgentScratch` and `dataOther` keys set treemap data colours;
-//!   unset slots derive from the theme anchors.
+//!   `dataAgentScratch`, `dataOther`, `dataVideos`, `dataData`, and
+//!   `dataArchives` keys set treemap data colours; unset slots derive
+//!   from the theme anchors.
 
 use super::theme_data::{
     BASE_DARK, BASE_LIGHT, BUILTIN_THEMES, BuiltinThemeSpec, CARD_KEYS, DANGER_KEYS, GROUND_KEYS,
@@ -33,7 +34,7 @@ pub const DEFAULT_THEME_NAME: &str = "Default";
 pub const BUILTIN_PREFIX: &str = "builtin:";
 
 /// Flat-theme treemap data colour keys, in `Category::index` order.
-const DATA_KEYS: [[&str; 2]; 16] = [
+const DATA_KEYS: [[&str; 2]; Palette::DATA_COLOR_COUNT] = [
     ["dataCode", "data_code"],
     ["dataToolchain", "data_toolchain"],
     ["dataApps", "data_apps"],
@@ -50,6 +51,9 @@ const DATA_KEYS: [[&str; 2]; 16] = [
     ["dataVirtualMachines", "data_virtual_machines"],
     ["dataDownloads", "data_downloads"],
     ["dataBackups", "data_backups"],
+    ["dataVideos", "data_videos"],
+    ["dataData", "data_data"],
+    ["dataArchives", "data_archives"],
 ];
 
 fn builtin_palette(spec: &BuiltinThemeSpec) -> Palette {
@@ -63,7 +67,7 @@ fn builtin_palette(spec: &BuiltinThemeSpec) -> Palette {
         danger: spec.danger,
         on_danger: spec.on_danger,
         synced: spec.synced,
-        data_colors: [0; 16],
+        data_colors: [0; Palette::DATA_COLOR_COUNT],
         card_alpha: Palette::default_card_alpha(false),
         frame_alpha: Palette::default_frame_alpha(false),
     })
@@ -786,7 +790,7 @@ fn palette_from_vscode(raw: &RawTheme, kind_hint: Option<&str>) -> Palette {
         danger,
         on_danger: best_on(danger),
         synced,
-        data_colors: [0; 16],
+        data_colors: [0; Palette::DATA_COLOR_COUNT],
         card_alpha: Palette::default_card_alpha(false),
         frame_alpha: Palette::default_frame_alpha(false),
     })
@@ -842,7 +846,7 @@ fn load_flat_theme(obj: &Map<String, Value>, fallback_name: &str) -> Result<Load
     let synced = get(&["synced", "success"]).unwrap_or(default.synced);
     // Optional treemap data colours per category (Category::index
     // order); missing slots derive in finalize_palette.
-    let mut data_colors = [0u32; 16];
+    let mut data_colors = [0u32; Palette::DATA_COLOR_COUNT];
     for (slot, keys) in data_colors.iter_mut().zip(DATA_KEYS) {
         *slot = get(&keys).unwrap_or(0);
     }

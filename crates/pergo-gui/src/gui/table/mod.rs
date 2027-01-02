@@ -201,6 +201,32 @@ pub(super) fn table_cells(
     cells
 }
 
+/// Shared row cells without a selection checkbox: one width-fitted cell
+/// per visible column, matching [`PergoApp::render_columns_header_plain`].
+pub(super) fn table_cells_plain(
+    cols: &[Column],
+    widths: &[f32],
+    mut cell: impl FnMut(Column, f32) -> AnyElement,
+) -> Div {
+    let mut cells = div()
+        .flex()
+        .items_center()
+        .gap(theme::COL_GAP)
+        .w_full()
+        .pl(theme::ROW_PAD_L)
+        .pr(theme::ROW_PAD_R);
+    for (col, width) in cols.iter().copied().zip(widths.iter().copied()) {
+        cells = cells.child(
+            div()
+                .w(px(width))
+                .flex_none()
+                .min_w_0()
+                .child(cell(col, width)),
+        );
+    }
+    cells
+}
+
 /// Wraps a row in the fixed `H_ROW` + `ROW_GAP` slot used by virtual lists.
 fn virtual_table_row(row: impl IntoElement) -> AnyElement {
     div()

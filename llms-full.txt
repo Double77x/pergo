@@ -39,7 +39,8 @@ crate (`crates/pergo`). It has a GPUI desktop GUI
 Installed merges sixteen sources (the 14 managers plus Registry programs and
 Microsoft Store) with uninstall and leftover cleanup. Caches merges manager
 cache clearing with junk cleanup. Disk usage scans a folder or whole NTFS
-drive into a classified treemap. Agent mode (`pergo agent`, `agent/plan.rs`,
+drive into a classified treemap with built-in file search and a legend that
+follows drilled folders. Agent mode (`pergo agent`, `agent/plan.rs`,
 `agent/mcp.rs`) exposes the same scans as JSON and MCP tools; mutations are
 plan/apply only, behind `agent_allow_mutations` in the config. Package manager logic lives in
 `crates/pergo-core/src/managers/`. The GUI asks for administrator rights at startup;
@@ -128,10 +129,12 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
 - **Everything in one window.** Winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, Cargo, and VS Code extension updates sit beside installed programs, new installs, caches, startup items, and cleanup tools.
 - **Uninstall without leftovers.** Every uninstall runs through the right manager, built-in uninstaller, MSI, or `Remove-AppxPackage`. Pergo then finds the folders, shortcuts, and registry keys that were left behind.
 - **Clean up what builds up.** Package caches, junk files, browser and developer caches, startup entries and scheduled tasks, dead PATH entries, and broken uninstall registry keys are in the same window, with a confirmation before anything is removed.
-- **See where the space went.** The Disk usage tab draws any folder or whole drive as a treemap, coloured by what kind of data it is (code, caches, system, media), with reclaimable space hatched, a details pane for any tile, and mark-and-recycle from the map itself. Row menus in Updates, Installed, and Caches open the folder straight in Disk usage.
+- **See where the space went.** The Disk usage tab draws any folder or whole drive as a treemap, coloured by what kind of data it is (code, caches, system, audio, photos, videos, documents, data, archives, and more), with reclaimable space hatched, a details pane for any tile, and mark-and-recycle from the map itself. The legend and its totals follow the folder you drill into, so filtering by a kind keeps matching what is on screen. Row menus in Updates, Installed, and Caches open the folder straight in Disk usage.
+- **Find a file without leaving the map.** Type a file name or extension in the Disk usage search box and the treemap switches to a table of matching files with folder, size, type, and modified date. Rows appear as matches are found instead of waiting for the whole scan. Pick a row for the details pane, then press Show in treemap or use the row menu to jump to its folder with the file selected. Search uses the same scan, so there is no second scan.
+- **Saved views, fresh checks.** Installed, Disk usage (and its file search), and Autorun show their last results at once when you return, then Pergo checks for changes in the background. Refresh runs a full scan again, and Clear cache removes the saved data.
 - **Built for coding agents too.** `pergo agent` runs the same scans as structured JSON from the terminal, with plan/apply mutations behind a config permission, and `pergo agent mcp` serves it all as MCP tools over stdio.
 - **Safe by default.** Nothing in Windows changes without your action. Leftover files go to the Recycle Bin, registry keys are saved to `backups` before delete, and the scanner skips system folders and data that belongs to other apps.
-- **Fast and portable.** One `pergo.exe` with no installer and no console windows. Settings, themes, backups, and cache live in `%APPDATA%\pergo` by default, and the Installed list loads from a cache while a fresh scan runs.
+- **Fast and portable.** One `pergo.exe` with no installer and no console windows. Settings, themes, backups, and saved views live in `%APPDATA%\pergo` by default. Saved results open at once while fresh checks run in the background.
 
 ## Supported package managers
 
@@ -167,10 +170,10 @@ Registry programs and MS Store apps are also Installed sources, for uninstall an
   </tr>
   <tr>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/caches-dark.webp"><img src=".github/assets/caches.webp" alt="Caches tab with package manager caches and junk files"></picture><br><b>Caches</b><br>Package caches and junk files in one table with one selection and one <b>Clear selected</b> job. Junk covers temp files, browser and developer caches (your <code>.cache</code> folder, Go, Gradle, Maven, NuGet, Playwright, JetBrains, and more), crash dumps, Windows Update cache, Windows setup temp files, thumbnails, prefetch, the Recycle Bin, and loose junk files. Previous Windows installations (`Windows.old`) are listed too, unselected by default so the rollback copy stays until you choose it.</td>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/autorun-dark.webp"><img src=".github/assets/autorun.webp" alt="Autorun tab with registry entries, startup files, and services"></picture><br><b>Autorun</b><br>Registry Run and RunOnce keys, Startup folder items, services, and scheduled tasks, with sidebar filters. Run an entry, remove it, open its folder, or enable and disable a service or task. Windows-provided tasks are listed but cannot be removed from Pergo.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/autorun-dark.webp"><img src=".github/assets/autorun.webp" alt="Autorun tab with registry entries, startup files, and services"></picture><br><b>Autorun</b><br>Registry Run and RunOnce keys, Startup folder items, services, and scheduled tasks, with sidebar filters. Saved rows show at once, then Pergo checks for changes and refreshes service and task status; Refresh scans everything again. Run an entry, remove it, open its folder, or enable and disable a service or task. Windows-provided tasks are listed but cannot be removed from Pergo.</td>
   </tr>
   <tr>
-    <td colspan="2" valign="top"><b>Disk usage</b><br>Any folder or whole drive as a treemap: tiles sized by allocated bytes, apparent size, or file count, coloured by data kind (code, toolchains, apps, system, synced, Git, media, documents, caches, agent scratch), with reclaimable space hatched and a legend you can filter by. Scans run in parallel per root (whole-drive NTFS scans read the Master File Table directly when elevated), a revisited root paints instantly from cache while it revalidates, and the details pane follows the hovered tile with sizes, path, and its largest children. Mark tiles and recycle them in one reviewed job; protected locations are refused.</td>
+    <td colspan="2" width="100%" valign="top"><b>Disk usage</b><br>Any folder or whole drive as a treemap: tiles sized by allocated bytes, apparent size, or file count, coloured by data kind (code, toolchains, apps, system, synced, Git, audio, photos, videos, documents, data, archives, caches, agent scratch), with reclaimable space hatched and a legend you can filter by. Common file extensions group into categories (photos, videos, audio, documents, data such as CSV, Parquet, and spreadsheets, archives, code), and unknown folders take their dominant content category. The legend and its totals follow the folder you drill into, so a kind or Recyclable filter keeps matching what is on screen. Type a file name or extension in the search box to turn the map into a table of matching files with folder, size, type, and modified date; rows stream in as matches are found. Pick a row for the details pane, then press Show in treemap or use the row menu to jump to its folder with the file selected; the row menu also opens its location and copies its path. Clear the box to return to the treemap. Scans run in parallel per root (whole-drive NTFS scans read the Master File Table directly when elevated). Saved scans show the last treemap and search results at once and check for changes in the background; press Refresh for a full scan. Without administrator rights, a scan from the last 10 minutes can be shown as-is until Refresh. Very large scans are not saved. The details pane follows the hovered tile with sizes, path, and its largest children. Mark tiles and recycle them in one reviewed job; protected locations are refused. Row menus in Updates, Installed, and Caches open the folder straight in Disk usage.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/tools-dark.webp"><img src=".github/assets/tools.webp" alt="Tools tab showing the Browsers cleaner list"></picture><br><b>Tools</b><br>Windows tools, browser, Office, and Windows cleaners, Zero Write and Trim, Unrecoverable delete (drag files onto the page from Explorer to queue them), and the System Doctor (dead PATH entries and broken uninstall entries). Hunter mode and Backups open from the Installed sidebar.</td>
@@ -192,8 +195,8 @@ Registry programs and MS Store apps are also Installed sources, for uninstall an
 - **Per-package options.** Save a version, architecture, scope, install location, or extra arguments for one package from the Install confirmation, the Updates menu, or the preview pane. The next install, update, or uninstall of that package passes them to the manager. Each manager shows only the fields it supports. With no saved options, every command stays the same.
 - **Release age policy.** Set a minimum release age in Settings to hide and block upgrades that are too new. Settings > Sources > Supply chain can apply a per-manager cooldown as each manager's own global setting (npm, pnpm, Yarn, Bun, Deno, uv, pip): set the days per manager, Apply, and it shows whether the setting is active.
 - **Self-update check.** Pergo can check GitHub Releases at startup for a newer version and offer it in a toast and in Settings > Updates, where Update now downloads and installs it. Turn the startup check off in Settings > Updates.
-- **Fast start.** The Installed list is cached in the data folder (`%APPDATA%\pergo\cache.json` by default), while Updates always scan fresh in the background.
-- **One data folder.** `pergo.config.json`, imported themes in `themes`, registry backups in `backups`, and the cache live in `%APPDATA%\pergo`. Change the folder in Settings > General.
+- **Saved views, fresh checks.** The Installed list, Disk usage scans (and the file search inside them), and the Autorun list are saved in the data folder, so they show at once while Pergo checks for changes in the background. Press Refresh (or Ctrl+R) to run a full scan. Updates always scan fresh. When Windows does not let Pergo watch file changes (for example without administrator rights), a Disk usage scan from the last 10 minutes can be shown as-is until Refresh. Very large disk scans are not saved. Clear cache in Settings > General removes all saved lists and scans.
+- **One data folder.** `pergo.config.json`, imported themes in `themes`, registry backups in `backups`, saved Disk usage scans in `disk-cache`, the Autorun list in `autorun-cache.json`, and the other cache files live in `%APPDATA%\pergo`. Change the folder in Settings > General; Pergo moves the files with it.
 - **Fonts.** Settings > Appearance > Font picks any installed font, and the font size slider scales interface text from 80% to 130% (default 100%).
 - **Terminal and script modes.** `--tui` starts a terminal updater. `--list` and `--list-programs` print tab-separated text and exit. `pergo agent` prints one JSON envelope per command for coding agents and scripts.
 - **Agent plan/apply (opt-in).** Agent commands are read-only unless you set `"agent_allow_mutations": true` in `pergo.config.json`. Mutations then go through `pergo agent plan` (validates targets, returns a single-use token that expires in 15 minutes) and `pergo agent apply <token>` (revalidates, then runs the same core calls as the GUI). `pergo agent mcp` serves the same surface as MCP tools (`pergo_updates`, `pergo_plan`, …) over stdio. Agent mode never prompts for elevation: Chocolatey targets while unelevated fail with `elevation_required` and keep the token.
@@ -275,7 +278,9 @@ Pergo installs no services. It keeps its files in one data folder, `%APPDATA%\pe
 - `themes/`: imported theme files.
 - `backups/`: registry keys saved before delete. Backups older than 5 days are removed by default; set 0 to keep them.
 - `logs/`: saved session logs, when auto-save logs is on. Logs older than 5 days are removed by default; set 0 to keep them.
-- `cache.json`, `release-cache.json`, `uninstalled.json`, and `icons/`: cache and uninstall history.
+- `cache.json`, `release-cache.json`, `uninstalled.json`, and `icons/`: Installed cache, release info, uninstall history, and icons.
+- `disk-cache/`: saved Disk usage scans that also power the Disk usage file search. Scans show at once and update in the background; press Refresh for a full scan. Clear cache removes them.
+- `autorun-cache.json`: saved Autorun list. It shows at once, then Pergo checks for changes; Refresh scans everything again.
 - `history.json`: finished operations with their outcome, items, and output log (last 1000 operations).
 - `manager-health.json`: last success, failures, and maintenance results for each package manager.
 - `retry-after-restart.json`: failed package actions waiting for a restart, with attempt counts (7-day expiry).
@@ -305,7 +310,14 @@ Leftover items start unselected. Nothing is deleted until you select items and c
 <details>
 <summary><b>Where do my settings live?</b></summary>
 
-Settings, imported themes, registry backups, and cache live in `%APPDATA%\pergo`. Use Settings > General to move the folder; Pergo moves the files with it.
+Settings, imported themes, registry backups, saved Disk usage scans and Autorun lists, and the other cache files live in `%APPDATA%\pergo`. Use Settings > General to move the folder; Pergo moves the files with it.
+
+</details>
+
+<details>
+<summary><b>Why do Disk usage and Autorun open faster on a later visit?</b></summary>
+
+Pergo saves the last results in the data folder. When you return, the saved rows or treemap show at once while a background check looks for changes. Disk usage file search uses the same saved scan, so it is ready when you type. Without administrator rights, a Disk usage scan from the last 10 minutes can be shown as-is until you press Refresh. Very large scans are not saved. Press Refresh or Ctrl+R for a full scan, and Clear cache in Settings > General removes the saved lists and scans.
 
 </details>
 
@@ -445,13 +457,13 @@ Pergo is a verb from classical Latin. *Pergo* (infinitive *pergere*) means "to g
   - `base/`: `config.rs` (settings), `storage.rs` (data folder), `model.rs` (`Package`, `InstalledItem`, `Program`, `CleanupTarget`, feature types), `package_options.rs` (per-package install options), `util.rs` (formatting, env expansion, command parsing, `split_args`/`join_args`), `elevate.rs` (administrator relaunch, UAC helper), `console.rs` (parent console).
   - `sources/`: `inventory.rs` (sixteen Installed sources), `scan.rs` (update/installed scans), `cache.rs` (Installed cache), `programs.rs`, `store.rs`, `catalog.rs` (Install search), `release.rs`, `versions.rs` (per-package version lists), `update.rs` (self-update/changelog), `runtimes.rs` (rustup/PyManager/fnm), `supply_chain.rs` (cooldowns).
   - `cleanup/`: `leftover.rs`, `leftover_scan/` (`mod.rs`, `tokens.rs`, `guard.rs`, `scan.rs`, `tests.rs`), `leftover_data.rs`, `junk.rs` + `junk_targets.rs`, `purge.rs` (shared parallel delete), `junk_rules.rs`, `cleaner.rs`, `free_space.rs` (Zero Write and Trim), `unrecoverable.rs`, `disk_usage/` (parallel scan, classification, treemap layout, recycle guards).
-  - `system/`: `registry.rs`, `registry_paths.rs`, `backup.rs`, `logs.rs`, `retention.rs`, `autorun.rs`, `tools.rs`, `hunter.rs`, `dead_registry.rs`, `history.rs`, `manager_health.rs`, `maintenance.rs`, `reboot.rs` (restart detection and retry-after-restart store).
+  - `system/`: `registry.rs`, `registry_paths.rs`, `backup.rs`, `logs.rs`, `retention.rs`, `autorun.rs`, `autorun_cache.rs` (persisted startup snapshot with per-service and per-task stamps), `tools.rs`, `hunter.rs`, `dead_registry.rs`, `history.rs`, `manager_health.rs`, `maintenance.rs`, `reboot.rs` (restart detection and retry-after-restart store).
   - `managers/`: winget, scoop, choco, npm, pnpm, yarn, bun, pip, uv, pipx, uvtool, dotnet, cargo, vscode (VS Code extensions via the `code` CLI plus the Marketplace gallery query API in `managers/vscode.rs`; `editor_extension_roots` there is shared with GUI theme discovery). Each implements `capabilities()` and the `install_with`/`upgrade_with`/`uninstall_with` methods that add saved package options to separate command arguments.
   - `agent.rs` + `agent/` (`plan.rs` plan/apply tokens and validation, `mcp.rs` JSON-RPC stdio): machine-readable `pergo agent` surface. `messages.rs`: worker messages.
 - `crates/pergo-gui/`:
   - `ui/`: `theme.rs` (palette tokens, `set_palette`/`refresh`), `themes.rs` (theme loading, import, VS Code discovery), `theme_data.rs` (built-in palettes), `widgets.rs` (shared widgets), `dialogs.rs`, `fonts.rs`, `icons.rs`.
   - `gui/mod.rs`: shell (nine tabs, sidebar, modals, job kinds, `RunningJob`, window setup). `state/` (`init.rs`, `messages.rs`, `progress.rs`, `queue.rs`, `installed.rs`, `jobs.rs`, `shell.rs`, `toolbar.rs`), `chrome/` (`topbar.rs`, `sidebar.rs`, `log.rs`), `table/` (`columns.rs`, `widths.rs`, `sort.rs`, `header.rs`). `queue.rs` holds resource locks (`ResourceSet`, `resources_of`, `conflicts`, `pick_next_compatible`) for parallel jobs. `retry.rs` holds the retry-after-restart prompt, banner, and action mapping.
-  - Tabs: `package_view/` (Updates), `installed/` + `installed_columns.rs`, `leftovers.rs`, `caches/`, `disk_view/` (scan, render, sidebar, canvas, actions), `autorun_view/`, `tools_view/`, `runtimes_view/`, `cleaners.rs`, `free_space_page.rs`, `install/`, `hidden.rs`.
+  - Tabs: `package_view/` (Updates), `installed/` + `installed_columns.rs`, `leftovers.rs`, `caches/`, `disk_view/` (scan, render, sidebar, canvas, actions, file search), `autorun_view/`, `tools_view/`, `runtimes_view/`, `cleaners.rs`, `free_space_page.rs`, `install/`, `hidden.rs`.
   - Modals/settings: `modals.rs`, `package_options.rs` (per-package options modal), `settings/` (`general.rs`, `supply_chain.rs`, `theme.rs`, `appearance.rs`, `updates.rs`, `help.rs`), `font_picker.rs`, `themes_modal.rs`, `backups_modal.rs`, `hunter_modal.rs`, `help.rs`.
   - Workers and shared parts: `workers/` (`jobs.rs`, `caches.rs`, `scans.rs`, `icons.rs`, `tools.rs`, `disk.rs`), `scan.rs`, `policy.rs`, `preview/` (details pane). Worker start functions take a `job_id`; progress and completion messages (`JobProgress`, `UpdateItem`, `Updated`, `UpdateFinished`) carry it so parallel jobs update only their own state.
 - `crates/pergo-tui/`: `app.rs` (state/messages), `ui.rs` (ratatui rendering).
@@ -699,7 +711,7 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
   sources/
     inventory.rs      sixteen Installed sources, dedupe, registry matching, counts
     scan.rs           parallel update and installed scans (one thread per source)
-    cache.rs          data folder cache (`cache.json`, release info, icons)
+    cache.rs          data folder cache (`cache.json`, release info, icons, disk and autorun snapshots)
     programs.rs       Registry uninstall entries and MSI/built-in uninstaller
     store.rs          Microsoft Store app listing and Remove-AppxPackage
     catalog.rs        Install tab search: winget/scoop/choco, npm registry, PyPI
@@ -734,16 +746,18 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
                       packed into one byte arena (no per-file `String`),
                       kind/reclaim classification and findings,
                       squarified treemap layout, recycle guards,
-                      persistent snapshot cache, and USN change tokens
-                      (mod.rs, scan.rs, winlist.rs, tree.rs, classify.rs,
-                      layout.rs, guard.rs, mft.rs, cache.rs, usn.rs)
+                      persistent snapshot cache, USN change tokens and patch,
+                      and file-name search (mod.rs, scan.rs, winlist.rs,
+                      tree.rs, classify.rs, layout.rs, guard.rs, mft.rs,
+                      cache.rs, usn.rs, patch.rs, search.rs)
   system/
     registry.rs       registry read/write/delete helpers
     registry_paths.rs shared uninstall registry roots for program scans
     backup.rs         registry backup list, restore, delete
     logs.rs           auto-saved session logs and retention cleanup
     retention.rs      shared old-file cleanup for backups and logs
-    autorun.rs        startup registry keys, Startup folder, and services
+    autorun.rs        startup registry keys, Startup folder, services, and tasks
+    autorun_cache.rs  persisted autorun snapshot and change stamps for smart reuse
     tools.rs          built-in Windows tools list, console runs, and shell launch
     hunter.rs         visible window list, process end, program matching
     dead_registry.rs  conservative orphaned uninstall registry scanner
@@ -827,6 +841,8 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
       render.rs       toolbar, breadcrumb, summary, marked footer
       sidebar.rs      Location, Legend, Worth a look, Marked, disk meter
       canvas.rs       squarified tile painting and hit-testing
+      search.rs       background file search, query/sort cache, row actions
+      search_render.rs search results table and row menu
       actions.rs      navigation, marking, folder pick, recycle job
     autorun_view/     Autorun tab: startup entries and services
       mod.rs          column sets, shared labels, tests
@@ -1312,8 +1328,14 @@ disk.
   the walk stops at `MAX_DEPTH = 3` folder levels so the scan stays fast. The
   drive-wide search and drive-root `file*.chk` scan are intentionally not
   used. Rule research notes live in `docs/plans/todo.md`.
-- Autorun runs `autorun::scan` and filters Runs, RunOnce, Startup folder
-  items, services, and scheduled tasks. The table switches to the services
+- Autorun's GUI tab loads `<data folder>/autorun-cache.json` first, sends the
+  cached rows at once, then runs `autorun::scan_snapshot` to refresh Runs,
+  RunOnce, and Startup folder rows directly while reusing unchanged services
+  and scheduled tasks (matched by service registry key last-write time and
+  task XML fingerprint). Reused rows get fresh live status; changed, new, and
+  removed entries are rebuilt. The scan rewrites the cache. Explicit Refresh
+  runs a full scan; the agent command still uses `autorun::scan`. The
+  table switches to the services
   column set and `services.*` keys when the Services filter is active, and
   to the tasks column set and `tasks.*` keys for Scheduled tasks. Tasks are
   enumerated read-only through COM (`ITaskService`, including hidden tasks;
@@ -1434,10 +1456,15 @@ placeholders, dedupes hardlinks, and builds a flat arena tree with packed leaf
 names. Elevated whole-drive NTFS roots read the MFT directly and fall back to
 the walk on any failure. A persistent snapshot per folded root in
 `<data folder>/disk-cache` paints at once while a background rescan with a USN
-change token revalidates it. Classification, non-nesting findings, age bands,
+change token revalidates it; changed journal paths patch the snapshot, and
+when the journal is unavailable a recent snapshot (10 minutes) is reused
+without a scan until explicit Refresh. Classification, non-nesting findings, age bands,
 and squarified layout are pure functions; metric, apparent-size, and hidden
-entry toggles reproject the tree without a rescan, and filtered layout shows
-only filter matches.
+entry hidden toggle reprojects the tree on a worker without a rescan. Legend totals are
+recomputed from the folder currently drawn (`category_totals_from`,
+`age_totals_from`, `reclaimable_total_from`), so drilling into a folder
+updates the sidebar and clears a category or Recyclable isolation that has
+no bytes in the new view.
 
 The tab has a sidebar (locations and drives, legend, Worth a look, marks and
 volume meter), a shared details preview for the hovered or selected tile,
@@ -1447,6 +1474,25 @@ through the shared queue to the Recycle Bin, with permanent delete behind a
 second confirmation. `util::recycle_only` never falls back to permanent
 delete, and `disk_usage::guard` revalidates paths when the job runs. Row menus
 in Updates, Installed, and Caches can open their folder in this tab.
+
+The card's search box searches the loaded `DiskTree` for file names and
+extensions with `disk_usage::search_file_names_streaming`. A non-empty
+query switches the main card from the treemap to a virtualized results table
+(`search.*` column keys). Typing schedules a debounced background worker;
+older workers are cancelled and batches are matched against a request id,
+tree pointer, and tree length, so scanning never blocks the UI thread and
+rows appear as they are found. The first 5,000 matches are kept while
+`total` counts every match. Selecting a row drives the shared details pane,
+which offers Show in treemap; the row menu also jumps to its folder on the
+treemap, opens its location, or copies its path. Show in treemap clears the
+filter and selects the file in its parent folder. Saved scans power both
+the treemap and search.
+
+Category colouring covers folder kinds and common file extensions (photos,
+videos, audio, documents, data such as CSV/Parquet/spreadsheets, archives,
+and code), and unknown folders adopt their dominant direct-child category.
+Hidden/projection reprojection and large drilled-view reclaimable totals
+run on workers, so the UI thread only swaps finished results.
 
 ## Themes, settings, and backups
 
@@ -1489,8 +1535,8 @@ the data folder: `%APPDATA%\pergo` by default, or the custom folder saved in
 back to the default folder. Settings > General > Storage shows the data folder
 with Open folder, Change folder, and Use default actions. `storage::move_to`
 moves `pergo.config.json`, `backups/`, `logs/`, `themes/`, `cache.json`,
-`release-cache.json`, `uninstalled.json`, `history.json`, `manager-health.json`,
-and `icons/`, updates the registry
+`release-cache.json`, `autorun-cache.json`, `disk-cache/`, `uninstalled.json`,
+`history.json`, `manager-health.json`, and `icons/`, updates the registry
 setting, and rewrites saved theme paths with `Config::relocate_theme_paths`.
 Table keys are namespaced per view (`updates.name`, `installed.name`).
 

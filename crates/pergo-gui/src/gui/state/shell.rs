@@ -89,7 +89,7 @@ impl PergoApp {
             Tab::Installed => self.ensure_installed_scan(),
             Tab::Autorun => {
                 if !self.autorun_loaded {
-                    self.refresh_autorun();
+                    self.load_autorun();
                 }
             }
             Tab::Caches => {
@@ -101,7 +101,12 @@ impl PergoApp {
                 }
             }
             Tab::Tools => self.ensure_tool_page(self.tool_page),
-            Tab::DiskUsage => self.ensure_disk_scan(),
+            Tab::DiskUsage => {
+                self.ensure_disk_scan();
+                if self.disk_search_active() {
+                    self.schedule_disk_search(cx);
+                }
+            }
             Tab::Runtimes => self.ensure_runtimes_scan(),
             Tab::History => {
                 if !self.history_loaded || self.history_dirty {

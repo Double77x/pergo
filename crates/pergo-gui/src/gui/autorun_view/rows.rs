@@ -63,8 +63,15 @@ impl PergoApp {
             .collect()
     }
 
-    /// Rescan startup entries, files, and services on a background thread.
-    /// The results arrive via `AppMsg::AutorunLoaded`.
+    /// Load autorun items: cached rows arrive first when available, then
+    /// the background check validates services and tasks and replaces them.
+    pub(in crate::gui) fn load_autorun(&mut self) {
+        self.status = "Loading autorun items...".to_string();
+        workers::spawn_autorun_load(self.tx.clone());
+    }
+
+    /// Rescan every startup entry, file, service, and task (explicit
+    /// refresh). The results arrive via `AppMsg::AutorunLoaded`.
     pub(in crate::gui) fn refresh_autorun(&mut self) {
         self.status = "Scanning autorun items...".to_string();
         self.push_log_run("Scanning autorun items".to_string());

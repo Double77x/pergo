@@ -121,6 +121,7 @@ impl App {
             | AppMsg::LeftoversDeleteDone { .. }
             | AppMsg::JunkGroups(_)
             | AppMsg::BrokenEntries(_)
+            | AppMsg::AutorunCached(_)
             | AppMsg::AutorunLoaded(_)
             | AppMsg::PathDoctorLoaded(_)
             | AppMsg::InstalledSizes(_)
@@ -146,7 +147,11 @@ impl App {
             | AppMsg::AppUpdateInstalled(_)
             | AppMsg::DiskScanDone { .. }
             | AppMsg::DiskCacheLoaded { .. }
-            | AppMsg::DiskDeleteDone { .. } => {}
+            | AppMsg::DiskRefreshDone { .. }
+            | AppMsg::DiskDeleteDone { .. }
+            | AppMsg::DiskSearchBatch { .. }
+            | AppMsg::DiskReprojectDone { .. }
+            | AppMsg::DiskLegendReclaim { .. } => {}
             AppMsg::UpdateFinished {
                 job_id: _,
                 ok,

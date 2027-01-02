@@ -416,7 +416,7 @@ pub(super) fn whole_drive_letter(root: &Path) -> Option<char> {
     let mut components = canonical.components();
     let letter = match components.next()? {
         Component::Prefix(prefix) => match prefix.kind() {
-            std::path::Prefix::Disk(letter) => letter,
+            std::path::Prefix::Disk(letter) | std::path::Prefix::VerbatimDisk(letter) => letter,
             _ => return None,
         },
         _ => return None,

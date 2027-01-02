@@ -374,7 +374,7 @@ pub struct LeftoverItem {
 }
 
 /// Where an autorun entry starts from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AutorunKind {
     /// Registry `Run` key.
     Run,
@@ -402,7 +402,7 @@ impl AutorunKind {
 }
 
 /// One startup item shown in the Autorun Manager.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AutorunEntry {
     /// Stable identifier.
     pub id: String,

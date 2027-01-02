@@ -123,6 +123,7 @@ impl PergoApp {
                 };
                 Self::compare_runtime_version(x, y, col)
             }
+            Tab::DiskUsage => self.compare_search_nodes(a, b, col),
             _ => Ordering::Equal,
         }
     }
