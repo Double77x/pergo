@@ -20,6 +20,7 @@ pub(in crate::gui) struct InstalledIndicesKey {
     sort: Option<(Column, bool)>,
     show_system: bool,
     enabled_mask: u16,
+    duplicates_only: bool,
 }
 
 impl PergoApp {
@@ -32,6 +33,12 @@ impl PergoApp {
     pub(in crate::gui) fn installed_visible(&self, item: &InstalledItem) -> bool {
         self.config.is_manager_enabled(&item.source)
             && (self.config.show_system_components || !item.system_component)
+    }
+
+    /// True when a deduped row belongs to a duplicate group.
+    pub(super) fn is_duplicate_row(&self, item: &InstalledItem) -> bool {
+        self.installed_duplicate_keys
+            .contains(&format!("{}|{}", item.source, item.id))
     }
 
     pub(super) fn selected_installed(&self) -> Vec<InstalledItem> {
@@ -58,6 +65,7 @@ impl PergoApp {
             sort: self.view_sort,
             show_system: self.config.show_system_components,
             enabled_mask,
+            duplicates_only: self.installed_duplicates_only,
         };
         if let Some((cached_key, idxs)) = self.installed_indices_cache.borrow().as_ref()
             && *cached_key == key
@@ -73,6 +81,13 @@ impl PergoApp {
             .filter(|(_, it)| {
                 if let Some(src) = &self.source_filter
                     && &it.source != src
+                {
+                    return false;
+                }
+                if self.installed_duplicates_only
+                    && !self
+                        .installed_duplicate_keys
+                        .contains(&format!("{}|{}", it.source, it.id))
                 {
                     return false;
                 }

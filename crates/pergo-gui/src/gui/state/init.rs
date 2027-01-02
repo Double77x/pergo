@@ -298,6 +298,8 @@ impl PergoApp {
             tab: Tab::Updates,
             installed: cache.as_ref().map_or_default(|c| c.installed.clone()),
             installed_raw: Vec::new(),
+            installed_duplicates_only: false,
+            installed_duplicate_keys: std::collections::HashSet::new(),
             installed_cached: cached_installed,
             installed_loaded: cached_installed,
             installed_scanning: false,

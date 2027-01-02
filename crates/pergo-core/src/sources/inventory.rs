@@ -11,6 +11,7 @@ use crate::base::util;
 use crate::managers;
 use crate::sources::programs;
 use crate::sources::store;
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 /// Source names in sidebar order.
@@ -220,6 +221,123 @@ pub fn dedupe(items: &[InstalledItem]) -> Vec<InstalledItem> {
             .then_with(|| a.id.cmp(&b.id))
     });
     out
+}
+
+/// Groups of rows (from the raw, pre-dedupe scan) that install the same
+/// app more than once: a manager row absorbing a matching registry or
+/// Store row (the pairs [`dedupe`] merges away), and the same app listed
+/// by two managers. A group needs at least two rows from at least two
+/// sources and at least one manager row. Cross-manager matching requires
+/// agreement beyond the name: the same normalized id with compatible
+/// versions, or the same name at the same install location. Rows are
+/// cloned and sorted deterministically (groups by their first row).
+pub fn duplicate_groups(items: &[InstalledItem]) -> Vec<Vec<InstalledItem>> {
+    fn find(parent: &mut [usize], mut node: usize) -> usize {
+        while parent[node] != node {
+            let next = parent[node];
+            parent[node] = parent[next];
+            node = next;
+        }
+        node
+    }
+    fn union(parent: &mut [usize], a: usize, b: usize) {
+        let (ra, rb) = (find(parent, a), find(parent, b));
+        if ra != rb {
+            parent[rb] = ra;
+        }
+    }
+
+    let mut parent: Vec<usize> = (0..items.len()).collect();
+    let mut managers: Vec<usize> = Vec::new();
+    let mut registry: Vec<usize> = Vec::new();
+    let mut store_rows: Vec<usize> = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        if item.source == "programs" {
+            registry.push(idx);
+        } else if item.source == "ms_store" || item.store_app {
+            store_rows.push(idx);
+        } else if is_manager_source(&item.source) {
+            managers.push(idx);
+        } else {
+            registry.push(idx);
+        }
+    }
+    // Manager rows absorbing registry/Store rows, with the same match
+    // predicates dedupe uses (but every match unions, not first-unused).
+    let manager_keys: Vec<MatchKeys<'_>> =
+        managers.iter().map(|&i| manager_keys(&items[i])).collect();
+    let reg_keys: Vec<MatchKeys<'_>> = registry.iter().map(|&i| registry_keys(&items[i])).collect();
+    for (mi, &manager_idx) in managers.iter().enumerate() {
+        for (ri, &reg_idx) in registry.iter().enumerate() {
+            if matches_registry_keys(&manager_keys[mi], &reg_keys[ri]) {
+                union(&mut parent, manager_idx, reg_idx);
+            }
+        }
+        for &store_idx in &store_rows {
+            if matches_store(&items[manager_idx], &items[store_idx]) {
+                union(&mut parent, manager_idx, store_idx);
+            }
+        }
+    }
+    // Cross-manager duplicates: same normalized id with compatible
+    // versions, or same normalized name at the same install location.
+    for a in 0..managers.len() {
+        for b in (a + 1)..managers.len() {
+            let (left, right) = (&items[managers[a]], &items[managers[b]]);
+            if left.source == right.source {
+                continue;
+            }
+            let same_id = !manager_keys[a].id.is_empty()
+                && manager_keys[a].id == manager_keys[b].id
+                && (left.version.is_empty()
+                    || right.version.is_empty()
+                    || left.version.eq_ignore_ascii_case(&right.version));
+            let same_place = !manager_keys[a].name.is_empty()
+                && manager_keys[a].name == manager_keys[b].name
+                && manager_keys[a].location.len() > 3
+                && manager_keys[a].location == manager_keys[b].location;
+            if same_id || same_place {
+                union(&mut parent, managers[a], managers[b]);
+            }
+        }
+    }
+    let mut by_root: HashMap<usize, Vec<usize>> = HashMap::new();
+    for idx in 0..items.len() {
+        let root = find(&mut parent, idx);
+        by_root.entry(root).or_default().push(idx);
+    }
+    let mut groups: Vec<Vec<InstalledItem>> = by_root
+        .into_values()
+        .filter(|group| {
+            group.len() >= 2
+                && group.iter().any(|&i| is_manager_source(&items[i].source))
+                && group
+                    .iter()
+                    .map(|&i| items[i].source.as_str())
+                    .collect::<HashSet<_>>()
+                    .len()
+                    >= 2
+        })
+        .map(|group| {
+            let mut rows: Vec<InstalledItem> =
+                group.into_iter().map(|i| items[i].clone()).collect();
+            rows.sort_by(|a, b| {
+                util::cmp_ascii_lowercase(&a.name, &b.name)
+                    .then_with(|| a.source.cmp(&b.source))
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+            rows
+        })
+        .collect();
+    groups.sort_by(|a, b| {
+        let (Some(x), Some(y)) = (a.first(), b.first()) else {
+            return Ordering::Equal;
+        };
+        util::cmp_ascii_lowercase(&x.name, &y.name)
+            .then_with(|| x.source.cmp(&y.source))
+            .then_with(|| x.id.cmp(&y.id))
+    });
+    groups
 }
 
 fn normalized(text: &str) -> String {
@@ -449,6 +567,62 @@ mod tests {
                 ("ms_store", 0),
             ]
         );
+    }
+
+    fn versioned(source: &str, name: &str, id: &str, version: &str) -> InstalledItem {
+        let mut item = item(source, name, id);
+        item.version = version.to_string();
+        item
+    }
+
+    #[test]
+    fn duplicate_groups_find_cross_manager_copies() {
+        let rows = vec![
+            versioned("npm", "Tool", "tool", "1.0.0"),
+            versioned("pnpm", "Tool", "tool", "1.0.0"),
+            versioned("yarn", "Tool", "tool", "2.0.0"),
+            item("winget", "Solo", "Solo.App"),
+        ];
+        let groups = duplicate_groups(&rows);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].len(), 2);
+        assert_eq!(groups[0][0].source, "npm");
+        assert_eq!(groups[0][1].source, "pnpm");
+    }
+
+    #[test]
+    fn duplicate_groups_require_id_or_location_agreement() {
+        // Same display name alone never groups.
+        let rows = vec![
+            item("winget", "Example", "Example.One"),
+            item("scoop", "Example", "example-two"),
+        ];
+        assert!(duplicate_groups(&rows).is_empty());
+
+        // Same name at the same install location groups even with
+        // different ids.
+        let mut a = item("winget", "Example", "Example.One");
+        a.install_location = "C:\\Apps\\Example".to_string();
+        let mut b = item("scoop", "Example", "example-two");
+        b.install_location = "c:\\apps\\example".to_string();
+        let groups = duplicate_groups(&[a, b]);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].len(), 2);
+    }
+
+    #[test]
+    fn duplicate_groups_find_absorbed_registry_pairs() {
+        let mut manager = item("winget", "Example Viewer", "Example.Viewer");
+        manager.version = "2.0".to_string();
+        let mut registry = item("programs", "Example Viewer", "HKLM\\Uninstall\\Example");
+        registry.publisher = "Example Corp".to_string();
+        registry.version = "2.0".to_string();
+        registry.install_location = "C:\\Program Files\\Example".to_string();
+        let groups = duplicate_groups(&[manager, registry]);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].len(), 2);
+        assert!(groups[0].iter().any(|r| r.source == "winget"));
+        assert!(groups[0].iter().any(|r| r.source == "programs"));
     }
 
     #[test]

@@ -118,6 +118,93 @@ impl PergoApp {
                     ),
             );
         }
+        // Duplicates filter: rows installed more than once. Shown while
+        // active even with a zero count so the filter can always be
+        // switched off again.
+        let duplicate_count = self
+            .installed
+            .iter()
+            .filter(|it| (show_system || !it.system_component) && self.is_duplicate_row(it))
+            .count();
+        if duplicate_count > 0 || self.installed_duplicates_only {
+            let active = self.installed_duplicates_only;
+            if rail {
+                list = list.child(
+                    rail_row(
+                        SharedString::from("inst-duplicates"),
+                        format!("Duplicates · {}", util::format_count(duplicate_count)),
+                        active,
+                        Icon::new(AssetIconName::Copy)
+                            .size(px(14.))
+                            .text_color(if active {
+                                theme::text()
+                            } else {
+                                theme::text_subtle()
+                            })
+                            .into_any_element(),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.installed_duplicates_only = !this.installed_duplicates_only;
+                        cx.notify();
+                    })),
+                );
+            } else {
+                list = list.child(
+                    div()
+                        .id(SharedString::from("inst-duplicates"))
+                        .h(px(30.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(8.))
+                        .rounded(theme::R_8)
+                        .cursor_pointer()
+                        .when(active, |s| s.bg(theme::list_selection()))
+                        .hover(move |s| {
+                            s.bg(if active {
+                                theme::list_selection()
+                            } else {
+                                theme::wash()
+                            })
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.installed_duplicates_only = !this.installed_duplicates_only;
+                            cx.notify();
+                        }))
+                        .child(theme::checkbox(
+                            SharedString::from("inst-duplicates-cb"),
+                            active,
+                        ))
+                        .child(
+                            Icon::new(AssetIconName::Copy)
+                                .size(px(14.))
+                                .text_color(theme::text_subtle())
+                                .into_any_element(),
+                        )
+                        .child(
+                            truncated_text(
+                                SharedString::from("inst-duplicates-label"),
+                                "Duplicates",
+                            )
+                            .flex_1()
+                            .text_size(rems(0.8125))
+                            .text_color(if active {
+                                theme::text()
+                            } else {
+                                theme::text_muted()
+                            }),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(rems(0.75))
+                                .text_color(theme::text_subtle())
+                                .child(util::format_count(duplicate_count)),
+                        ),
+                );
+            }
+        }
         div()
             .w(px(width))
             .flex_none()

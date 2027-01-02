@@ -130,6 +130,10 @@ impl PergoApp {
             item.selected = selected.contains(&(item.source.as_str(), item.id.as_str()));
         }
         drop(selected);
+        self.installed_duplicate_keys = inventory::duplicate_groups(&self.installed_raw)
+            .iter()
+            .flat_map(|group| group.iter().map(|row| format!("{}|{}", row.source, row.id)))
+            .collect();
         self.installed = next;
         self.bump_installed_generation();
     }

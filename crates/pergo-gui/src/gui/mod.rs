@@ -539,6 +539,11 @@ pub struct PergoApp {
     tab: Tab,
     installed: Vec<InstalledItem>,
     installed_raw: Vec<InstalledItem>,
+    /// Installed sidebar filter: show only rows installed more than once.
+    installed_duplicates_only: bool,
+    /// `source|id` keys of deduped rows in a duplicate group, recomputed
+    /// with every dedupe refresh.
+    installed_duplicate_keys: std::collections::HashSet<String>,
     installed_cached: bool,
     installed_loaded: bool,
     installed_scanning: bool,
