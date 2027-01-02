@@ -105,6 +105,19 @@ impl PergoApp {
                 }
             },
         );
+        let palette_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Type a command or package…"));
+        let palette_sub = cx.subscribe_in(
+            &palette_input,
+            window,
+            |this: &mut Self, state, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.palette_query = state.read(cx).value().to_string();
+                    this.palette_index = 0;
+                    cx.notify();
+                }
+            },
+        );
         let font_size_slider = cx.new(|_| {
             SliderState::new()
                 .min(80.)
@@ -384,6 +397,9 @@ impl PergoApp {
             fonts_loading: false,
             font_filter,
             font_query: String::new(),
+            palette_input,
+            palette_query: String::new(),
+            palette_index: 0,
             font_expanded: false,
             font_size_slider,
             font_scale_input,
@@ -480,6 +496,7 @@ impl PergoApp {
                 let mut subs = vec![
                     sub,
                     font_sub,
+                    palette_sub,
                     font_slider_sub,
                     font_scale_sub,
                     runtime_install_sub,

@@ -45,6 +45,7 @@ mod caches;
 mod chrome;
 mod column_menu;
 mod columns;
+mod command_palette;
 mod disk_view;
 mod font_picker;
 mod hidden;
@@ -72,7 +73,17 @@ mod table;
 mod tools_view;
 mod workers;
 
-actions!(pergo, [RefreshView, DismissModal]);
+actions!(
+    pergo,
+    [
+        RefreshView,
+        DismissModal,
+        ToggleCommandPalette,
+        PaletteNext,
+        PalettePrevious,
+        PaletteConfirm
+    ]
+);
 
 /// Pick singular or plural text for a count.
 pub(super) fn plural(n: usize, one: &'static str, many: &'static str) -> &'static str {
@@ -124,6 +135,8 @@ pub(super) enum Modal {
     RollbackConfirm(Box<pergo_core::system::history::OperationRecord>),
     /// Remove the selected PATH Doctor findings.
     PathFixConfirm(Vec<pergo_core::system::path_doctor::Finding>),
+    /// Ctrl+K command palette.
+    CommandPalette,
     LeftoverDelete,
     AutorunRemove(Vec<AutorunEntry>),
     Backups,
@@ -678,6 +691,10 @@ pub struct PergoApp {
     fonts_loading: bool,
     font_filter: Entity<InputState>,
     font_query: String,
+    /// Ctrl+K palette search input and selection cursor.
+    palette_input: Entity<InputState>,
+    palette_query: String,
+    palette_index: usize,
     /// Font picker accordion expanded on the Appearance settings page.
     font_expanded: bool,
     /// Font size slider state (percent of the default text size).
@@ -816,6 +833,10 @@ pub fn run() {
             cx.bind_keys([
                 KeyBinding::new("ctrl-r", RefreshView, None),
                 KeyBinding::new("escape", DismissModal, None),
+                KeyBinding::new("ctrl-k", ToggleCommandPalette, None),
+                KeyBinding::new("down", PaletteNext, None),
+                KeyBinding::new("up", PalettePrevious, None),
+                KeyBinding::new("enter", PaletteConfirm, None),
             ]);
             // Global action handlers run even when no element has focus. A root
             // element handler is skipped when the focus path starts above it.
@@ -839,6 +860,47 @@ pub fn run() {
                     };
                     let _ = cx.with_window(app.entity_id(), |window, cx| {
                         app.update(cx, |this, cx| this.dismiss_modal(window, cx));
+                    });
+                });
+            });
+            // Command palette keys. Next/Previous only move the cursor
+            // while the palette is open; Confirm and Toggle need the
+            // window (focus and Settings page opens), so they defer like
+            // DismissModal. Enter/arrow bindings are inert otherwise:
+            // the handlers check the open modal first.
+            let palette_slot = Rc::clone(&app_slot);
+            cx.on_action(move |_: &ToggleCommandPalette, cx: &mut App| {
+                let app = palette_slot.borrow().clone();
+                let Some(weak) = app else { return };
+                cx.defer(move |cx| {
+                    let Some(app) = weak.upgrade() else { return };
+                    let _ = cx.with_window(app.entity_id(), |window, cx| {
+                        app.update(cx, |this, cx| this.toggle_command_palette(window, cx));
+                    });
+                });
+            });
+            let palette_next_slot = Rc::clone(&app_slot);
+            cx.on_action(move |_: &PaletteNext, cx: &mut App| {
+                let app = palette_next_slot.borrow().clone();
+                if let Some(app) = app {
+                    let _ = app.update(cx, |this, cx| this.palette_move(1, cx));
+                }
+            });
+            let palette_prev_slot = Rc::clone(&app_slot);
+            cx.on_action(move |_: &PalettePrevious, cx: &mut App| {
+                let app = palette_prev_slot.borrow().clone();
+                if let Some(app) = app {
+                    let _ = app.update(cx, |this, cx| this.palette_move(-1, cx));
+                }
+            });
+            let palette_confirm_slot = Rc::clone(&app_slot);
+            cx.on_action(move |_: &PaletteConfirm, cx: &mut App| {
+                let app = palette_confirm_slot.borrow().clone();
+                let Some(weak) = app else { return };
+                cx.defer(move |cx| {
+                    let Some(app) = weak.upgrade() else { return };
+                    let _ = cx.with_window(app.entity_id(), |window, cx| {
+                        app.update(cx, |this, cx| this.palette_confirm(window, cx));
                     });
                 });
             });

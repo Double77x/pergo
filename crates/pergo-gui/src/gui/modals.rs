@@ -116,6 +116,7 @@ impl PergoApp {
             Modal::BundleImport(bundle) => self.render_bundle_import_confirm(&bundle, cx),
             Modal::RollbackConfirm(record) => self.render_rollback_confirm(&record, cx),
             Modal::PathFixConfirm(findings) => self.render_path_fix_confirm(&findings, cx),
+            Modal::CommandPalette => self.render_command_palette(cx),
             Modal::LeftoverDelete => self.render_leftover_confirm(cx),
             Modal::AutorunRemove(list) => Self::render_autorun_remove_confirm(&list, cx),
             Modal::Backups => self.render_backups(cx),
