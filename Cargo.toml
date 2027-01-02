@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.3.5"
+version = "0.3.6"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -51,9 +51,9 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "3", default-features = false, features = ["native-tls", "gzip", "win-system-proxy"] }
-pergo-core = { version = "0.3.5", path = "crates/pergo-core" }
-pergo-gui = { version = "0.3.5", path = "crates/pergo-gui" }
-pergo-tui = { version = "0.3.5", path = "crates/pergo-tui" }
+pergo-core = { version = "0.3.6", path = "crates/pergo-core" }
+pergo-gui = { version = "0.3.6", path = "crates/pergo-gui" }
+pergo-tui = { version = "0.3.6", path = "crates/pergo-tui" }
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 raw-window-handle = "0.6"
 rayon = "1"

@@ -62,12 +62,12 @@ PINNING_ISSUES=0
 for f in "$WORKFLOWS_DIR"/*.yml "$WORKFLOWS_DIR"/*.yaml; do
   [[ -f "$f" ]] || continue
   while IFS= read -r line; do
-    if echo "$line" | grep -qE 'uses:\s*\./'; then
+    if grep -qE 'uses:\s*\./' <<<"$line"; then
       continue
     fi
-    if echo "$line" | grep -qE 'uses:\s*[a-zA-Z0-9_-]+/[a-zA-Z0-9_/-]+@'; then
+    if grep -qE 'uses:\s*[a-zA-Z0-9_-]+/[a-zA-Z0-9_/-]+@' <<<"$line"; then
       ref=$(echo "$line" | sed -n 's/.*uses:[[:space:]]*[^@]*@\([^ #]*\).*/\1/p' | tr -d ' ')
-      if ! echo "$ref" | grep -qE '^[a-f0-9]{40}$'; then
+      if ! grep -qE '^[a-f0-9]{40}$' <<<"$ref"; then
         fail "Tag-based ref in $(basename "$f"): $ref (SHA pinning required)"
         PINNING_ISSUES=$((PINNING_ISSUES + 1))
       fi
@@ -109,7 +109,7 @@ for required_context in ${REQUIRED_CONTEXT_JOBS}; do
     found && /^  [a-zA-Z0-9_-]+:/ { exit }
     found && /^    name:/ { sub(/^    name:[[:space:]]*/, ""); print; exit }
   ' "${REQ_WORKFLOW_FILE}")
-  if [[ -z "$JOB_NAME" ]] || echo "$JOB_NAME" | grep -q '\${{'; then
+  if [[ -z "$JOB_NAME" ]] || grep -q '\${{' <<<"$JOB_NAME"; then
     fail "${REQ_WORKFLOW}: job '${REQ_JOB}' must use a static name (no \${{ }} expression)"
     STATIC_NAME_ISSUES=$((STATIC_NAME_ISSUES + 1))
   fi

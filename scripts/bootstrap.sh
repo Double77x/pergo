@@ -79,7 +79,7 @@ ok "cargo present"
 # --- optional: gh CLI ---
 if command -v gh &>/dev/null; then
   ok "gh CLI present (PR workflows available)"
-  if ! gh extension list 2>/dev/null | grep -q gh-stack; then
+  if ! grep -q gh-stack <<<"$(gh extension list 2>/dev/null)"; then
     warn "gh-stack not installed (optional, for stacked PRs): gh extension install github/gh-stack"
   fi
 fi
@@ -123,7 +123,7 @@ esac
 
 # --- git hook ---
 log "Configuring git hooks via .githooks"
-if git config core.hooksPath | grep -q '.githooks' >/dev/null 2>&1 && [[ -d ".githooks" ]]; then
+if grep -q '.githooks' <<<"$(git config core.hooksPath 2>/dev/null)" && [[ -d ".githooks" ]]; then
   ok "hooks already configured (core.hooksPath = .githooks)"
 else
   if [[ $DRY_RUN -eq 1 ]]; then

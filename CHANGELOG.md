@@ -4,6 +4,8 @@ All notable changes to Pergo are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.3.6] - 2027-01-02
+
 ### Added
 
 - VS Code extensions are a package manager (the fourteenth): installed extensions appear in Updates and Installed, and Install searches the Marketplace through the gallery API, since the `code` CLI has no update lookup. Installs and updates still run through `code --install-extension`.

@@ -78,8 +78,8 @@ pub fn search_file_names_cancellable(
 }
 
 /// Streaming form of [`search_file_names`]: calls `on_batch` with new
-/// matching ids as they are found (at most every [`BATCH_IDS`] matches or
-/// [`HEARTBEAT_INTERVAL`] while scanning) and once more with `done: true`.
+/// matching ids as they are found (at most every `BATCH_IDS` matches or
+/// `HEARTBEAT_INTERVAL` while scanning) and once more with `done: true`.
 /// Stops without a final batch when `cancelled` is set.
 pub fn search_file_names_streaming(
     tree: &DiskTree,

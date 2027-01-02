@@ -46,7 +46,7 @@ fi
 echo "VERSION file: $VERSION"
 
 # --- Validate version format ---
-if ! echo "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$'; then
+if ! grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$' <<<"$VERSION"; then
   echo -e "${RED}[ERROR]${NC} Invalid version format: $VERSION (expected X.Y.Z or X.Y.Z-qualifier)"
   exit 1
 fi

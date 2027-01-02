@@ -25,3 +25,7 @@ pergo-tui.workspace = true
 
 [build-dependencies]
 embed-resource = "3"
+
+[package.metadata.cargo-machete]
+# build.rs embeds the app icon and manifest with this build dependency.
+ignored = ["embed-resource"]
