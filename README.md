@@ -22,7 +22,7 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
   <tr>
     <td align="center" width="25%"><h3>14</h3>package managers<br><sub>winget, scoop, choco, npm, pnpm, yarn, bun, pip, uv, pipx, uv tool, .NET tools, Cargo, VS Code extensions</sub></td>
     <td align="center" width="25%"><h3>16</h3>installed sources<br><sub>the 14 managers plus Registry programs and Store apps</sub></td>
-    <td align="center" width="25%"><h3>8</h3>tabs in one window<br><sub>Updates, Installed, Install, Caches, Disk usage, Autorun, Tools, Runtimes</sub></td>
+    <td align="center" width="25%"><h3>9</h3>tabs in one window<br><sub>Updates, Installed, Install, Caches, Disk usage, Autorun, Tools, Runtimes, History</sub></td>
     <td align="center" width="25%"><h3>1</h3>portable exe<br><sub>no installer, no console windows</sub></td>
   </tr>
 </table>
@@ -33,7 +33,7 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
 
 - **Everything in one window.** Winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, Cargo, and VS Code extension updates sit beside installed programs, new installs, caches, startup items, and cleanup tools.
 - **Uninstall without leftovers.** Every uninstall runs through the right manager, built-in uninstaller, MSI, or `Remove-AppxPackage`. Pergo then finds the folders, shortcuts, and registry keys that were left behind.
-- **Clean up what builds up.** Package caches, junk files, browser and developer caches, startup entries, and broken uninstall registry keys are in the same window, with a confirmation before anything is removed.
+- **Clean up what builds up.** Package caches, junk files, browser and developer caches, startup entries and scheduled tasks, dead PATH entries, and broken uninstall registry keys are in the same window, with a confirmation before anything is removed.
 - **See where the space went.** The Disk usage tab draws any folder or whole drive as a treemap, coloured by what kind of data it is (code, caches, system, media), with reclaimable space hatched, a details pane for any tile, and mark-and-recycle from the map itself. Row menus in Updates, Installed, and Caches open the folder straight in Disk usage.
 - **Built for coding agents too.** `pergo agent` runs the same scans as structured JSON from the terminal, with plan/apply mutations behind a config permission, and `pergo agent mcp` serves it all as MCP tools over stdio.
 - **Safe by default.** Nothing in Windows changes without your action. Leftover files go to the Recycle Bin, registry keys are saved to `backups` before delete, and the scanner skips system folders and data that belongs to other apps.

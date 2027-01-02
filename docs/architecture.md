@@ -174,7 +174,7 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
       mod.rs          actions, scanning, cleaning, deletion handlers
       managers.rs     Managers page: health rows, checks, maintenance actions
       render.rs       sidebar, Windows tools, System Doctor page (PATH +
-                      Broken sections), Broken entries view
+                      Broken sections)
       cleaners.rs     cleaner pages, Unrecoverable delete
       free_space_page.rs  Zero Write and Trim page, pass stepper, time estimate
     install/          Install tab search, sortable table, install confirmation

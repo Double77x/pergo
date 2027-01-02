@@ -4,6 +4,31 @@ All notable changes to Pergo are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- VS Code extensions are a package manager (the fourteenth): installed extensions appear in Updates and Installed, and Install searches the Marketplace through the gallery API, since the `code` CLI has no update lookup. Installs and updates still run through `code --install-extension`.
+- Scheduled tasks in Autorun: Task Scheduler tasks are listed with trigger and account, and can be run now, enabled, disabled, or removed. Windows-provided tasks are listed but cannot be removed from Pergo.
+- Bundle export and import (Settings > General, and the Installed sidebar): export saves the installed set with saved per-package options as one portable JSON file; import reinstalls every missing package pinned to its saved version, in one queued job behind one confirmation.
+- History rollback: expanding a finished update or install record shows the versions before and after, what the installers changed in startup items, and Roll back, which returns the packages to their previous versions with one-run version pins (saved per-package options are unchanged) and verifies the result by rescanning each manager.
+- Tools > System Doctor: the PATH Doctor audits the system and user PATH for missing, duplicate, empty, and shadowed entries. Removal backs up the Environment key first, preserves expandable (`REG_EXPAND_SZ`) entries, and broadcasts the environment change.
+- Ctrl+K command palette: jump to any tab, setting, Tools page, or loaded package row by typing. The palette only navigates and selects rows; it never starts a job.
+- Duplicate-install finder: the Installed sidebar Duplicates filter shows programs installed more than once across sources.
+- Deprecated and yanked badges: an available version that its registry has deprecated or yanked (npm, PyPI, NuGet, crates.io) carries a badge in Updates and Install, with the detail in the preview pane.
+- MSI repair: Repair in the Installed row menu runs the Windows Installer repair for MSI programs, through the shared queue with its own History kind.
+- `--data-dir <folder>` (and the `PERGO_DATA_DIR` environment variable): uses that folder as the data folder for one run, ahead of the saved custom folder, without writing the registry value. Handy for portable use and isolated agent and CLI runs.
+- Unrecoverable delete drag and drop: drag files onto the page from Explorer to queue them, and drag a row out to Explorer to copy the file there instead of deleting it.
+
+### Changed
+
+- Tools > Broken entries and PATH Doctor are now one System Doctor page with PATH entries and Broken entries sections. Scans stay lazy per section, and the sidebar count combines both finding sets. The command palette has a direct Broken entries entry.
+- Manager and source counts are now fourteen managers and sixteen installed sources (VS Code extensions added; Registry programs and MS Store remain Installed-only sources).
+
+### Fixed
+
+- Disk usage Open location now opens the tile's own folder: Explorer receives the `/select,<path>` argument verbatim instead of opening Documents.
+- Disk usage treemap labels no longer overlap: a tile with no header band whose children are shown no longer draws its own label over its first child, and a name wider than its tile is hidden instead of clipping mid-word.
+- PATH Doctor badges no longer wrap mid-word at larger font scales; they size to their content.
+
 ## [0.3.5] - 2027-01-01
 
 ### Added

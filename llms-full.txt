@@ -34,9 +34,9 @@ pergo is a workspace of library crates — `crates/pergo-core` (settings,
 managers, sources, cleanup, system), `crates/pergo-gui` (GPUI desktop GUI),
 `crates/pergo-tui` (ratatui TUI) — wired together by the thin `pergo` binary
 crate (`crates/pergo`). It has a GPUI desktop GUI
-(eight tabs: Updates, Installed, Install, Caches, Disk usage, Autorun, Tools, Runtimes), a ratatui TUI
+(nine tabs: Updates, Installed, Install, Caches, Disk usage, Autorun, Tools, Runtimes, History), a ratatui TUI
 (updates only), and text list modes. The portable executable is `pergo.exe`.
-Installed merges fifteen sources (the 13 managers plus Registry programs and
+Installed merges sixteen sources (the 14 managers plus Registry programs and
 Microsoft Store) with uninstall and leftover cleanup. Caches merges manager
 cache clearing with junk cleanup. Disk usage scans a folder or whole NTFS
 drive into a classified treemap. Agent mode (`pergo agent`, `agent/plan.rs`,
@@ -114,9 +114,9 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
 
 <table align="center">
   <tr>
-    <td align="center" width="25%"><h3>13</h3>package managers<br><sub>winget, scoop, choco, npm, pnpm, yarn, bun, pip, uv, pipx, uv tool, .NET tools, Cargo</sub></td>
-    <td align="center" width="25%"><h3>15</h3>installed sources<br><sub>the 13 managers plus Registry programs and Store apps</sub></td>
-    <td align="center" width="25%"><h3>8</h3>tabs in one window<br><sub>Updates, Installed, Install, Caches, Disk usage, Autorun, Tools, Runtimes</sub></td>
+    <td align="center" width="25%"><h3>14</h3>package managers<br><sub>winget, scoop, choco, npm, pnpm, yarn, bun, pip, uv, pipx, uv tool, .NET tools, Cargo, VS Code extensions</sub></td>
+    <td align="center" width="25%"><h3>16</h3>installed sources<br><sub>the 14 managers plus Registry programs and Store apps</sub></td>
+    <td align="center" width="25%"><h3>9</h3>tabs in one window<br><sub>Updates, Installed, Install, Caches, Disk usage, Autorun, Tools, Runtimes, History</sub></td>
     <td align="center" width="25%"><h3>1</h3>portable exe<br><sub>no installer, no console windows</sub></td>
   </tr>
 </table>
@@ -125,9 +125,9 @@ Native GPUI desktop app, written in Rust, one portable exe.</p>
 
 ## Why Pergo
 
-- **Everything in one window.** Winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, and Cargo updates sit beside installed programs, new installs, caches, startup items, and cleanup tools.
+- **Everything in one window.** Winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, Cargo, and VS Code extension updates sit beside installed programs, new installs, caches, startup items, and cleanup tools.
 - **Uninstall without leftovers.** Every uninstall runs through the right manager, built-in uninstaller, MSI, or `Remove-AppxPackage`. Pergo then finds the folders, shortcuts, and registry keys that were left behind.
-- **Clean up what builds up.** Package caches, junk files, browser and developer caches, startup entries, and broken uninstall registry keys are in the same window, with a confirmation before anything is removed.
+- **Clean up what builds up.** Package caches, junk files, browser and developer caches, startup entries and scheduled tasks, dead PATH entries, and broken uninstall registry keys are in the same window, with a confirmation before anything is removed.
 - **See where the space went.** The Disk usage tab draws any folder or whole drive as a treemap, coloured by what kind of data it is (code, caches, system, media), with reclaimable space hatched, a details pane for any tile, and mark-and-recycle from the map itself. Row menus in Updates, Installed, and Caches open the folder straight in Disk usage.
 - **Built for coding agents too.** `pergo agent` runs the same scans as structured JSON from the terminal, with plan/apply mutations behind a config permission, and `pergo agent mcp` serves it all as MCP tools over stdio.
 - **Safe by default.** Nothing in Windows changes without your action. Leftover files go to the Recycle Bin, registry keys are saved to `backups` before delete, and the scanner skips system folders and data that belongs to other apps.
@@ -152,6 +152,7 @@ Pergo drives each manager through its own CLI and installs exact versions only. 
 | uv tool | ✓ | ✓ | ✓ | — | Isolated CLI applications installed with `uv tool`. Shares uv's cache |
 | .NET tools | ✓ | ✓ | ✓ | ✓ | Global tools installed with `dotnet tool install -g` |
 | Cargo | ✓ | ✓ | ✓ | ✓ | Binaries installed with `cargo install`. Cargo has no cache-clean command, so Pergo deletes the crate cache folders directly |
+| VS Code extensions | ✓ | ✓ | ✓ | — | Extensions installed with `code --install-extension`. Latest versions and search come from the Marketplace gallery API, since the editor CLI has no update lookup |
 
 Registry programs and MS Store apps are also Installed sources, for uninstall and leftover cleanup; they have no manager updates or installs. Enable or disable any source in Settings > Sources.
 
@@ -161,18 +162,18 @@ Registry programs and MS Store apps are also Installed sources, for uninstall an
 
 <table>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/updates-dark.webp"><img src=".github/assets/updates.webp" alt="Updates tab with Oh My Posh selected and its details pane open"></picture><br><b>Updates</b><br>Scans the enabled managers for newer versions. Each row shows the installed version, available version, release age, and source, with a details pane and one-click update. Hide an update, skip one version, or skip major versions; restore them any time from the Hidden view. History and Hidden rows in the sidebar open finished operations and saved rules.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/updates-dark.webp"><img src=".github/assets/updates.webp" alt="Updates tab with Oh My Posh selected and its details pane open"></picture><br><b>Updates</b><br>Scans the enabled managers for newer versions. Each row shows the installed version, available version, release age, and source, with a details pane and one-click update. Hide an update, skip one version, or skip major versions; restore them any time from the Hidden view. Deprecated or yanked available versions (npm, PyPI, NuGet, crates.io) carry a badge. History and Hidden rows in the sidebar open finished operations and saved rules. Expanding a History record shows what the installers changed in startup items, and offers Roll back to the previous versions.</td>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/install-dark.webp"><img src=".github/assets/install.webp" alt="Install tab with search results for node and the Node.js details pane open"></picture><br><b>Install</b><br>Search the enabled managers at once. Results stream in as each source answers, then fill in downloads, release dates, and creation dates in the background, with a details card and install after confirmation. Installs always pin the exact version shown — no `^` ranges.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/caches-dark.webp"><img src=".github/assets/caches.webp" alt="Caches tab with package manager caches and junk files"></picture><br><b>Caches</b><br>Package caches and junk files in one table with one selection and one <b>Clear selected</b> job. Junk covers temp files, browser and developer caches (your <code>.cache</code> folder, Go, Gradle, Maven, NuGet, Playwright, JetBrains, and more), crash dumps, Windows Update cache, Windows setup temp files, thumbnails, prefetch, the Recycle Bin, and loose junk files. Previous Windows installations (`Windows.old`) are listed too, unselected by default so the rollback copy stays until you choose it.</td>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/autorun-dark.webp"><img src=".github/assets/autorun.webp" alt="Autorun tab with registry entries, startup files, and services"></picture><br><b>Autorun</b><br>Registry Run and RunOnce keys, Startup folder items, and services, with sidebar filters. Run an entry, remove it, open its folder, or enable and disable a service.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/autorun-dark.webp"><img src=".github/assets/autorun.webp" alt="Autorun tab with registry entries, startup files, and services"></picture><br><b>Autorun</b><br>Registry Run and RunOnce keys, Startup folder items, services, and scheduled tasks, with sidebar filters. Run an entry, remove it, open its folder, or enable and disable a service or task. Windows-provided tasks are listed but cannot be removed from Pergo.</td>
   </tr>
   <tr>
     <td colspan="2" valign="top"><b>Disk usage</b><br>Any folder or whole drive as a treemap: tiles sized by allocated bytes, apparent size, or file count, coloured by data kind (code, toolchains, apps, system, synced, Git, media, documents, caches, agent scratch), with reclaimable space hatched and a legend you can filter by. Scans run in parallel per root (whole-drive NTFS scans read the Master File Table directly when elevated), a revisited root paints instantly from cache while it revalidates, and the details pane follows the hovered tile with sizes, path, and its largest children. Mark tiles and recycle them in one reviewed job; protected locations are refused.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/tools-dark.webp"><img src=".github/assets/tools.webp" alt="Tools tab showing the Browsers cleaner list"></picture><br><b>Tools</b><br>Windows tools, browser, Office, and Windows cleaners, Zero Write and Trim, Unrecoverable delete, and Broken entries. Hunter mode and Backups open from the Installed sidebar.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/tools-dark.webp"><img src=".github/assets/tools.webp" alt="Tools tab showing the Browsers cleaner list"></picture><br><b>Tools</b><br>Windows tools, browser, Office, and Windows cleaners, Zero Write and Trim, Unrecoverable delete (drag files onto the page from Explorer to queue them), and the System Doctor (dead PATH entries and broken uninstall entries). Hunter mode and Backups open from the Installed sidebar.</td>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/appearance-dark.webp"><img src=".github/assets/appearance.webp" alt="Settings Appearance page with light and dark scheme cards and theme tiles"></picture><br><b>Appearance</b><br>Follow Windows or pick Light or Dark. Use a built-in theme (Nord, Catppuccin, Dracula, Gruvbox, Solarized, Tokyo Night, Rosé Pine, One Dark), add a theme file, or pick a VS Code theme already on the PC, set the glass backdrop material and opacity, pick any installed font, and scale interface text from 80% to 130%.</td>
   </tr>
 </table>
@@ -181,9 +182,9 @@ Registry programs and MS Store apps are also Installed sources, for uninstall an
 
 ### Across the app
 
-- **Installed.** One merged list from fifteen sources with app icons, duplicate removal, filters, sorting, and resizable columns. Uninstall, scan leftovers, open the install location, or remove a registry entry from the row menu. Programs you uninstall stay listed in Settings > Uninstalled, so leftovers can be scanned later.
+- **Installed.** One merged list from sixteen sources with app icons, duplicate removal, filters, sorting, and resizable columns. Uninstall, repair (Windows Installer programs), scan leftovers, open the install location, or remove a registry entry from the row menu. The sidebar's Duplicates filter shows apps installed more than once across sources. Export bundle saves the installed set (with saved per-package options) as one portable JSON file; import it on another machine to reinstall everything pinned, in one queued job behind one confirmation. Programs you uninstall stay listed in Settings > Uninstalled, so leftovers can be scanned later.
 - **Runtimes.** Installed versions under rustup, the Python Install Manager, uv, pyenv-win, fnm, and nvm-windows in one list, detected on your machine. Install another version (picker grouped by series or channel), uninstall one, or set the default (every manager except the Python Install Manager, which picks its own). Missing managers install from the sidebar (Rustup runs its official installer directly, hidden, so its output streams into the log instead of opening a terminal window). Runs through each tool's own CLI, so PATH and shell setup stay exactly as that tool expects.
-- **Tables and details.** Every table has sortable headers, resizable columns, a Columns menu, a filter box, and a group toggle. Updates, Installed, Caches, and Install add a details pane beside the list. Column layout is saved per view.
+- **Tables and details.** Every table has sortable headers, resizable columns, a Columns menu, a filter box, and a group toggle. `Ctrl+K` opens a command palette to jump to any tab, setting, Tools page, or loaded package row. Updates, Installed, Caches, and Install add a details pane beside the list. Column layout is saved per view.
 - **Queue and stop.** Start another action while a job runs and it waits in a queue. Pause, reorder, or cancel the queue from the app logo, which also lists running jobs with elapsed time and scanning roots. Stop ends a running command and its child processes. The session log header can copy, save, expand, or clear the log, and auto-scroll pauses while you scroll up through history (a floating Latest button resumes it).
 - **Parallel operations.** Settings > General > Parallel operations sets how many queued actions run at once (1 by default, up to 8). Actions that share a package manager, package, disk operation, or registry lock wait for each other. Stop cancels all running work.
 - **Retry after restart.** When a package job fails because Windows needs a restart (for example files in use), Pergo saves it to a retry list. After the restart the History tab and a prompt offer to queue those retries again, up to three attempts.
@@ -216,6 +217,8 @@ pergo agent plan <kind> ...       Plan a mutation (caches|updates|installed|disk
 pergo agent apply <token>         Apply a planned mutation (revalidates first)
 pergo agent plans                 List pending plans
 pergo agent mcp                   MCP server on stdio (pergo_<command> tools)
+pergo --data-dir <folder> …       Use <folder> as the data folder for this run
+                                  (see also the PERGO_DATA_DIR environment variable)
 ```
 
 Agent mutations need `"agent_allow_mutations": true` in `pergo.config.json` (off by default). Plans are stored in `<data folder>/agent-plans.json` and are single-use.
@@ -266,7 +269,7 @@ Only for work that needs it. The desktop app asks for administrator rights once 
 <details>
 <summary><b>What does Pergo change on my system?</b></summary>
 
-Pergo installs no services. It keeps its files in one data folder, `%APPDATA%\pergo` by default, and writes one registry value when you pick a custom folder:
+Pergo installs no services. It keeps its files in one data folder, `%APPDATA%\pergo` by default, and writes one registry value when you pick a custom folder. For one run only, `--data-dir <folder>` (or the `PERGO_DATA_DIR` environment variable) overrides the saved folder without writing the registry value — handy for portable use and for isolated agent/CLI runs:
 
 - `pergo.config.json`: your settings.
 - `themes/`: imported theme files.
@@ -440,14 +443,14 @@ Pergo is a verb from classical Latin. *Pergo* (infinitive *pergere*) means "to g
 - `crates/pergo/`: thin binary crate. `src/main.rs` handles CLI flags, agent dispatch, update/elevated helper modes, and starts `pergo_gui::gui::run`. `assets/` holds the app icon; `build.rs` embeds it.
 - `crates/pergo-core/`:
   - `base/`: `config.rs` (settings), `storage.rs` (data folder), `model.rs` (`Package`, `InstalledItem`, `Program`, `CleanupTarget`, feature types), `package_options.rs` (per-package install options), `util.rs` (formatting, env expansion, command parsing, `split_args`/`join_args`), `elevate.rs` (administrator relaunch, UAC helper), `console.rs` (parent console).
-  - `sources/`: `inventory.rs` (fifteen Installed sources), `scan.rs` (update/installed scans), `cache.rs` (Installed cache), `programs.rs`, `store.rs`, `catalog.rs` (Install search), `release.rs`, `versions.rs` (per-package version lists), `update.rs` (self-update/changelog), `runtimes.rs` (rustup/PyManager/fnm), `supply_chain.rs` (cooldowns).
+  - `sources/`: `inventory.rs` (sixteen Installed sources), `scan.rs` (update/installed scans), `cache.rs` (Installed cache), `programs.rs`, `store.rs`, `catalog.rs` (Install search), `release.rs`, `versions.rs` (per-package version lists), `update.rs` (self-update/changelog), `runtimes.rs` (rustup/PyManager/fnm), `supply_chain.rs` (cooldowns).
   - `cleanup/`: `leftover.rs`, `leftover_scan/` (`mod.rs`, `tokens.rs`, `guard.rs`, `scan.rs`, `tests.rs`), `leftover_data.rs`, `junk.rs` + `junk_targets.rs`, `purge.rs` (shared parallel delete), `junk_rules.rs`, `cleaner.rs`, `free_space.rs` (Zero Write and Trim), `unrecoverable.rs`, `disk_usage/` (parallel scan, classification, treemap layout, recycle guards).
   - `system/`: `registry.rs`, `registry_paths.rs`, `backup.rs`, `logs.rs`, `retention.rs`, `autorun.rs`, `tools.rs`, `hunter.rs`, `dead_registry.rs`, `history.rs`, `manager_health.rs`, `maintenance.rs`, `reboot.rs` (restart detection and retry-after-restart store).
-  - `managers/`: winget, scoop, choco, npm, pnpm, yarn, bun, pip, uv, pipx, uvtool, dotnet, cargo. Each implements `capabilities()` and the `install_with`/`upgrade_with`/`uninstall_with` methods that add saved package options to separate command arguments.
+  - `managers/`: winget, scoop, choco, npm, pnpm, yarn, bun, pip, uv, pipx, uvtool, dotnet, cargo, vscode (VS Code extensions via the `code` CLI plus the Marketplace gallery query API in `managers/vscode.rs`; `editor_extension_roots` there is shared with GUI theme discovery). Each implements `capabilities()` and the `install_with`/`upgrade_with`/`uninstall_with` methods that add saved package options to separate command arguments.
   - `agent.rs` + `agent/` (`plan.rs` plan/apply tokens and validation, `mcp.rs` JSON-RPC stdio): machine-readable `pergo agent` surface. `messages.rs`: worker messages.
 - `crates/pergo-gui/`:
   - `ui/`: `theme.rs` (palette tokens, `set_palette`/`refresh`), `themes.rs` (theme loading, import, VS Code discovery), `theme_data.rs` (built-in palettes), `widgets.rs` (shared widgets), `dialogs.rs`, `fonts.rs`, `icons.rs`.
-  - `gui/mod.rs`: shell (eight tabs, sidebar, modals, job kinds, `RunningJob`, window setup). `state/` (`init.rs`, `messages.rs`, `progress.rs`, `queue.rs`, `installed.rs`, `jobs.rs`, `shell.rs`, `toolbar.rs`), `chrome/` (`topbar.rs`, `sidebar.rs`, `log.rs`), `table/` (`columns.rs`, `widths.rs`, `sort.rs`, `header.rs`). `queue.rs` holds resource locks (`ResourceSet`, `resources_of`, `conflicts`, `pick_next_compatible`) for parallel jobs. `retry.rs` holds the retry-after-restart prompt, banner, and action mapping.
+  - `gui/mod.rs`: shell (nine tabs, sidebar, modals, job kinds, `RunningJob`, window setup). `state/` (`init.rs`, `messages.rs`, `progress.rs`, `queue.rs`, `installed.rs`, `jobs.rs`, `shell.rs`, `toolbar.rs`), `chrome/` (`topbar.rs`, `sidebar.rs`, `log.rs`), `table/` (`columns.rs`, `widths.rs`, `sort.rs`, `header.rs`). `queue.rs` holds resource locks (`ResourceSet`, `resources_of`, `conflicts`, `pick_next_compatible`) for parallel jobs. `retry.rs` holds the retry-after-restart prompt, banner, and action mapping.
   - Tabs: `package_view/` (Updates), `installed/` + `installed_columns.rs`, `leftovers.rs`, `caches/`, `disk_view/` (scan, render, sidebar, canvas, actions), `autorun_view/`, `tools_view/`, `runtimes_view/`, `cleaners.rs`, `free_space_page.rs`, `install/`, `hidden.rs`.
   - Modals/settings: `modals.rs`, `package_options.rs` (per-package options modal), `settings/` (`general.rs`, `supply_chain.rs`, `theme.rs`, `appearance.rs`, `updates.rs`, `help.rs`), `font_picker.rs`, `themes_modal.rs`, `backups_modal.rs`, `hunter_modal.rs`, `help.rs`.
   - Workers and shared parts: `workers/` (`jobs.rs`, `caches.rs`, `scans.rs`, `icons.rs`, `tools.rs`, `disk.rs`), `scan.rs`, `policy.rs`, `preview/` (details pane). Worker start functions take a `job_id`; progress and completion messages (`JobProgress`, `UpdateItem`, `Updated`, `UpdateFinished`) carry it so parallel jobs update only their own state.
@@ -493,7 +496,8 @@ All agents read `.agents/skills/` directly. The repository has no tool-specific 
   stdout. Exit codes: 0 ok, 2 usage error, 1 other failure. Human
   `--list`/`--tui`/GUI modes are unchanged.
 - Read commands: `pergo agent updates` (available upgrades; saved Hide and
-  skip rules from Updates are left out, the release-age policy is GUI-only),
+  skip rules from Updates are left out, the release-age policy and
+  deprecated/yanked badges are GUI-only),
   `pergo agent installed [query]` (installed inventory, deduped,
   optional case-insensitive filter), `pergo agent search <query>`
   (package catalogs), `pergo agent caches` (manager cache rows plus
@@ -548,10 +552,10 @@ All agents read `.agents/skills/` directly. The repository has no tool-specific 
 - **Errors:** `anyhow` in binary paths; package manager failures are `String` messages. No `unwrap()` or `expect()` (clippy denies both). Use `?`, `match`, or explicit handling.
 - **Child processes:** never show a console window. Use `CREATE_NO_WINDOW` for child processes. The GUI and TUI are windowed apps.
 - **Elevation:** The GUI asks for administrator rights once at startup with `elevate::relaunch_elevated()` (`ShellExecuteExW("runas")`) when `Config::run_as_admin` is true. Updates then run in the elevated process with no more UAC prompts. If the user declines, the GUI continues unelevated: when `elevate::is_elevated()` is false, run all choco packages of a job in one hidden elevated copy of `pergo.exe --elevated-job <plan.json>` (one UAC prompt). Never run choco directly from an unelevated worker.
-- **GUI:** GPUI + gpui-kit, default theme from `crates/pergo-gui/src/ui/theme.rs`. Use the app's own tokens and widgets; do not hand-roll new colors. Any label that can truncate must use `widgets::truncated_text` or `column_label`; both show the themed full-text hover tooltip. Every table uses `gui/table/` (sortable headers, resizable columns, Columns popover) with keys namespaced per view (`updates.`, `installed.`, `install.`, `leftovers.`, `autorun.`, `services.`, `caches.`, `runtimes.`). Every list card has a filter box in its toolbar. The Cargo package and the release binary are both named `pergo` (`pergo.exe`).
+- **GUI:** GPUI + gpui-kit, default theme from `crates/pergo-gui/src/ui/theme.rs`. Use the app's own tokens and widgets; do not hand-roll new colors. Any label that can truncate must use `widgets::truncated_text` or `column_label`; both show the themed full-text hover tooltip. Every table uses `gui/table/` (sortable headers, resizable columns, Columns popover) with keys namespaced per view (`updates.`, `installed.`, `install.`, `leftovers.`, `autorun.`, `services.`, `caches.`, `runtimes.`). Every list card has a filter box in its toolbar. The Cargo package and the release binary are both named `pergo` (`pergo.exe`). Ctrl+K toggles the command palette (`gui/command_palette.rs`): navigation and row selection only, never job starts.
 - **UI style:** follow `docs/style.md`. It lists the 24 UI principles (no colored left borders, delete extra text, never nest modals, plain copy, no layout shift, full-row click, one skeleton, no gradients, no emoji icons, no fake live dots, no eyebrow labels, working scrollbars, action-named buttons, fewer font sizes, plain characters, real numbers, reuse components), the 4 px spacing scale (`GAP_XS` 4, `GAP_SM` 8, `GAP_MD` 12, `GAP_LG` 16, `CARD_PAD` 16, `MODAL_PAD` 20), the modal skeleton (`MODAL_W` 440, `MODAL_LIST_H` 300, one-line rows with `check_slot`) and the table standard (sortable headers, resizable columns, Columns popover). Every new table and modal must use this standard. Do not use off-grid spacing values (1, 2, 6, 10, 14) except for borders. Feature code must not use raw `px()` literals for sizes or spacing: use theme tokens (`GAP_*`, `H_*`, `R_*`, `CARD_PAD`) or rem-based sizes (`rems(...)`, `FS_*`); `px()` is only for theme token definitions and canvas/layout geometry already in pixels.
 - **Themes:** selected theme path is stored in `Config.theme`. Imported files are copied to `<data folder>/themes`; VS Code themes are read in place from installed extension folders. Load with `themes::load_theme`, then `theme::set_palette` and `theme::refresh`.
-- **Settings:** stored in `pergo.config.json` in the data folder (`%APPDATA%\pergo` by default). A custom data folder is saved in `HKCU\Software\Pergo\DataDir`; backups live in `<data folder>/backups`. Add `#[serde(deny_unknown_fields)]` to new config structs.
+- **Settings:** stored in `pergo.config.json` in the data folder (`%APPDATA%\pergo` by default). A custom data folder is saved in `HKCU\Software\Pergo\DataDir`; backups live in `<data folder>/backups`. A per-invocation override (`--data-dir <path>`, else `PERGO_DATA_DIR`) outranks the saved folder and is parsed first in `main.rs` (`storage::init_from_args`, also sets the env var and rides `JobPlan.data_dir` into the elevated helper); while it is active, Settings > Storage disables Change/Use-default. Add `#[serde(deny_unknown_fields)]` to new config structs.
 - **Dependencies:** declare versions in `[workspace.dependencies]` in the root `Cargo.toml`; application crates inherit them with `.workspace = true`.
 - **Safety on the dev machine:** do not run real package updates, uninstalls, leftover deletes, cache/junk wipes, cleaners, free-space erase, or unrecoverable deletes on the user's system unless the user asks. Delete temporary test files afterwards. Files go to the Recycle Bin and registry keys are backed up before delete; keep destructive confirmations.
 - **Do not edit `Cargo.lock` by hand.** Use `cargo` commands.
@@ -693,7 +697,7 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
     elevate.rs        administrator relaunch and UAC helper for Chocolatey jobs
     console.rs        attach the parent console for CLI output
   sources/
-    inventory.rs      fifteen Installed sources, dedupe, registry matching, counts
+    inventory.rs      sixteen Installed sources, dedupe, registry matching, counts
     scan.rs           parallel update and installed scans (one thread per source)
     cache.rs          data folder cache (`cache.json`, release info, icons)
     programs.rs       Registry uninstall entries and MSI/built-in uninstaller
@@ -743,7 +747,8 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
     tools.rs          built-in Windows tools list, console runs, and shell launch
     hunter.rs         visible window list, process end, program matching
     dead_registry.rs  conservative orphaned uninstall registry scanner
-    history.rs        operation history store (finished jobs, items, logs)
+    history.rs        operation history store (finished jobs, items with
+                      from/to versions for rollback, logs)
     manager_health.rs saved per-manager listing health and maintenance results
     maintenance.rs    manager maintenance actions (winget sources, Scoop cleanup)
     reboot.rs         restart detection, retry-after-restart store (dedupe, 3 attempts, 7-day expiry)
@@ -799,7 +804,8 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
       install.rs      Install result preview
       caches.rs       Caches row preview
       disk.rs         Disk usage tile preview
-    history.rs        operation history view (finished jobs, items, log)
+    history.rs        operation history view (finished jobs, items, log,
+                      Roll back action)
     hidden.rs         hidden and skipped upgrades view
     installed/        Installed tab: source checkboxes, rows, uninstall and
                       leftover actions, row menu
@@ -831,7 +837,8 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
     tools_view/       Tools tab
       mod.rs          actions, scanning, cleaning, deletion handlers
       managers.rs     Managers page: health rows, checks, maintenance actions
-      render.rs       sidebar, Windows tools, Broken entries view
+      render.rs       sidebar, Windows tools, System Doctor page (PATH +
+                      Broken sections)
       cleaners.rs     cleaner pages, Unrecoverable delete
       free_space_page.rs  Zero Write and Trim page, pass stepper, time estimate
     install/          Install tab search, sortable table, install confirmation
@@ -873,7 +880,8 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
     winget_state.rs   persistent `winget-upgrades.json` memory: restore `Unknown` versions,
                       one-scan hide after success, stuck-loop and refused-target hiding
     scoop.rs choco.rs npm.rs pnpm.rs yarn.rs bun.rs pip.rs pipx.rs uv.rs uvtool.rs
-    dotnet.rs cargo.rs
+    dotnet.rs cargo.rs vscode.rs (VS Code extensions: `code` CLI listing plus
+    the Marketplace gallery query for latest versions/search)
                       per-manager listings, parsers, version filtering, and install/upgrade
                       arguments; failures return manager errors instead of empty lists
     cargo_cache.rs    `cargo` cache row: `registry\cache` and
@@ -953,7 +961,14 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    and to installing over the existing version when removal is blocked
    entirely (sticky Edge, exit 93 from both uninstallers); if that
    also fails, the package is auto-hidden from updates (restorable
-   from the Hidden view).
+   from the Hidden view). Package jobs snapshot the autorun set before
+   and after (`autorun::scan_light` + `diff_snapshots`) and log what the
+   installers changed. History items carry from/to versions, so an
+   expanded History record offers Roll back: succeeded update items
+   reinstall their previous version with a transient pin (through the
+   elevated helper plan when needed; dotnet rolls back via reinstall),
+   install records uninstall again, and the worker verifies each result
+   by re-reading the manager's installed list.
 4. The GUI asks for administrator rights once at startup with
    `elevate::relaunch_elevated()` when `run_as_admin` is on. That process
    restarts itself elevated and exits; updates in the elevated GUI need no more
@@ -1124,9 +1139,9 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
 
 ## Installed flow
 
-1. The Installed tab lists fifteen sources: the thirteen managers (`winget`,
+1. The Installed tab lists sixteen sources: the fourteen managers (`winget`,
    `scoop`, `choco`, `npm`, `pnpm`, `yarn`, `bun`, `pip`, `uv`, `pipx`,
-   `uvtool`, `dotnet`, `cargo`), plus `programs` (Registry uninstall entries)
+   `uvtool`, `dotnet`, `cargo`, `vscode`), plus `programs` (Registry uninstall entries)
    and `ms_store` (Microsoft Store apps). `inventory::SOURCES` is the canonical
    order and `inventory::scan_source` scans one source.
    Source scanners own the classification rules:
@@ -1163,7 +1178,10 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    absorbs the first unused matching registry row (`matches_registry`), then
    the first unused matching Store row by package family (`matches_store`);
    unmatched Store rows share one row per package family; unmatched registry
-   rows stay. Each manager's `list_installed_details` fills what it can
+   rows stay. `inventory::duplicate_groups` over the raw rows feeds the
+   sidebar Duplicates filter: absorbed manager+registry/Store pairs plus
+   cross-manager copies (same id with compatible versions, or same name at
+   the same install location). Each manager's `list_installed_details` fills what it can
    for Installed details: installer and uninstall command for all managers,
    plus package-folder metadata (location, install date, publisher,
    website, comment, scope and arch) from `managers/metadata.rs` for pip and
@@ -1191,6 +1209,16 @@ crates/pergo-gui/assets/ icon.png, sources/*.svg (source icons from include_byte
    target's own install paths; manager ids themselves are refused
    (`managers::swap_targets`, `is_swap_self_id`). Moves use the shared queue
    and a confirmation modal when `Config.confirm_before_uninstall` is on.
+   MSI-backed rows also offer Repair (`programs::repair_program`:
+   `msiexec.exe /f {product}` through the queue with package + registry
+   locks; 3010/1641 count as success with a restart note and 1618 waits out
+   the running installer transaction, then retries once). Winget has no
+   repair verb; winget rows repair through their absorbed registry entry
+   when one exists. Bundle export/import lives in `gui/bundle.rs` over
+   `base::bundle` (Settings > General > Bundles, plus an Installed sidebar
+   export action): import persists each entry's options first, then queues
+   one `InstallBundle` job with the missing packages at their pinned
+   versions.
 5. Before an uninstall starts, one `CleanupTarget` per row is captured with
    `leftover::target_for`. After the uninstall succeeds, `leftover::scan_targets`
    scans registry keys, values, source path roots (with source-specific rules),
@@ -1285,8 +1313,12 @@ disk.
   drive-wide search and drive-root `file*.chk` scan are intentionally not
   used. Rule research notes live in `docs/plans/todo.md`.
 - Autorun runs `autorun::scan` and filters Runs, RunOnce, Startup folder
-  items, and services. The table switches to the services column set and
-  `services.*` keys when the Services filter is active.
+  items, services, and scheduled tasks. The table switches to the services
+  column set and `services.*` keys when the Services filter is active, and
+  to the tasks column set and `tasks.*` keys for Scheduled tasks. Tasks are
+  enumerated read-only through COM (`ITaskService`, including hidden tasks;
+  mutations go through `schtasks.exe`, removals back up the task XML first,
+  and `\Microsoft\...` tasks cannot be removed).
 - Tools > Managers shows one row per enabled manager: saved health
   (`system/manager_health.rs`: status badge, last success, last failure,
   duration and package count tooltip), Check and Check all (`--version`
@@ -1321,8 +1353,12 @@ disk.
 - Tools hosts Windows tools (`tools::TOOLS`), Browsers/Office/Windows cleaners
   (`cleaner.rs`, whose folder deletion uses the shared parallel `purge.rs`),
   Zero Write and Trim (`free_space.rs`), Unrecoverable delete
-  (`unrecoverable.rs`), and Broken entries (`system/dead_registry.rs`). Broken
-  entries removal uses the shared queue (`queue_busy` counts running work such
+  (`unrecoverable.rs`), and the System Doctor (one page, two sections:
+  PATH entries from `system/path_doctor.rs` — system+user PATH audit for
+  missing, duplicate, empty, and shadowed entries; removal backs up the
+  Environment key, preserves `REG_EXPAND_SZ`, and broadcasts the environment
+  change — and Broken entries from `system/dead_registry.rs`).
+  Broken entries removal uses the shared queue (`queue_busy` counts running work such
   as an install search), rows show queue badges, and a row menu opens no data
   folder. Hunter
   mode and Backups are shared modals opened from the Installed sidebar and

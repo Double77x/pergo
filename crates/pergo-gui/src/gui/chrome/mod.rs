@@ -1,4 +1,4 @@
-//! Window chrome: top bar with the eight tabs, body layout, Updates sidebar,
+//! Window chrome: top bar with the nine tabs, body layout, Updates sidebar,
 //! and the shared log card.
 //!
 //! Layout lives here. The top bar is in `topbar`, the sidebar in `sidebar`,
