@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>Pergo · Windows package updater and cleanup tool</title>
-<meta name="description" content="Pergo updates, uninstalls, and cleans Windows software from one native window. One portable exe for winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, and Cargo, plus installed programs, caches, a disk usage treemap, autorun, tools, and an agent CLI and MCP mode for coding agents.">
+<meta name="description" content="Pergo updates, uninstalls, and cleans Windows software from one native window. One portable exe for winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, Cargo, and VS Code extensions, plus installed programs, caches, a disk usage treemap, history, autorun and scheduled tasks, tools, and an agent CLI and MCP mode for coding agents.">
 <meta name="theme-color" content="#fbfbfb" id="theme-color">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Pergo · Windows package updater and cleanup tool">
@@ -138,7 +138,7 @@
     <div class="hero-copy">
       <h1 class="hero-title">Update, uninstall, and clean<br class="hero-break">
         Windows software.</h1>
-      <p class="hero-lead">Pergo brings thirteen package managers, installed programs, caches, a disk usage treemap, autorun, and cleanup tools into one native window. One portable exe, no installer, no console windows.</p>
+      <p class="hero-lead">Pergo brings fourteen package managers, installed programs, caches, a disk usage treemap, history, autorun and scheduled tasks, and cleanup tools into one native window. One portable exe, no installer, no console windows.</p>
       <div class="hero-actions">
         <a class="btn btn-primary btn-lg" href="https://github.com/Double77x/pergo/releases/latest/download/pergo.exe">
           <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
@@ -155,9 +155,9 @@
       <div class="cards" role="list" aria-label="Pergo benefits">
 
       <article class="hero-card" role="listitem" aria-labelledby="card-updates-title">
-        <div class="panel merge-panel" role="img" aria-label="Thirteen package managers merge their updates into one queue.">
+        <div class="panel merge-panel" role="img" aria-label="Fourteen package managers merge their updates into one queue.">
           <div class="merge-head" aria-hidden="true">
-            <span class="merge-pill">13 managers</span>
+            <span class="merge-pill">14 managers</span>
             <span class="merge-rule"></span>
             <span class="merge-dest">1 queue</span>
           </div>
@@ -192,13 +192,13 @@
         </div>
         <div class="card-copy">
           <h2 id="card-updates-title">Updates, one queue</h2>
-          <p>Thirteen package managers,<br>one clear update list.</p>
+          <p>Fourteen package managers,<br>one clear update list.</p>
           <span class="corner-icon" aria-hidden="true"><svg class="icon"><use href="#i-queue"></use></svg></span>
         </div>
       </article>
 
       <article class="hero-card" role="listitem" aria-labelledby="card-window-title">
-        <div class="panel window-panel" role="img" aria-label="Pergo desktop window with eight tabs: Updates, Installed, Install, Caches, Disk usage, Autorun, Tools, and Runtimes. The Updates tab lists updates from winget, scoop, npm, and uv.">
+        <div class="panel window-panel" role="img" aria-label="Pergo desktop window with nine tabs: Updates, Installed, Install, Caches, Disk usage, Autorun, Tools, Runtimes, and History. The Updates tab lists updates from winget, scoop, npm, and uv.">
           <div class="app-window" aria-hidden="true">
             <div class="win-bar">
               <span class="win-brand"><img src="assets/pergo.svg" width="14" height="14" alt=""><span>Pergo</span></span>
@@ -214,6 +214,7 @@
                 <span class="win-tab"><svg class="icon"><use href="#i-zap"></use></svg><span>Autorun</span></span>
                 <span class="win-tab"><svg class="icon"><use href="#i-grid"></use></svg><span>Tools</span></span>
                 <span class="win-tab"><svg class="icon"><use href="#i-layers"></use></svg><span>Runtimes</span></span>
+                <span class="win-tab"><svg class="icon"><use href="#i-clock"></use></svg><span>History</span></span>
                 <div class="win-tabs-foot">
                   <span class="win-tab win-util"><svg class="icon"><use href="#i-folder"></use></svg><span>Backups</span></span>
                 </div>
@@ -321,21 +322,21 @@
     <ul class="stats">
       <li class="stat">
         <span class="stat-icon" aria-hidden="true"><svg class="icon"><use href="#i-box"></use></svg></span>
-        <span class="stat-value">13</span>
+        <span class="stat-value">14</span>
         <span class="stat-title">package managers</span>
-        <span class="stat-note">winget, scoop, choco, npm, pnpm, yarn, bun, pip, uv, pipx, uv tool, .NET tools, Cargo</span>
+        <span class="stat-note">winget, scoop, choco, npm, pnpm, yarn, bun, pip, uv, pipx, uv tool, .NET tools, Cargo, VS Code extensions</span>
       </li>
       <li class="stat">
         <span class="stat-icon" aria-hidden="true"><svg class="icon"><use href="#i-grid"></use></svg></span>
-        <span class="stat-value">15</span>
+        <span class="stat-value">16</span>
         <span class="stat-title">installed sources</span>
-        <span class="stat-note">the 13 managers plus Registry programs and Store apps</span>
+        <span class="stat-note">the 14 managers plus Registry programs and Store apps</span>
       </li>
       <li class="stat">
         <span class="stat-icon" aria-hidden="true"><svg class="icon"><use href="#i-columns"></use></svg></span>
-        <span class="stat-value">8</span>
+        <span class="stat-value">9</span>
         <span class="stat-title">tabs in one window</span>
-        <span class="stat-note">Updates, Installed, Install, Caches, Disk usage, Autorun, Tools, Runtimes</span>
+        <span class="stat-note">Updates, Installed, Install, Caches, Disk usage, Autorun, Tools, Runtimes, History</span>
       </li>
       <li class="stat">
         <span class="stat-icon" aria-hidden="true"><svg class="icon"><use href="#i-zap"></use></svg></span>
@@ -358,9 +359,9 @@
         <span class="why-icon" aria-hidden="true"><svg class="icon"><use href="#i-grid"></use></svg></span>
         <div>
           <h3>Everything in one window</h3>
-          <p>Winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, and Cargo updates sit beside installed programs, new installs, caches, startup items, and cleanup tools.</p>
+          <p>Winget, Scoop, Chocolatey, npm, pnpm, Yarn, Bun, pip, uv, pipx, uv tool, .NET tools, Cargo, and VS Code extension updates sit beside installed programs, new installs, caches, startup items and scheduled tasks, and cleanup tools.</p>
           <div class="manager-chips" aria-label="Supported package managers">
-            <span>winget</span><span>scoop</span><span>choco</span><span>npm</span><span>pnpm</span><span>yarn</span><span>bun</span><span>pip</span><span>uv</span><span>pipx</span><span>uv tool</span><span>.NET tools</span><span>Cargo</span>
+            <span>winget</span><span>scoop</span><span>choco</span><span>npm</span><span>pnpm</span><span>yarn</span><span>bun</span><span>pip</span><span>uv</span><span>pipx</span><span>uv tool</span><span>.NET tools</span><span>Cargo</span><span>VS Code extensions</span>
           </div>
         </div>
       </article>
@@ -375,7 +376,7 @@
         <span class="why-icon" aria-hidden="true"><svg class="icon"><use href="#i-sparkles"></use></svg></span>
         <div>
           <h3>Clean up what builds up</h3>
-          <p>Package caches, junk files, browser and developer caches, startup entries, and broken uninstall registry keys are in the same window, with a confirmation before anything is removed.</p>
+          <p>Package caches, junk files, browser and developer caches, startup entries and scheduled tasks, dead PATH entries, and broken uninstall registry keys are in the same window, with a confirmation before anything is removed.</p>
         </div>
       </article>
       <article class="card card-hover why-card">
@@ -430,6 +431,7 @@
       <article class="card card-hover feature-card"><div class="feature-copy"><h3>uv tool</h3><p>Isolated CLI applications installed with <code>uv tool</code>. Shares uv's cache.</p><p class="fine">✓ Updates · ✓ Installed · ✓ Install · — Cache</p></div></article>
       <article class="card card-hover feature-card"><div class="feature-copy"><h3>.NET tools</h3><p>Global tools installed with <code>dotnet tool install -g</code>.</p><p class="fine">✓ Updates · ✓ Installed · ✓ Install · ✓ Cache</p></div></article>
       <article class="card card-hover feature-card"><div class="feature-copy"><h3>Cargo</h3><p>Binaries installed with <code>cargo install</code>. Cargo has no cache-clean command, so Pergo deletes the crate cache folders directly.</p><p class="fine">✓ Updates · ✓ Installed · ✓ Install · ✓ Cache</p></div></article>
+      <article class="card card-hover feature-card"><div class="feature-copy"><h3>VS Code extensions</h3><p>Extensions installed with <code>code --install-extension</code>. Latest versions and search come from the Marketplace gallery API, since the editor CLI has no update lookup.</p><p class="fine">✓ Updates · ✓ Installed · ✓ Install · — Cache</p></div></article>
       <article class="card card-hover feature-card"><div class="feature-copy"><h3>Registry programs &amp; MS Store</h3><p>Also Installed sources, for uninstall and leftover cleanup. They have no manager updates or installs.</p><p class="fine">— Updates · ✓ Installed · — Install · — Cache</p></div></article>
     </div>
   </div>
@@ -465,7 +467,7 @@
         </figure>
         <div class="feature-copy">
           <h3>Updates</h3>
-          <p>Scans the enabled managers for newer versions. Each row shows the installed version, available version, release age, and source, with a details pane and one-click update. Hide upgrades you do not want to see.</p>
+          <p>Scans the enabled managers for newer versions. Each row shows the installed version, available version, release age, and source, with a details pane and one-click update. Hide an update, skip one version, or skip major versions. Deprecated or yanked available versions carry a badge. Expanding a History record shows what the installers changed in startup items and offers Roll back to the previous versions.</p>
         </div>
       </article>
       <article class="card card-hover feature-card">
@@ -496,12 +498,12 @@
         <figure class="feature-shot">
           <picture data-shot>
             <source srcset="assets/media/autorun-dark.webp" media="(prefers-color-scheme: dark)" type="image/webp">
-            <img src="assets/media/autorun.webp" width="880" height="560" loading="lazy" decoding="async" alt="Autorun tab with registry entries, startup files, and services">
+            <img src="assets/media/autorun.webp" width="880" height="560" loading="lazy" decoding="async" alt="Autorun tab with registry entries, startup files, services, and scheduled tasks">
           </picture>
         </figure>
         <div class="feature-copy">
           <h3>Autorun</h3>
-          <p>Registry Run and RunOnce keys, Startup folder items, and services, with sidebar filters. Run an entry, remove it, open its folder, or enable and disable a service.</p>
+          <p>Registry Run and RunOnce keys, Startup folder items, services, and scheduled tasks, with sidebar filters. Run an entry, remove it, open its folder, or enable and disable a service or task. Windows-provided tasks are listed but cannot be removed from Pergo.</p>
         </div>
       </article>
       <article class="card card-hover feature-card">
@@ -519,7 +521,7 @@
         </figure>
         <div class="feature-copy">
           <h3>Tools</h3>
-          <p>Windows tools, browser, Office, and Windows cleaners, Zero Write and Trim, Unrecoverable delete, and Broken entries. Hunter mode and Backups open from the Installed sidebar.</p>
+          <p>Windows tools, browser, Office, and Windows cleaners, Zero Write and Trim, Unrecoverable delete (drag files onto the page from Explorer to queue them), and the System Doctor (dead PATH entries and broken uninstall entries). Hunter mode and Backups open from the Installed sidebar.</p>
         </div>
       </article>
       <article class="card card-hover feature-card">
@@ -542,12 +544,12 @@
   <div class="wrap">
     <div class="section-head">
       <h2 class="section-title" id="app-title">Across the app</h2>
-      <p class="section-lead">Shared behaviour that ties the eight tabs together.</p>
+      <p class="section-lead">Shared behaviour that ties the nine tabs together.</p>
     </div>
     <div class="app-grid">
       <article class="card card-hover app-card app-card-featured">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-grid"></use></svg></span><h3>Installed</h3></div>
-        <p>One merged list from fifteen sources with app icons, duplicate removal, filters, sorting, and resizable columns. Uninstall, scan leftovers, open the install location, or remove a registry entry from the row menu. Programs you uninstall stay listed in Settings &gt; Uninstalled, so leftovers can be scanned later.</p>
+        <p>One merged list from sixteen sources with app icons, duplicate removal, filters, sorting, and resizable columns. Uninstall, repair (Windows Installer programs), scan leftovers, open the install location, or remove a registry entry from the row menu. The sidebar Duplicates filter shows apps installed more than once across sources. Export bundle saves the installed set (with saved per-package options) as one portable JSON file; import it on another machine to reinstall everything pinned, in one queued job behind one confirmation. Programs you uninstall stay listed in Settings &gt; Uninstalled, so leftovers can be scanned later.</p>
       </article>
       <article class="card card-hover app-card">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-box"></use></svg></span><h3>Runtimes</h3></div>
@@ -555,7 +557,7 @@
       </article>
       <article class="card card-hover app-card app-card-wide">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-columns"></use></svg></span><h3>Tables and details</h3></div>
-        <p>Every table has sortable headers, resizable columns, a Columns menu, a filter box, and a group toggle. Updates, Installed, Caches, and Install add a details pane beside the list. Column layout is saved per view.</p>
+        <p>Every table has sortable headers, resizable columns, a Columns menu, a filter box, and a group toggle. <code>Ctrl+K</code> opens a command palette to jump to any tab, setting, Tools page, or loaded package row — it only navigates, never starts a job. Updates, Installed, Caches, and Install add a details pane beside the list. Column layout is saved per view.</p>
       </article>
       <article class="card card-hover app-card">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-queue"></use></svg></span><h3>Queue and stop</h3></div>
@@ -579,7 +581,7 @@
       </article>
       <article class="card card-hover app-card">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-folder"></use></svg></span><h3>One data folder</h3></div>
-        <p><code>pergo.config.json</code>, imported themes in <code>themes</code>, registry backups in <code>backups</code>, and the cache live in <code>%APPDATA%\pergo</code>. Change the folder in Settings &gt; General.</p>
+        <p><code>pergo.config.json</code>, imported themes in <code>themes</code>, registry backups in <code>backups</code>, and the cache live in <code>%APPDATA%\pergo</code>. Change the folder in Settings &gt; General, or override it for one run with <code>--data-dir &lt;folder&gt;</code> (or the <code>PERGO_DATA_DIR</code> environment variable).</p>
       </article>
       <article class="card card-hover app-card">
         <div class="app-head"><span class="app-icon" aria-hidden="true"><svg class="icon"><use href="#i-type"></use></svg></span><h3>Fonts</h3></div>
@@ -662,6 +664,14 @@
           <code class="cmd-code"><span class="cmd-name">pergo</span> <span class="cmd-flag">--elevated-job</span> &lt;plan.json&gt;</code>
           <span class="cmd-desc">Internal helper for Chocolatey jobs</span>
           <button class="copy" type="button" data-copy aria-label="Copy pergo --elevated-job command" title="Copy command">
+            <svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+            <svg class="icon i-check" aria-hidden="true"><use href="#i-check"></use></svg>
+          </button>
+        </li>
+        <li class="cmd-row">
+          <code class="cmd-code"><span class="cmd-name">pergo</span> <span class="cmd-flag">--data-dir</span> &lt;folder&gt; …</code>
+          <span class="cmd-desc">Use &lt;folder&gt; as the data folder for this run (or set <code>PERGO_DATA_DIR</code>)</span>
+          <button class="copy" type="button" data-copy aria-label="Copy pergo --data-dir command" title="Copy command">
             <svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
             <svg class="icon i-check" aria-hidden="true"><use href="#i-check"></use></svg>
           </button>
@@ -830,13 +840,16 @@ if ($actual -eq $expected) { 'OK' } else { 'MISMATCH' }</code></pre>
         <div class="faq-answer" id="faq-a2" role="region" aria-labelledby="faq-q2">
           <div class="faq-answer-inner">
             <div class="faq-body">
-              <p>Pergo installs no services. It keeps its files in one data folder, <code>%APPDATA%\pergo</code> by default, and writes one registry value when you pick a custom folder:</p>
+              <p>Pergo installs no services. It keeps its files in one data folder, <code>%APPDATA%\pergo</code> by default, and writes one registry value when you pick a custom folder. For one run only, <code>--data-dir &lt;folder&gt;</code> (or the <code>PERGO_DATA_DIR</code> environment variable) overrides the saved folder without writing the registry value:</p>
               <ul>
                 <li><code>pergo.config.json</code>: your settings.</li>
                 <li><code>themes/</code>: imported theme files.</li>
                 <li><code>backups/</code>: registry keys saved before delete. Backups older than 5 days are removed by default; set 0 to keep them.</li>
                 <li><code>logs/</code>: saved session logs, when auto-save logs is on. Logs older than 5 days are removed by default; set 0 to keep them.</li>
                 <li><code>cache.json</code>, <code>release-cache.json</code>, <code>uninstalled.json</code>, and <code>icons/</code>: cache and uninstall history.</li>
+                <li><code>history.json</code>: finished operations with their outcome, items, and output log (last 1000 operations).</li>
+                <li><code>manager-health.json</code>: last success, failures, and maintenance results for each package manager.</li>
+                <li><code>retry-after-restart.json</code>: failed package actions waiting for a restart, with attempt counts (7-day expiry).</li>
                 <li><code>agent-plans.json</code>: pending agent plan/apply tokens (15-minute expiry, only created when agent mutations are enabled).</li>
                 <li><code>HKCU\Software\Pergo\DataDir</code>: the custom data folder path, when you set one in Settings &gt; General.</li>
                 <li><code>%TEMP%\pergo-job-*</code>: short-lived folders for elevated Chocolatey jobs, removed when the job ends.</li>
