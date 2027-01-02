@@ -496,12 +496,21 @@ pub(super) enum ToolPage {
     Windows,
     FreeSpace,
     Unrecoverable,
-    BrokenEntries,
-    PathDoctor,
+    SystemDoctor,
+}
+
+/// Section shown on the System Doctor page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum SystemDoctorSection {
+    /// PATH entries audit.
+    #[default]
+    Path,
+    /// Broken uninstall registry entries.
+    Broken,
 }
 
 impl ToolPage {
-    pub(super) const ALL: [Self; 9] = [
+    pub(super) const ALL: [Self; 8] = [
         Self::Managers,
         Self::WindowsTools,
         Self::Browsers,
@@ -509,8 +518,7 @@ impl ToolPage {
         Self::Windows,
         Self::FreeSpace,
         Self::Unrecoverable,
-        Self::BrokenEntries,
-        Self::PathDoctor,
+        Self::SystemDoctor,
     ];
 
     pub(super) fn key(self) -> &'static str {
@@ -522,8 +530,7 @@ impl ToolPage {
             Self::Windows => "tool-windows",
             Self::FreeSpace => "tool-free-space",
             Self::Unrecoverable => "tool-unrecoverable",
-            Self::BrokenEntries => "tool-broken-entries",
-            Self::PathDoctor => "tool-path-doctor",
+            Self::SystemDoctor => "tool-system-doctor",
         }
     }
 
@@ -536,8 +543,7 @@ impl ToolPage {
             Self::Windows => "Windows cleaner",
             Self::FreeSpace => "Zero Write and Trim",
             Self::Unrecoverable => "Unrecoverable delete",
-            Self::BrokenEntries => "Broken entries",
-            Self::PathDoctor => "PATH Doctor",
+            Self::SystemDoctor => "System Doctor",
         }
     }
 }
@@ -784,6 +790,8 @@ pub struct PergoApp {
     /// any (`Mode::Updating` + `JobKind::Runtime` carry the busy state).
     runtime_running: Option<(String, RuntimeAction)>,
     tool_page: ToolPage,
+    /// Active section of the System Doctor page.
+    system_section: SystemDoctorSection,
     browser_items: Vec<CleanItem>,
     browser_scanned: bool,
     office_items: Vec<CleanItem>,

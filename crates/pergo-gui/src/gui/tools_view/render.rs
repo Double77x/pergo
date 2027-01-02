@@ -1,11 +1,11 @@
 //! Tools tab views: sidebar, Windows tools, and Broken entries.
 
-use super::super::{PergoApp, ToolPage};
+use super::super::{PergoApp, SystemDoctorSection, ToolPage};
 use super::{card, toolbar};
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{
-    group_segment_end, group_segment_start, queue_badge_slot, rail_row, toolbar_group,
-    truncated_text,
+    adaptive_button, group_segment_end, group_segment_start, queue_badge_slot, rail_row,
+    toolbar_group, truncated_text,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -162,16 +162,9 @@ impl PergoApp {
                     }
                 }
                 ToolPage::Unrecoverable => util::format_count(self.unrecoverable.len()),
-                ToolPage::BrokenEntries => {
-                    if self.broken_scanned {
-                        util::format_count(self.broken_entries.len())
-                    } else {
-                        "-".to_string()
-                    }
-                }
-                ToolPage::PathDoctor => {
-                    if self.path_loaded {
-                        util::format_count(self.path_findings.len())
+                ToolPage::SystemDoctor => {
+                    if self.path_loaded || self.broken_scanned {
+                        util::format_count(self.path_findings.len() + self.broken_entries.len())
                     } else {
                         "-".to_string()
                     }
@@ -179,13 +172,13 @@ impl PergoApp {
             };
             let icon = match page {
                 ToolPage::Managers => AssetIconName::Boxes,
-                ToolPage::WindowsTools | ToolPage::BrokenEntries => AssetIconName::Wrench,
+                ToolPage::WindowsTools => AssetIconName::Wrench,
                 ToolPage::Browsers => AssetIconName::Globe,
                 ToolPage::Office => AssetIconName::FileText,
                 ToolPage::Windows => AssetIconName::Monitor,
                 ToolPage::FreeSpace => AssetIconName::Eraser,
                 ToolPage::Unrecoverable => AssetIconName::Trash,
-                ToolPage::PathDoctor => AssetIconName::Activity,
+                ToolPage::SystemDoctor => AssetIconName::Activity,
             };
             list = list.child(self.tool_sidebar_row(page, icon, count, rail, cx));
         }
@@ -228,8 +221,7 @@ impl PergoApp {
             ),
             ToolPage::FreeSpace => self.render_free_space(cx),
             ToolPage::Unrecoverable => self.render_unrecoverable(cx),
-            ToolPage::BrokenEntries => self.render_broken_entries(cx),
-            ToolPage::PathDoctor => self.render_path_doctor(cx),
+            ToolPage::SystemDoctor => self.render_system_doctor(cx),
         }
     }
 
@@ -321,6 +313,70 @@ impl PergoApp {
             );
         }
         card(toolbar, list)
+    }
+
+    /// System Doctor page: PATH entries and broken uninstall entries
+    /// share one page (both are dangling-reference audits with the same
+    /// scan-select-remove flow). Scans stay lazy per section.
+    fn render_system_doctor(&self, cx: &mut Context<Self>) -> Div {
+        let on_path = self.system_section == SystemDoctorSection::Path;
+        let bar = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(theme::GAP_MD)
+            .px(theme::CARD_PAD)
+            .py(theme::GAP_SM)
+            .child(toolbar_group(vec![
+                group_segment_start(
+                    adaptive_button(
+                        "sysdoc-path",
+                        AssetIconName::Activity,
+                        "PATH entries",
+                        ButtonKind::Quiet,
+                        true,
+                    )
+                    .when(on_path, |button| button.bg(theme::wash_strong()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.system_section = SystemDoctorSection::Path;
+                        if !this.path_loaded {
+                            this.start_path_scan();
+                        }
+                        cx.notify();
+                    })),
+                )
+                .into_any_element(),
+                group_segment_end(
+                    adaptive_button(
+                        "sysdoc-broken",
+                        AssetIconName::Wrench,
+                        "Broken entries",
+                        ButtonKind::Quiet,
+                        true,
+                    )
+                    .when(!on_path, |button| button.bg(theme::wash_strong()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.system_section = SystemDoctorSection::Broken;
+                        if !this.broken_scanned && !this.broken_scanning {
+                            this.start_broken_scan();
+                        }
+                        cx.notify();
+                    })),
+                )
+                .into_any_element(),
+            ]));
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(theme::ROW_GAP)
+            .child(bar)
+            .child(if on_path {
+                self.render_path_doctor(cx)
+            } else {
+                self.render_broken_entries(cx)
+            })
     }
 
     fn render_broken_entries(&self, cx: &mut Context<Self>) -> Div {

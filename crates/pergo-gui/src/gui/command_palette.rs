@@ -20,6 +20,8 @@ enum PaletteKind {
     Tab(Tab),
     Settings(SettingsPage),
     ToolPage(ToolPage),
+    /// System Doctor page, Broken entries section.
+    BrokenEntries,
     Refresh,
     Backups,
     Hunter,
@@ -99,6 +101,12 @@ fn command_entries() -> Vec<PaletteEntry> {
             kind: PaletteKind::ToolPage(page),
         });
     }
+    entries.push(PaletteEntry {
+        label: "Tools: Broken entries".to_string(),
+        hint: "Tools",
+        keywords: "broken entries registry uninstall dead system doctor".to_string(),
+        kind: PaletteKind::BrokenEntries,
+    });
     entries.push(PaletteEntry {
         label: "Refresh current view".to_string(),
         hint: "Action",
@@ -279,7 +287,15 @@ impl PergoApp {
             PaletteKind::Settings(page) => self.open_settings_page(page, window, cx),
             PaletteKind::ToolPage(page) => {
                 self.set_tab(Tab::Tools, cx);
+                if page == ToolPage::SystemDoctor {
+                    self.system_section = super::SystemDoctorSection::Path;
+                }
                 self.ensure_tool_page(page);
+            }
+            PaletteKind::BrokenEntries => {
+                self.set_tab(Tab::Tools, cx);
+                self.system_section = super::SystemDoctorSection::Broken;
+                self.ensure_tool_page(ToolPage::SystemDoctor);
             }
             PaletteKind::Refresh => self.refresh(cx),
             PaletteKind::Backups => self.open_backups(),

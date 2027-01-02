@@ -173,7 +173,8 @@ crates/pergo-tui/src/   TUI library: app.rs, ui.rs, lib.rs (run loop)
     tools_view/       Tools tab
       mod.rs          actions, scanning, cleaning, deletion handlers
       managers.rs     Managers page: health rows, checks, maintenance actions
-      render.rs       sidebar, Windows tools, Broken entries view
+      render.rs       sidebar, Windows tools, System Doctor page (PATH +
+                      Broken sections), Broken entries view
       cleaners.rs     cleaner pages, Unrecoverable delete
       free_space_page.rs  Zero Write and Trim page, pass stepper, time estimate
     install/          Install tab search, sortable table, install confirmation
@@ -688,12 +689,12 @@ disk.
 - Tools hosts Windows tools (`tools::TOOLS`), Browsers/Office/Windows cleaners
   (`cleaner.rs`, whose folder deletion uses the shared parallel `purge.rs`),
   Zero Write and Trim (`free_space.rs`), Unrecoverable delete
-  (`unrecoverable.rs`), Broken entries (`system/dead_registry.rs`), and the
-  PATH Doctor (`system/path_doctor.rs`: system+user PATH audit for missing,
-  duplicate, empty, and shadowed entries; removal backs up the Environment
-  key, preserves `REG_EXPAND_SZ`, and broadcasts the environment change).
-  Broken
-  entries removal uses the shared queue (`queue_busy` counts running work such
+  (`unrecoverable.rs`), and the System Doctor (one page, two sections:
+  PATH entries from `system/path_doctor.rs` — system+user PATH audit for
+  missing, duplicate, empty, and shadowed entries; removal backs up the
+  Environment key, preserves `REG_EXPAND_SZ`, and broadcasts the environment
+  change — and Broken entries from `system/dead_registry.rs`).
+  Broken entries removal uses the shared queue (`queue_busy` counts running work such
   as an install search), rows show queue badges, and a row menu opens no data
   folder. Hunter
   mode and Backups are shared modals opened from the Installed sidebar and

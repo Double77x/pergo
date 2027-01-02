@@ -2,8 +2,8 @@
 
 use super::super::log_format::LogLine;
 use super::super::{
-    AutorunFilter, CacheView, HunterState, JobKind, LeftoverState, PergoApp, Tab, ToolPage,
-    install, plural, scan, settings, table::TableScroll,
+    AutorunFilter, CacheView, HunterState, JobKind, LeftoverState, PergoApp, SystemDoctorSection,
+    Tab, ToolPage, install, plural, scan, settings, table::TableScroll,
 };
 use crate::ui::backdrop;
 use crate::ui::{theme, themes};
@@ -464,6 +464,7 @@ impl PergoApp {
             runtime_available_loading: false,
             runtime_running: None,
             tool_page: ToolPage::WindowsTools,
+            system_section: SystemDoctorSection::default(),
             browser_items: Vec::new(),
             browser_scanned: false,
             office_items: Vec::new(),

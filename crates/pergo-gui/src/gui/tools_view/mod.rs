@@ -12,7 +12,10 @@ mod managers;
 mod path_doctor;
 mod render;
 
-use super::{JobKind, Modal, PergoApp, QueuedAction, QueuedKind, ToolPage, plural, workers};
+use super::{
+    JobKind, Modal, PergoApp, QueuedAction, QueuedKind, SystemDoctorSection, ToolPage, plural,
+    workers,
+};
 use crate::ui::dialogs;
 use crate::ui::theme;
 #[allow(clippy::wildcard_imports)]
@@ -249,12 +252,15 @@ impl PergoApp {
                     self.free_space_scanned = true;
                 }
             }
-            ToolPage::BrokenEntries if !self.broken_scanned && !self.broken_scanning => {
-                self.start_broken_scan();
-            }
-            ToolPage::PathDoctor if !self.path_loaded => {
-                self.start_path_scan();
-            }
+            ToolPage::SystemDoctor => match self.system_section {
+                SystemDoctorSection::Path if !self.path_loaded => {
+                    self.start_path_scan();
+                }
+                SystemDoctorSection::Broken if !self.broken_scanned && !self.broken_scanning => {
+                    self.start_broken_scan();
+                }
+                _ => {}
+            },
             ToolPage::Browsers if !self.browser_scanned => {
                 self.start_cleaner_scan(CleanKind::Browsers);
             }
@@ -291,12 +297,10 @@ impl PergoApp {
                 self.free_space_drives = free_space::drives();
                 self.free_space_scanned = true;
             }
-            ToolPage::BrokenEntries => {
-                self.start_broken_scan();
-            }
-            ToolPage::PathDoctor => {
-                self.start_path_scan();
-            }
+            ToolPage::SystemDoctor => match self.system_section {
+                SystemDoctorSection::Path => self.start_path_scan(),
+                SystemDoctorSection::Broken => self.start_broken_scan(),
+            },
             _ => self.push_log("Windows tools are always available.".to_string()),
         }
     }
