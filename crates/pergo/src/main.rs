@@ -1,13 +1,21 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
-use pergo_core::base::{console, elevate};
+use pergo_core::base::{console, elevate, storage};
 use pergo_core::managers;
 use pergo_core::messages::AppMsg;
 use pergo_core::sources::{inventory, scan, update};
 use std::sync::mpsc;
 
 fn main() -> anyhow::Result<()> {
-    let args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = std::env::args().collect();
+    // `--data-dir <path>` (or PERGO_DATA_DIR) fixes the data folder for this
+    // invocation. Parse and strip it before every other dispatch so it works
+    // with agent, list, TUI and elevated-helper modes alike.
+    if let Err(e) = storage::init_from_args(&mut args) {
+        console::attach_parent();
+        eprintln!("pergo: {e}");
+        std::process::exit(2);
+    }
     // Hidden mode: an elevated copy of Pergo runs a choco job for the app.
     if let Some(pos) = args.iter().position(|a| a == elevate::JOB_FLAG) {
         let code = args
@@ -152,7 +160,7 @@ fn run_agent_mode(args: &[String]) -> i32 {
 
 fn print_help() {
     println!(
-        "pergo {}\n\nA fast, portable package updater and Windows cleanup tool.\n\nUSAGE:\n    pergo                    Open the desktop app\n    pergo --tui              Open the terminal updater\n    pergo --list             Print available updates\n    pergo --list-programs    Print installed programs and Store apps\n    pergo agent <command>    Machine-readable JSON commands for agents (pergo agent --help)\n    pergo --version          Print the version\n    pergo --help             Show this help",
+        "pergo {}\n\nA fast, portable package updater and Windows cleanup tool.\n\nUSAGE:\n    pergo                    Open the desktop app\n    pergo --tui              Open the terminal updater\n    pergo --list             Print available updates\n    pergo --list-programs    Print installed programs and Store apps\n    pergo agent <command>    Machine-readable JSON commands for agents (pergo agent --help)\n    pergo --data-dir <path>  Use <path> as the data folder for this run (or set PERGO_DATA_DIR)\n    pergo --version          Print the version\n    pergo --help             Show this help",
         env!("CARGO_PKG_VERSION")
     );
 }

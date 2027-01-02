@@ -8,6 +8,7 @@ use super::{
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::truncated_text;
 use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::component::tooltip::Tooltip;
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
 #[allow(clippy::wildcard_imports)]
@@ -21,7 +22,7 @@ use std::time::Duration;
 
 impl PergoApp {
     pub(super) fn render_settings_sources(&self, cx: &mut Context<Self>) -> Div {
-        const MANAGERS: [(&str, &str, &str); 15] = [
+        const MANAGERS: [(&str, &str, &str); 16] = [
             ("winget", "Winget", "Windows"),
             ("scoop", "Scoop", "Windows"),
             ("choco", "Chocolatey", "Windows"),
@@ -35,6 +36,7 @@ impl PergoApp {
             ("uvtool", "uv tool", "Python"),
             ("dotnet", ".NET tools", ".NET"),
             ("cargo", "Cargo", "Rust"),
+            ("vscode", "VS Code extensions", "Editor"),
             ("programs", "EXE installs", "Windows"),
             ("ms_store", "MS Store", "Windows"),
         ];
@@ -157,12 +159,35 @@ impl PergoApp {
     /// and cache live, with buttons to open it and move it to another folder.
     fn render_data_folder_row(&self, cx: &mut Context<Self>) -> Div {
         let folder = Config::dir();
-        let button_kind = if self.data_moving {
+        let source = storage::dir_source();
+        let overridden = storage::override_active();
+        let button_kind = if self.data_moving || overridden {
             ButtonKind::Disabled
         } else {
             ButtonKind::Standard
         };
-        let folder_text = folder.to_string_lossy().into_owned();
+        let folder_text = if source == storage::DirSource::Default {
+            folder.to_string_lossy().into_owned()
+        } else {
+            format!("{} (via {})", folder.display(), source.label())
+        };
+        // While `--data-dir`/PERGO_DATA_DIR fixes the folder, moving it from
+        // Settings cannot take effect until a run without the override.
+        let override_tip = overridden.then(|| {
+            format!(
+                "The data folder is set by {} for this run. Restart without it to change folders here.",
+                source.label()
+            )
+        });
+        let mut change_button = theme::button("set-data-change", "Change folder", button_kind)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.choose_data_folder(window, cx);
+            }));
+        if let Some(tip) = &override_tip {
+            let tip = tip.clone();
+            change_button = change_button
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
+        }
         let row = div()
             .h(theme::H_ROW_TALL)
             .flex_none()
@@ -199,21 +224,18 @@ impl PergoApp {
                     cx.notify();
                 })),
             )
-            .child(
-                theme::button("set-data-change", "Change folder", button_kind).on_click(
-                    cx.listener(|this, _, window, cx| {
-                        this.choose_data_folder(window, cx);
-                    }),
-                ),
-            );
+            .child(change_button);
         if storage::is_custom() {
-            row.child(
-                theme::button("set-data-default", "Use default", button_kind).on_click(
-                    cx.listener(|this, _, window, cx| {
-                        this.use_default_data_folder(window, cx);
-                    }),
-                ),
-            )
+            let mut default_button = theme::button("set-data-default", "Use default", button_kind)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.use_default_data_folder(window, cx);
+                }));
+            if let Some(tip) = &override_tip {
+                let tip = tip.clone();
+                default_button = default_button
+                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
+            }
+            row.child(default_button)
         } else {
             row
         }
@@ -357,7 +379,7 @@ impl PergoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.data_moving {
+        if self.data_moving || storage::override_active() {
             return;
         }
         let old = Config::dir();

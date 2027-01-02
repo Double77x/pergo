@@ -11,6 +11,7 @@
 //! that the caller tails, and its results to a JSON file.
 
 use crate::base::model::Package;
+use crate::base::storage;
 use crate::managers;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
@@ -50,6 +51,10 @@ struct JobPlan {
     stop_on_error: bool,
     total: usize,
     items: Vec<PlanItem>,
+    /// Data folder override (`--data-dir`/`PERGO_DATA_DIR`) in force in the
+    /// caller, so the helper reads the same config. Absent in old plans.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    data_dir: Option<PathBuf>,
 }
 
 /// Result of one package in an elevated job.
@@ -110,11 +115,24 @@ fn launch_self_elevated(exe: &Path) -> bool {
     let file = wide(exe.as_os_str());
     let dir = exe.parent().unwrap_or_else(|| Path::new("."));
     let dir_wide = wide(dir.as_os_str());
+    // Carry a `--data-dir` override across the relaunch explicitly; the env
+    // var set by `init_from_args` also propagates, but the flag cannot be
+    // lost if the shell drops it.
+    let params = storage::override_path().map(|path| {
+        wide(OsStr::new(&format!(
+            "{} \"{}\"",
+            storage::DATA_DIR_FLAG,
+            path.display()
+        )))
+    });
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         hwnd: HWND::default(),
         lpVerb: PCWSTR(verb.as_ptr()),
         lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: params
+            .as_ref()
+            .map_or(PCWSTR::null(), |p| PCWSTR(p.as_ptr())),
         lpDirectory: PCWSTR(dir_wide.as_ptr()),
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
@@ -149,6 +167,7 @@ pub fn run_batch(
         stop_on_error,
         total: selected.len(),
         items,
+        data_dir: storage::override_path(),
     };
     run_job(&plan, out)
 }
@@ -314,7 +333,18 @@ pub fn run_helper(plan_arg: &str) -> i32 {
         .ok()
         .and_then(|s| serde_json::from_str::<JobPlan>(&s).ok())
     {
-        Some(plan) => execute(&plan, dir),
+        Some(plan) => {
+            // Match the caller's data folder before reading any config.
+            if let Some(data_dir) = &plan.data_dir {
+                // Safe here: helper entry, before execute spawns any worker.
+                #[allow(unsafe_code)]
+                unsafe {
+                    std::env::set_var(storage::DATA_DIR_ENV, data_dir);
+                }
+                storage::set_override(data_dir.clone());
+            }
+            execute(&plan, dir)
+        }
         None => JobDone {
             results: Vec::new(),
             error: Some("could not read the job plan".to_string()),
@@ -442,5 +472,25 @@ mod tests {
         assert_eq!(plan.kind, "upgrade");
         assert_eq!(plan.items.len(), 1);
         assert_eq!(plan.items[0].pkg.id, "Git.Git");
+        assert_eq!(plan.data_dir, None);
+    }
+
+    #[test]
+    fn plan_json_with_data_dir_deserializes() {
+        let text = r#"{
+            "kind": "upgrade",
+            "stop_on_error": false,
+            "total": 0,
+            "items": [],
+            "data_dir": "C:\\data\\pergo-test"
+        }"#;
+        let plan: Result<JobPlan, _> = serde_json::from_str(text);
+        let Ok(plan) = plan else {
+            panic!("plan with data_dir must deserialize");
+        };
+        assert_eq!(
+            plan.data_dir,
+            Some(std::path::PathBuf::from(r"C:\data\pergo-test"))
+        );
     }
 }
