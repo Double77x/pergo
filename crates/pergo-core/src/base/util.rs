@@ -808,14 +808,39 @@ pub fn open_folder(path: &Path) -> Result<(), String> {
         .map_err(|e| format!("could not open the folder: {e}"))
 }
 
+/// Explorer switch that selects `path` in its containing folder.
+fn reveal_switch(path: &Path) -> String {
+    format!("/select,{}", path.display())
+}
+
 /// Open a folder in Explorer with the file selected.
+///
+/// Explorer parses everything after `/select,` as the raw path and splits
+/// on spaces, so the argv quoting `Command` adds around a spaced path
+/// (`"/select,C:\a b\f.txt"`) makes it fall back to the Documents folder.
+/// `raw_arg` puts the switch on the command line verbatim instead, exactly
+/// like a hand-typed `explorer /select,path`.
 pub fn reveal_file(path: &Path) -> Result<(), String> {
-    let arg = format!("/select,{}", path.display());
-    hidden_command("explorer.exe")
-        .arg(arg)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("could not open Explorer: {e}"))
+    if !path.exists() {
+        return Err(format!("The file does not exist: {}", path.display()));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        hidden_command("explorer.exe")
+            .raw_arg(reveal_switch(path))
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("could not open Explorer: {e}"))
+    }
+    #[cfg(not(windows))]
+    {
+        hidden_command("explorer.exe")
+            .arg(reveal_switch(path))
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("could not open Explorer: {e}"))
+    }
 }
 
 /// Open a file or URI with the default Windows handler.
@@ -1586,7 +1611,35 @@ mod tests {
 
 #[cfg(test)]
 mod arg_tests {
-    use super::{join_args, split_args};
+    use super::{join_args, reveal_switch, split_args};
+    use std::path::Path;
+
+    /// Live probe: opens a real Explorer window on a spaced path and
+    /// selects the file. Run manually with `--ignored`, then check the
+    /// window title is the containing folder (not Documents).
+    #[test]
+    #[ignore = "opens a real Explorer window"]
+    fn reveal_file_live_probe() {
+        let dir = std::env::temp_dir().join("pergo reveal probe");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        let file = dir.join("hello.txt");
+        assert!(std::fs::write(&file, "x").is_ok());
+        assert!(super::reveal_file(&file).is_ok());
+        // Deliberately no cleanup here: Explorer processes the request
+        // asynchronously, and deleting first makes it fall back to a
+        // default folder. The caller removes the probe folder afterwards.
+    }
+
+    #[test]
+    fn reveal_switch_is_verbatim_without_added_quotes() {
+        // Explorer splits the raw command line on spaces after `/select,`;
+        // any quoting added here reintroduces the Documents fallback.
+        assert_eq!(
+            reveal_switch(Path::new(r"C:\Users\Dan\13 - Projects\file.txt")),
+            r"/select,C:\Users\Dan\13 - Projects\file.txt"
+        );
+    }
 
     #[test]
     fn splits_quotes_and_escapes() {
