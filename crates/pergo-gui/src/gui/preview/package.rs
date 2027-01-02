@@ -191,6 +191,21 @@ impl PergoApp {
             raw_info_row(IconName::ArrowUp, "Available", &pkg.available, false),
             released_row,
         ];
+        if let Some(info) = info {
+            if let Some(message) = info.deprecated.as_deref().and_then(non_empty) {
+                rows.push(InfoRow::plain(
+                    IconName::Info,
+                    "Deprecated",
+                    message.to_string(),
+                ));
+            } else if info.yanked {
+                rows.push(InfoRow::plain(
+                    IconName::Info,
+                    "Yanked",
+                    "This version was yanked by the registry",
+                ));
+            }
+        }
         if let Some(summary) =
             saved_options_summary(self.config.package_options_for(&pkg.source, &pkg.id))
         {

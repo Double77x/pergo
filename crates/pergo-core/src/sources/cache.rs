@@ -264,8 +264,10 @@ pub const RELEASE_CACHE_TTL_SECS: u64 = 30 * 24 * 3600;
 /// Maximum number of release-info entries kept on disk.
 pub const RELEASE_CACHE_MAX_ENTRIES: usize = 10_000;
 
-/// Current release-cache file format version.
-const RELEASE_CACHE_VERSION: u32 = 1;
+/// Current release-cache file format version. Version 2 adds the
+/// deprecated/yanked flags to `ReleaseInfo`, so v1 entries refetch promptly
+/// instead of showing no badge for up to the 30-day TTL.
+const RELEASE_CACHE_VERSION: u32 = 2;
 
 /// One cached release-info lookup.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -279,7 +281,7 @@ pub struct ReleaseCacheEntry {
 /// On-disk release-cache file.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReleaseCacheFile {
-    /// File format version (1).
+    /// File format version (see `RELEASE_CACHE_VERSION`).
     pub version: u32,
     /// Entries keyed by source, id and available version.
     pub entries: HashMap<String, ReleaseCacheEntry>,
@@ -357,8 +359,8 @@ fn save_release_cache_to<S: std::hash::BuildHasher>(
 #[cfg(test)]
 mod tests {
     use super::{
-        CacheRow, InstalledItem, RawCache, ReleaseCacheEntry, ReleaseCacheFile,
-        UNINSTALL_HISTORY_MAX, load_release_cache_from, load_uninstalled_from,
+        CacheRow, InstalledItem, RELEASE_CACHE_VERSION, RawCache, ReleaseCacheEntry,
+        ReleaseCacheFile, UNINSTALL_HISTORY_MAX, load_release_cache_from, load_uninstalled_from,
         prune_uninstalled_at, record_uninstalled_at, save_release_cache_to,
     };
     use crate::sources::release::ReleaseInfo;
@@ -537,6 +539,8 @@ mod tests {
                 info: ReleaseInfo {
                     release_date: Some("2026-12-20".to_string()),
                     publisher: Some("Example Ltd".to_string()),
+                    deprecated: Some("Use the replacement instead".to_string()),
+                    yanked: true,
                     ..Default::default()
                 },
             },
@@ -564,6 +568,12 @@ mod tests {
             Some("Example Ltd".to_string()),
             "publisher should roundtrip"
         );
+        assert_eq!(
+            entry.info.deprecated,
+            Some("Use the replacement instead".to_string()),
+            "deprecated message should roundtrip"
+        );
+        assert!(entry.info.yanked, "yanked flag should roundtrip");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -603,7 +613,7 @@ mod tests {
         // Write the file directly so the load filter is exercised (save
         // would prune expired entries before they reached disk).
         let file = ReleaseCacheFile {
-            version: 1,
+            version: RELEASE_CACHE_VERSION,
             entries,
         };
         let text = serde_json::to_string(&file).unwrap_or_default();

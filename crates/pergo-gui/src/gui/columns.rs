@@ -7,7 +7,7 @@ use super::table::{MAX_WIDTH, compare_text, fit_widths};
 use crate::ui::icons;
 use crate::ui::theme;
 use crate::ui::widgets::{
-    app_icon, column_label, queue_badge_slot, source_color, source_icon, truncated_text,
+    app_icon, column_label, flag_badge, queue_badge_slot, source_color, source_icon, truncated_text,
 };
 #[allow(clippy::wildcard_imports)]
 use gpui_kit::prelude::*;
@@ -491,6 +491,11 @@ impl PergoApp {
                                     .text_size(theme::FS_13)
                                     .text_color(theme::text()),
                             )
+                            .child(flag_badge(
+                                self.package_info.get(&info_key(&p.source, &p.id)).and_then(
+                                    pergo_core::sources::release::ReleaseInfo::flag_label,
+                                ),
+                            ))
                             .into_any_element()
                     }
                     Column::Id => truncated_text(("pkg-id", i), p.id.clone())

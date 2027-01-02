@@ -33,6 +33,8 @@ pub(super) fn retry_queued_action(entry: &RetryEntry) -> QueuedAction {
             release_date: String::new(),
             created: String::new(),
             downloads: String::new(),
+            deprecated: String::new(),
+            yanked: false,
             installed: false,
         }),
     };

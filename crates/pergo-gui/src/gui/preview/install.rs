@@ -143,6 +143,19 @@ impl PergoApp {
                 pending,
             ),
         ];
+        if !candidate.deprecated.trim().is_empty() {
+            rows.push(InfoRow::plain(
+                IconName::Info,
+                "Deprecated",
+                candidate.deprecated.clone(),
+            ));
+        } else if candidate.yanked {
+            rows.push(InfoRow::plain(
+                IconName::Info,
+                "Yanked",
+                "This version was yanked by the registry",
+            ));
+        }
         if let Some(summary) = saved_options_summary(
             self.config
                 .package_options_for(&candidate.source, &candidate.id),

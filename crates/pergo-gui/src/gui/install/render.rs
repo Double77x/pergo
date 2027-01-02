@@ -9,8 +9,8 @@ use super::columns::InstallColumn;
 use super::{COL_ACTION, TABLE_GAP};
 use crate::ui::theme::{self, ButtonKind};
 use crate::ui::widgets::{
-    column_label, queue_badge_slot, rail_row, source_color, source_icon, source_icon_sized,
-    toolbar_group, truncated_text,
+    column_label, flag_badge, queue_badge_slot, rail_row, source_color, source_icon,
+    source_icon_sized, toolbar_group, truncated_text,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -516,6 +516,7 @@ impl PergoApp {
                             .text_size(theme::FS_13)
                             .text_color(theme::text()),
                     )
+                    .child(flag_badge(c.flag_label()))
                     .into_any_element(),
                 InstallColumn::Id => truncated_text(("inst-id", idx), c.id.clone())
                     .text_size(rems(0.8125))

@@ -26,6 +26,29 @@ pub struct ReleaseInfo {
     pub publisher: Option<String>,
     pub homepage: Option<String>,
     pub description: Option<String>,
+    /// Registry deprecation message for the available version, when the
+    /// registry marks that version deprecated (npm, `NuGet`). `Some` is the
+    /// flag; the text is shown in the preview pane.
+    #[serde(default)]
+    pub deprecated: Option<String>,
+    /// True when the registry yanked or unlisted the available version
+    /// (crates.io, `PyPI`, `NuGet`).
+    #[serde(default)]
+    pub yanked: bool,
+}
+
+impl ReleaseInfo {
+    /// Short badge label for a deprecated or yanked available version.
+    /// Deprecation wins when both are set. `None` means no badge.
+    pub fn flag_label(&self) -> Option<&'static str> {
+        if self.deprecated.is_some() {
+            Some("Deprecated")
+        } else if self.yanked {
+            Some("Yanked")
+        } else {
+            None
+        }
+    }
 }
 
 /// Map key for one package's [`ReleaseInfo`].
@@ -61,6 +84,8 @@ fn has_release_info(info: &ReleaseInfo) -> bool {
         || info.publisher.is_some()
         || info.homepage.is_some()
         || info.description.is_some()
+        || info.deprecated.is_some()
+        || info.yanked
 }
 
 /// Look up release info for each package on worker threads. Each result is
@@ -311,7 +336,7 @@ fn parse_cargo_info(value: &Value, owners: &Value, version: &str) -> ReleaseInfo
         })
         .and_then(clean_value);
     let wanted = version.trim_start_matches('v');
-    info.release_date = value
+    let found = value
         .get("versions")
         .and_then(Value::as_array)
         .and_then(|versions| {
@@ -320,10 +345,15 @@ fn parse_cargo_info(value: &Value, owners: &Value, version: &str) -> ReleaseInfo
                     .and_then(Value::as_str)
                     .is_some_and(|num| num.trim_start_matches('v') == wanted)
             })
-        })
+        });
+    info.release_date = found
         .and_then(|v| v.get("created_at"))
         .and_then(Value::as_str)
         .and_then(normalize_date);
+    info.yanked = found
+        .and_then(|v| v.get("yanked"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     info
 }
 
@@ -376,24 +406,63 @@ fn lookup_nuget(id: &str, version: &str) -> ReleaseInfo {
     }
     if let Some(index) = index {
         let (first_leaf, target_leaf) = nuget_leaf_urls(&index, version);
-        let published = |leaf: &Option<String>| -> Option<String> {
-            let leaf = leaf.as_deref()?;
-            let entry = curl_json(leaf)?;
-            entry
+        // One catalog-entry fetch per leaf: publish date, plus (for the
+        // target version) the listed/deprecation flags.
+        let leaf_info = |leaf: &Option<String>| -> (Option<String>, bool, Option<String>) {
+            let Some(entry) = leaf.as_deref().and_then(curl_json) else {
+                return (None, false, None);
+            };
+            let published = entry
                 .get("published")
                 .and_then(Value::as_str)
-                .and_then(normalize_date)
+                .and_then(normalize_date);
+            let yanked = entry.get("listed").and_then(Value::as_bool) == Some(false);
+            let deprecated = entry.get("deprecation").and_then(parse_nuget_deprecation);
+            (published, yanked, deprecated)
         };
         // The first-version and target-version leaves are independent.
-        let (created, released) = thread::scope(|scope| {
-            let created = scope.spawn(|| published(&first_leaf));
-            let released = published(&target_leaf);
-            (created.join().ok().flatten(), released)
+        let (created, released, yanked, deprecated) = thread::scope(|scope| {
+            let first = scope.spawn(|| leaf_info(&first_leaf));
+            let (published, yanked, deprecated) = leaf_info(&target_leaf);
+            let (created, _, _) = first.join().unwrap_or_default();
+            (created, published, yanked, deprecated)
         });
         info.created = created;
         info.release_date = released;
+        info.yanked = yanked;
+        info.deprecated = deprecated;
     }
     info
+}
+
+/// Deprecation text from a `NuGet` catalog entry's `deprecation` object:
+/// the registry message when present, otherwise a summary of its reasons
+/// (`Legacy`, `CriticalBugs`, …). `Some` whenever the object exists.
+fn parse_nuget_deprecation(value: &Value) -> Option<String> {
+    let obj = value.as_object()?;
+    if let Some(message) = obj
+        .get("message")
+        .and_then(Value::as_str)
+        .and_then(clean_value)
+    {
+        return Some(message);
+    }
+    let reasons: Vec<&str> =
+        obj.get("reasons")
+            .and_then(Value::as_array)
+            .map_or_else(Vec::new, |items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|r| !r.is_empty())
+                    .collect()
+            });
+    if reasons.is_empty() {
+        Some("Deprecated on NuGet".to_string())
+    } else {
+        Some(format!("Deprecated on NuGet ({})", reasons.join(", ")))
+    }
 }
 
 /// The catalog-entry URLs of a package's first registered version and of
@@ -635,6 +704,18 @@ fn parse_npm_like(text: &str, version: &str) -> ReleaseInfo {
         .and_then(Value::as_str)
         .and_then(clean_value);
     info.publisher = obj.get("author").and_then(author_name);
+    // The packument marks a version deprecated with a per-version message.
+    info.deprecated = obj
+        .get("versions")
+        .and_then(Value::as_object)
+        .and_then(|versions| {
+            versions
+                .get(version)
+                .or_else(|| versions.get(version.trim_start_matches('v')))
+        })
+        .and_then(|v| v.get("deprecated"))
+        .and_then(Value::as_str)
+        .and_then(clean_value);
     info
 }
 
@@ -676,6 +757,15 @@ pub(crate) fn parse_pypi(text: &str, version: &str) -> ReleaseInfo {
             });
     }
     let releases = value.get("releases").and_then(Value::as_object);
+    // A version counts as yanked when any of its files is yanked.
+    info.yanked = releases
+        .and_then(|r| r.get(version))
+        .and_then(Value::as_array)
+        .is_some_and(|files| {
+            files
+                .iter()
+                .any(|f| f.get("yanked").and_then(Value::as_bool) == Some(true))
+        });
     info.release_date = releases
         .and_then(|r| r.get(version))
         .and_then(Value::as_array)
@@ -763,9 +853,10 @@ pub fn days_old(ymd: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::{
-        days_from_civil, days_old, format_compact, is_too_new, lookup_items, normalize_date,
-        nuget_leaf_urls, parse_cargo_info, parse_key_values, parse_npm_like, parse_pypi,
-        parse_pypistats, scoop_info_bucket, today_days, xml_tag,
+        ReleaseInfo, days_from_civil, days_old, format_compact, has_release_info, is_too_new,
+        lookup_items, normalize_date, nuget_leaf_urls, parse_cargo_info, parse_key_values,
+        parse_npm_like, parse_nuget_deprecation, parse_pypi, parse_pypistats, scoop_info_bucket,
+        today_days, xml_tag,
     };
     use crate::base::model::Package;
     use serde_json::Value;
@@ -925,6 +1016,86 @@ mod tests {
             info.homepage,
             Some("https://requests.readthedocs.io".to_string())
         );
+    }
+
+    #[test]
+    fn parses_deprecated_and_yanked_flags() {
+        // npm: per-version deprecated message.
+        let npm = r#"{"versions":{"1.2.3":{"deprecated":"Use other instead"},"2.0.0":{}},"time":{"1.2.3":"2026-12-21T12:00:00Z"}}"#;
+        let info = parse_npm_like(npm, "1.2.3");
+        assert_eq!(info.deprecated, Some("Use other instead".to_string()));
+        assert!(!info.yanked);
+        let info = parse_npm_like(npm, "2.0.0");
+        assert_eq!(info.deprecated, None);
+
+        // PyPI: any yanked file marks the version yanked.
+        let pypi = r#"{"info":{},"releases":{"1.0.0":[{"yanked":true,"upload_time_iso_8601":"2026-01-01T00:00:00Z"}],"2.0.0":[{"yanked":false,"upload_time_iso_8601":"2026-02-01T00:00:00Z"}]}}"#;
+        assert!(parse_pypi(pypi, "1.0.0").yanked);
+        assert!(!parse_pypi(pypi, "2.0.0").yanked);
+
+        // crates.io: yanked flag on the matched version object.
+        let value: Value = serde_json::from_str(
+            r#"{"crate":{"downloads":10},"versions":[{"num":"1.0.0","yanked":true,"created_at":"2026-01-01T00:00:00Z"},{"num":"2.0.0","yanked":false,"created_at":"2026-02-01T00:00:00Z"}]}"#,
+        )
+        .unwrap_or_default();
+        let owners: Value = serde_json::from_str(r#"{"users":[]}"#).unwrap_or_default();
+        assert!(parse_cargo_info(&value, &owners, "1.0.0").yanked);
+        assert!(!parse_cargo_info(&value, &owners, "2.0.0").yanked);
+    }
+
+    #[test]
+    fn parses_nuget_deprecation_shapes() {
+        // Live catalog shape: message present.
+        let with_message: Value = serde_json::from_str(
+            r#"{"message":"This package has been deprecated","reasons":["Other","Legacy"]}"#,
+        )
+        .unwrap_or_default();
+        assert_eq!(
+            parse_nuget_deprecation(&with_message),
+            Some("This package has been deprecated".to_string())
+        );
+
+        // Live catalog shape: reasons only, no message.
+        let reasons_only: Value =
+            serde_json::from_str(r#"{"reasons":["Legacy"]}"#).unwrap_or_default();
+        assert_eq!(
+            parse_nuget_deprecation(&reasons_only),
+            Some("Deprecated on NuGet (Legacy)".to_string())
+        );
+
+        let empty: Value = serde_json::from_str("{}").unwrap_or_default();
+        assert_eq!(
+            parse_nuget_deprecation(&empty),
+            Some("Deprecated on NuGet".to_string())
+        );
+        assert_eq!(parse_nuget_deprecation(&Value::Null), None);
+    }
+
+    #[test]
+    fn flag_label_prefers_deprecated_and_flags_cache_themselves() {
+        let both = ReleaseInfo {
+            deprecated: Some("gone".to_string()),
+            yanked: true,
+            ..Default::default()
+        };
+        assert_eq!(both.flag_label(), Some("Deprecated"));
+        assert!(has_release_info(&both));
+
+        let yanked_only = ReleaseInfo {
+            yanked: true,
+            ..Default::default()
+        };
+        assert_eq!(yanked_only.flag_label(), Some("Yanked"));
+        assert!(has_release_info(&yanked_only));
+
+        let deprecated_only = ReleaseInfo {
+            deprecated: Some("gone".to_string()),
+            ..Default::default()
+        };
+        assert!(has_release_info(&deprecated_only));
+
+        assert_eq!(ReleaseInfo::default().flag_label(), None);
+        assert!(!has_release_info(&ReleaseInfo::default()));
     }
 
     #[test]

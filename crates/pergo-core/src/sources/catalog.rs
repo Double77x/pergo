@@ -35,6 +35,11 @@ pub struct InstallCandidate {
     pub created: String,
     /// Download count text, for example `1.2B/mo`, empty when unknown.
     pub downloads: String,
+    /// Registry deprecation message for this version, empty when the
+    /// version is not deprecated or details are not loaded yet.
+    pub deprecated: String,
+    /// True when the registry yanked or unlisted this version.
+    pub yanked: bool,
     /// True when this package is already installed (matched from the
     /// installed/update lists at search time, or installed during this
     /// session). The GUI greys its Install button out.
@@ -66,6 +71,18 @@ impl InstallCandidate {
             || self.downloads.trim().is_empty()
     }
 
+    /// Short badge label when this version is deprecated or yanked,
+    /// mirroring `ReleaseInfo::flag_label`.
+    pub fn flag_label(&self) -> Option<&'static str> {
+        if !self.deprecated.trim().is_empty() {
+            Some("Deprecated")
+        } else if self.yanked {
+            Some("Yanked")
+        } else {
+            None
+        }
+    }
+
     /// Fill detail fields that were empty after the search.
     pub fn merge_details(&mut self, info: &ReleaseInfo) {
         merge_field(&mut self.description, info.description.as_deref());
@@ -74,6 +91,10 @@ impl InstallCandidate {
         merge_field(&mut self.release_date, info.release_date.as_deref());
         merge_field(&mut self.created, info.created.as_deref());
         merge_field(&mut self.downloads, info.downloads.as_deref());
+        merge_field(&mut self.deprecated, info.deprecated.as_deref());
+        if info.yanked {
+            self.yanked = true;
+        }
     }
 }
 
@@ -782,6 +803,8 @@ mod tests {
             release_date: Some("2026-12-20".to_string()),
             created: Some("2019-01-02".to_string()),
             downloads: Some("5.0K total".to_string()),
+            deprecated: Some("Use the replacement instead".to_string()),
+            yanked: true,
         };
         candidate.merge_details(&info);
         assert_eq!(candidate.description, "From search");
@@ -790,6 +813,10 @@ mod tests {
         assert_eq!(candidate.created, "2019-01-02");
         assert_eq!(candidate.downloads, "5.0K total");
         assert_eq!(candidate.homepage, "");
+        assert_eq!(candidate.deprecated, "Use the replacement instead");
+        assert!(candidate.yanked);
+        // Deprecated wins over yanked for the badge label.
+        assert_eq!(candidate.flag_label(), Some("Deprecated"));
     }
 
     #[test]

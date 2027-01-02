@@ -586,6 +586,31 @@ pub fn queue_badge_slot(position: Option<usize>, paused: bool) -> Div {
         })
 }
 
+/// Small pill beside a package name when its available version is
+/// deprecated or yanked (`label` from `ReleaseInfo::flag_label`). Renders
+/// nothing when `label` is `None`, so unflagged rows are unchanged.
+pub fn flag_badge(label: Option<&'static str>) -> Div {
+    div().flex_none().when(label.is_some(), |s| {
+        s.child(
+            div()
+                .h(px(18.) * theme::font_scale())
+                .px(px(6.))
+                .rounded(px(999.))
+                .bg(theme::wash_strong())
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .text_size(rems(0.75))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::danger())
+                        .child(label.unwrap_or_default()),
+                ),
+        )
+    })
+}
+
 /// Small 20 px app icon tile for program, Store, autorun, and leftover rows.
 pub fn app_icon(icon: Option<&std::sync::Arc<Image>>) -> Div {
     div()
